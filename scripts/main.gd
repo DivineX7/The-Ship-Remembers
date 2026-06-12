@@ -83,6 +83,8 @@ var fire_damage_timer := 2.0
 var pilot_focus_timer := 0.0
 var shield_tune_timer := 0.0
 var reactor_boost_timer := 0.0
+var reactor_boost_bonus := 0
+var pilot_evasive_active := false
 var scrap := 0
 var game_phase := "standby"
 var game_paused := false
@@ -175,6 +177,14 @@ var start_singleplayer_button: Button
 var start_multiplayer_button: Button
 var power_labels: Dictionary = {}
 var power_icons: Dictionary = {}
+var hud_power_buttons: Array[Button] = []
+var pilot_power_menu: PanelContainer
+var pilot_power_summary_label: Label
+var pilot_power_hit_chance_label: Label
+var pilot_evasive_button: Button
+var pilot_power_labels: Dictionary = {}
+var pilot_power_minus_buttons: Dictionary = {}
+var pilot_power_plus_buttons: Dictionary = {}
 var room_world_labels: Array = []
 var system_world_labels: Dictionary = {}
 var crew_world_labels: Array = []
@@ -275,6 +285,7 @@ func _process(delta: float) -> void:
 	update_environment(delta)
 	update_alert_sounds()
 	update_timers(delta)
+	update_pilot_power_menu_state()
 	update_camera(delta)
 	update_world_labels()
 	update_music_state()
@@ -289,6 +300,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
+			if close_pilot_power_menu():
+				get_viewport().set_input_as_handled()
+				return
 			toggle_pause()
 			get_viewport().set_input_as_handled()
 			return
@@ -443,14 +457,14 @@ func build_rooms() -> void:
 	room_colors = {
 		"Weapons": Color8(50, 59, 72),
 		"Pilot": Color8(42, 67, 78),
-		"Reactor": Color8(64, 54, 45),
+		"Corridor": Color8(45, 51, 58),
 		"Medbay": Color8(48, 70, 66),
 		"Tech": Color8(58, 58, 78)
 	}
 	rooms = [
 		{"name": "Weapons", "rect": Rect2i(1, 1, 6, 13)},
 		{"name": "Pilot", "rect": Rect2i(8, 1, 8, 4)},
-		{"name": "Reactor", "rect": Rect2i(8, 6, 8, 3)},
+		{"name": "Corridor", "rect": Rect2i(8, 6, 8, 3)},
 		{"name": "Medbay", "rect": Rect2i(8, 10, 8, 4)},
 		{"name": "Tech", "rect": Rect2i(17, 1, 6, 13)}
 	]
@@ -496,10 +510,10 @@ func setup_room_states() -> void:
 
 func setup_bulkheads() -> void:
 	bulkheads = [
-		{"id": "weapons_reactor", "label": "Weapons/Reactor", "rooms": ["Weapons", "Reactor"], "cells": [Vector2i(7, 7)], "closed": false},
-		{"id": "reactor_tech", "label": "Reactor/Tech", "rooms": ["Reactor", "Tech"], "cells": [Vector2i(16, 7)], "closed": false},
-		{"id": "pilot_reactor", "label": "Pilot/Reactor", "rooms": ["Pilot", "Reactor"], "cells": [Vector2i(11, 5), Vector2i(12, 5)], "closed": false},
-		{"id": "reactor_medbay", "label": "Reactor/Medbay", "rooms": ["Reactor", "Medbay"], "cells": [Vector2i(11, 9), Vector2i(12, 9)], "closed": false}
+		{"id": "weapons_corridor", "label": "Weapons/Corridor", "rooms": ["Weapons", "Corridor"], "cells": [Vector2i(7, 7)], "closed": false},
+		{"id": "corridor_tech", "label": "Corridor/Tech", "rooms": ["Corridor", "Tech"], "cells": [Vector2i(16, 7)], "closed": false},
+		{"id": "pilot_corridor", "label": "Pilot/Corridor", "rooms": ["Pilot", "Corridor"], "cells": [Vector2i(11, 5), Vector2i(12, 5)], "closed": false},
+		{"id": "corridor_medbay", "label": "Corridor/Medbay", "rooms": ["Corridor", "Medbay"], "cells": [Vector2i(11, 9), Vector2i(12, 9)], "closed": false}
 	]
 
 
@@ -507,7 +521,7 @@ func setup_systems() -> void:
 	system_order = ["reactor", "pilot", "weapons", "shields", "life_support", "engines", "medbay"]
 	power_order = ["life_support", "shields", "engines", "weapons", "medbay"]
 	systems = {
-		"reactor": {"label": "Reactor", "short": "R", "grid": Vector2i(11, 7), "room": "Reactor", "hp": 100.0, "max_hp": 100.0, "specialist": "Engineer", "power_max": 0},
+		"reactor": {"label": "Reactor", "short": "R", "grid": Vector2i(18, 11), "room": "Tech", "hp": 100.0, "max_hp": 100.0, "specialist": "Engineer", "power_max": 0},
 		"pilot": {"label": "Pilot Console", "short": "P", "grid": Vector2i(11, 2), "room": "Pilot", "hp": 100.0, "max_hp": 100.0, "specialist": "Pilot", "power_max": 0},
 		"weapons": {"label": "Weapons", "short": "W", "grid": Vector2i(4, 4), "room": "Weapons", "hp": 100.0, "max_hp": 100.0, "specialist": "Engineer", "power_max": 2},
 		"shields": {"label": "Shields", "short": "S", "grid": Vector2i(19, 4), "room": "Tech", "hp": 100.0, "max_hp": 100.0, "specialist": "Engineer", "power_max": 2},
@@ -525,7 +539,7 @@ func setup_systems() -> void:
 
 
 func setup_crew() -> void:
-	crew = [make_crew_member_from_character(selected_character_id, cell_center(Vector2i(11, 7)))]
+	crew = [make_crew_member_from_character(selected_character_id, get_system_world_position("reactor"))]
 
 
 func get_character_definition(character_id: String) -> Dictionary:
@@ -906,6 +920,7 @@ func select_multiplayer_mode() -> void:
 
 
 func set_game_mode(mode: String) -> void:
+	close_pilot_power_menu()
 	apply_selected_character_to_local_crew()
 	game_mode = mode
 	if start_overlay:
@@ -1492,17 +1507,20 @@ func build_hud() -> void:
 		row.add_child(label)
 		power_labels[captured_key] = label
 
-		var minus := Button.new()
-		minus.text = "-"
-		minus.custom_minimum_size = Vector2(28, 22)
-		minus.pressed.connect(func() -> void: adjust_power(captured_key, -1))
-		row.add_child(minus)
+		if OS.has_feature("web"):
+			var minus := Button.new()
+			minus.text = "-"
+			minus.custom_minimum_size = Vector2(28, 22)
+			minus.pressed.connect(func() -> void: adjust_power(captured_key, -1))
+			row.add_child(minus)
+			hud_power_buttons.append(minus)
 
-		var plus := Button.new()
-		plus.text = "+"
-		plus.custom_minimum_size = Vector2(28, 22)
-		plus.pressed.connect(func() -> void: adjust_power(captured_key, 1))
-		row.add_child(plus)
+			var plus := Button.new()
+			plus.text = "+"
+			plus.custom_minimum_size = Vector2(28, 22)
+			plus.pressed.connect(func() -> void: adjust_power(captured_key, 1))
+			row.add_child(plus)
+			hud_power_buttons.append(plus)
 
 	task_label = Label.new()
 	task_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1617,6 +1635,7 @@ func build_hud() -> void:
 	root.add_child(node_b_button)
 
 	build_breach_popup()
+	build_pilot_power_menu()
 	build_pause_overlay()
 	build_start_overlay()
 	connect_button_sounds(hud_layer)
@@ -1629,6 +1648,118 @@ func connect_button_sounds(root: Node) -> void:
 			var button := child as Button
 			button.pressed.connect(func() -> void: play_sound("ui_click"))
 		connect_button_sounds(child)
+
+
+func build_pilot_power_menu() -> void:
+	pilot_power_menu = PanelContainer.new()
+	pilot_power_menu.visible = false
+	pilot_power_menu.mouse_filter = Control.MOUSE_FILTER_STOP
+	pilot_power_menu.custom_minimum_size = Vector2(440, 370)
+	hud_layer.add_child(pilot_power_menu)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_bottom", 12)
+	pilot_power_menu.add_child(margin)
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 8)
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	margin.add_child(root)
+
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 8)
+	root.add_child(title_row)
+
+	var title := Label.new()
+	title.text = "Pilot Power"
+	title.add_theme_font_size_override("font_size", 22)
+	title.add_theme_color_override("font_color", Color8(238, 246, 255))
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(title)
+
+	var close_button := Button.new()
+	close_button.text = "Close"
+	close_button.custom_minimum_size = Vector2(84, 28)
+	close_button.pressed.connect(func() -> void: close_pilot_power_menu())
+	title_row.add_child(close_button)
+
+	pilot_power_summary_label = Label.new()
+	pilot_power_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root.add_child(pilot_power_summary_label)
+
+	pilot_power_hit_chance_label = Label.new()
+	pilot_power_hit_chance_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pilot_power_hit_chance_label.add_theme_color_override("font_color", Color8(118, 206, 255))
+	root.add_child(pilot_power_hit_chance_label)
+
+	for sys_key in power_order:
+		var captured_key: String = sys_key
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		root.add_child(row)
+
+		var icon := TextureRect.new()
+		icon.texture = make_system_panel_icon(captured_key)
+		icon.custom_minimum_size = Vector2(34, 34)
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		row.add_child(icon)
+
+		var label := Label.new()
+		label.clip_text = true
+		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.custom_minimum_size = Vector2(220, 26)
+		row.add_child(label)
+		pilot_power_labels[captured_key] = label
+
+		var minus := Button.new()
+		minus.text = "-"
+		minus.custom_minimum_size = Vector2(34, 26)
+		minus.pressed.connect(func() -> void: adjust_power_from_pilot_menu(captured_key, -1))
+		row.add_child(minus)
+		pilot_power_minus_buttons[captured_key] = minus
+
+		var plus := Button.new()
+		plus.text = "+"
+		plus.custom_minimum_size = Vector2(34, 26)
+		plus.pressed.connect(func() -> void: adjust_power_from_pilot_menu(captured_key, 1))
+		row.add_child(plus)
+		pilot_power_plus_buttons[captured_key] = plus
+
+	pilot_evasive_button = Button.new()
+	pilot_evasive_button.text = "Start evasive manoeuvres"
+	pilot_evasive_button.custom_minimum_size = Vector2(0, 34)
+	pilot_evasive_button.pressed.connect(start_pilot_evasive_from_menu)
+	style_evasive_button(pilot_evasive_button)
+	root.add_child(pilot_evasive_button)
+
+	update_pilot_power_menu_layout()
+	update_pilot_power_menu_ui()
+
+
+func make_button_style(bg_color: Color, border_color: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = bg_color
+	style.border_color = border_color
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(4)
+	return style
+
+
+func style_evasive_button(button: Button) -> void:
+	button.add_theme_stylebox_override("normal", make_button_style(Color8(83, 65, 22, 225), Color8(214, 159, 52)))
+	button.add_theme_stylebox_override("hover", make_button_style(Color8(106, 80, 25, 235), Color8(246, 190, 76)))
+	button.add_theme_stylebox_override("pressed", make_button_style(Color8(70, 52, 15, 245), Color8(255, 210, 96)))
+	button.add_theme_stylebox_override("disabled", make_button_style(Color8(50, 43, 26, 170), Color8(128, 105, 56)))
+	button.add_theme_color_override("font_color", Color8(255, 232, 170))
+	button.add_theme_color_override("font_hover_color", Color8(255, 242, 196))
+	button.add_theme_color_override("font_pressed_color", Color8(255, 218, 120))
+	button.add_theme_color_override("font_disabled_color", Color8(172, 154, 108))
 
 
 func build_pause_overlay() -> void:
@@ -1970,6 +2101,8 @@ func handle_left_click(pos: Vector2) -> void:
 		return
 	if map_view_active:
 		return
+	if pilot_power_menu_is_open() and pilot_power_menu.get_global_rect().has_point(pos):
+		return
 	if ENEMY_RECT.has_point(pos):
 		if not enemy_active:
 			add_log("No enemy contact. Use Spawn enemy first.")
@@ -2167,7 +2300,10 @@ func use_system(sys_key: String) -> void:
 		"weapons":
 			fire_player_weapon()
 		"pilot":
-			start_task("operate_pilot", "Plot evasive course", sys_key, cell_center(sys["grid"]), 1.5)
+			if standalone_pilot_power_menu_enabled():
+				open_pilot_power_menu()
+			else:
+				start_task("operate_pilot", "Plot evasive course", sys_key, cell_center(sys["grid"]), 1.5)
 		"reactor":
 			start_task("boost_reactor", "Boost Reactor", sys_key, cell_center(sys["grid"]), 2.4)
 		"shields":
@@ -2239,14 +2375,20 @@ func complete_task() -> void:
 		"repair_system":
 			complete_system_repair(target)
 		"operate_pilot":
-			pilot_focus_timer = 8.0
+			if standalone_pilot_power_menu_enabled() and pilot_power_menu_is_open():
+				pilot_focus_timer = 0.0
+				pilot_evasive_active = true
+			else:
+				pilot_focus_timer = 8.0
 			show_world_event("EVASIVE", get_system_world_position("pilot"), Color8(118, 206, 255), EVENT_ICON_SHIELD)
 			add_log("Evasive course active.")
 		"boost_reactor":
+			var boost_bonus := 2 if get_active_role() == "Engineer" else 1
+			reactor_boost_bonus = max(get_active_reactor_boost_bonus(), boost_bonus)
 			reactor_boost_timer = REACTOR_BOOST_DURATION
-			show_world_event("+1 ENERGY 2:00", get_system_world_position("reactor"), Color8(120, 242, 225), EVENT_ICON_REACTOR, 2.4)
-			show_toast("Boost Reactor +1 energy", Color8(145, 244, 230), EVENT_ICON_REACTOR)
-			add_log("Boost Reactor active: +1 energy for 120s.")
+			show_world_event("+%d ENERGY 2:00" % reactor_boost_bonus, get_system_world_position("reactor"), Color8(120, 242, 225), EVENT_ICON_REACTOR, 2.4)
+			show_toast("Boost Reactor +%d energy" % reactor_boost_bonus, Color8(145, 244, 230), EVENT_ICON_REACTOR)
+			add_log("Boost Reactor active: +" + str(reactor_boost_bonus) + " energy for 120s.")
 		"tune_shields":
 			shield_tune_timer = 8.0
 			shield_points = min(shield_max, shield_points + 12.0)
@@ -2764,6 +2906,8 @@ func update_timers(delta: float) -> void:
 	pilot_focus_timer = max(0.0, pilot_focus_timer - delta)
 	shield_tune_timer = max(0.0, shield_tune_timer - delta)
 	reactor_boost_timer = max(0.0, reactor_boost_timer - delta)
+	if reactor_boost_timer <= 0.0:
+		reactor_boost_bonus = 0
 	shield_hit_flash = max(0.0, shield_hit_flash - delta)
 	hull_hit_flash = max(0.0, hull_hit_flash - delta)
 	weapon_fire_flash = max(0.0, weapon_fire_flash - delta)
@@ -2974,14 +3118,22 @@ func find_nearest_bulkhead_index() -> int:
 func adjust_power(sys_key: String, delta: int) -> void:
 	if not power_alloc.has(sys_key):
 		return
-	var sys: Dictionary = systems[sys_key]
 	var next_value: int = int(power_alloc[sys_key]) + delta
-	next_value = clampi(next_value, 0, int(sys["power_max"]))
+	next_value = clampi(next_value, 0, get_power_allocation_limit(sys_key))
 	if delta > 0 and get_total_allocated_power() >= get_reactor_output():
 		show_toast("Not enough reactor output", Color8(255, 210, 96), EVENT_ICON_POWER)
 		add_log("Not enough reactor output.")
 		return
 	power_alloc[sys_key] = next_value
+
+
+func get_power_allocation_limit(sys_key: String) -> int:
+	if not systems.has(sys_key):
+		return 0
+	if standalone_pilot_power_menu_enabled():
+		return max(0, get_reactor_output())
+	var sys: Dictionary = systems[sys_key]
+	return int(sys["power_max"])
 
 
 func get_reactor_output() -> int:
@@ -2991,10 +3143,16 @@ func get_reactor_output() -> int:
 	var hp_ratio: float = reactor["hp"] / reactor["max_hp"]
 	var output := 4 + int(floor(hp_ratio * 2.0))
 	if reactor_boost_timer > 0.0:
-		output += 1
+		output += get_active_reactor_boost_bonus()
 	if crew_near_system_with_role("reactor", "Engineer"):
 		output += 1
 	return output
+
+
+func get_active_reactor_boost_bonus() -> int:
+	if reactor_boost_timer <= 0.0:
+		return 0
+	return max(1, reactor_boost_bonus)
 
 
 func get_total_allocated_power() -> int:
@@ -3015,14 +3173,27 @@ func get_effective_power(sys_key: String) -> int:
 
 
 func get_evasion() -> float:
-	var evasion := 0.05 + float(get_effective_power("engines")) * 0.08
+	var engine_power := get_effective_power("engines")
+	if engine_power <= 0:
+		return 0.0
+	var evasion := 0.05 + float(engine_power) * 0.08
 	if crew_near_system_with_role("pilot", "Pilot"):
 		evasion += 0.22
 	elif crew_near_system("pilot"):
 		evasion += 0.10
 	if pilot_focus_timer > 0.0:
 		evasion += 0.14
-	return min(evasion, 0.62)
+	if pilot_evasive_active and pilot_power_menu_is_open():
+		evasion *= 2.0
+	return min(evasion, 0.90)
+
+
+func get_dodge_chance_percent() -> int:
+	return int(round(get_evasion() * 100.0))
+
+
+func get_enemy_hit_chance_percent() -> int:
+	return int(round((1.0 - get_evasion()) * 100.0))
 
 
 func get_station_bonus(sys_key: String) -> float:
@@ -3475,6 +3646,20 @@ func update_hud_panel_layout() -> void:
 	hud_panel.size = rect.size
 
 
+func update_pilot_power_menu_layout() -> void:
+	if not pilot_power_menu:
+		return
+	var view_rect := get_play_view_rect()
+	var viewport_size := get_viewport_rect().size
+	var panel_size := Vector2(min(460.0, max(320.0, view_rect.size.x - 32.0)), min(410.0, max(320.0, viewport_size.y - 32.0)))
+	pilot_power_menu.custom_minimum_size = panel_size
+	pilot_power_menu.size = panel_size
+	pilot_power_menu.position = Vector2(
+		view_rect.position.x + max(12.0, (view_rect.size.x - panel_size.x) * 0.5),
+		max(16.0, min(view_rect.position.y + 70.0, viewport_size.y - panel_size.y - 16.0))
+	)
+
+
 func update_hull_breach_alert_layout() -> void:
 	if not hull_breach_alert_label:
 		return
@@ -3503,6 +3688,7 @@ func get_room_at_cell(cell: Vector2i) -> String:
 func set_active_crew(index: int) -> void:
 	if index < 0 or index >= crew.size():
 		return
+	close_pilot_power_menu()
 	active_crew = index
 	current_task.clear()
 	play_sound("crew_selected")
@@ -3553,11 +3739,144 @@ func add_log(message: String) -> void:
 		event_log.pop_front()
 
 
+func standalone_pilot_power_menu_enabled() -> bool:
+	return not OS.has_feature("web")
+
+
+func pilot_power_menu_is_open() -> bool:
+	return pilot_power_menu != null and pilot_power_menu.visible
+
+
+func active_crew_near_system(sys_key: String) -> bool:
+	if crew.is_empty() or active_crew < 0 or active_crew >= crew.size():
+		return false
+	if not systems.has(sys_key):
+		return false
+	var member: Dictionary = crew[active_crew]
+	if member["down"]:
+		return false
+	var sys: Dictionary = systems[sys_key]
+	return member["pos"].distance_to(cell_center(sys["grid"])) <= INTERACT_RANGE
+
+
+func can_use_pilot_power_menu() -> bool:
+	if not standalone_pilot_power_menu_enabled():
+		return false
+	if game_mode == GAME_MODE_MENU or game_paused or game_phase == "finished" or game_phase == "lost":
+		return false
+	if not systems.has("pilot"):
+		return false
+	var pilot_sys: Dictionary = systems["pilot"]
+	if float(pilot_sys["hp"]) < float(pilot_sys["max_hp"]):
+		return false
+	return active_crew_near_system("pilot")
+
+
+func open_pilot_power_menu() -> bool:
+	if not can_use_pilot_power_menu():
+		return false
+	if pilot_power_menu:
+		pilot_power_menu.visible = true
+		update_pilot_power_menu_layout()
+		update_pilot_power_menu_ui()
+		queue_redraw()
+		return true
+	return false
+
+
+func close_pilot_power_menu() -> bool:
+	if not pilot_power_menu_is_open():
+		return false
+	pilot_power_menu.visible = false
+	pilot_evasive_active = false
+	if is_pilot_evasive_task_running():
+		current_task.clear()
+	update_pilot_power_menu_ui()
+	queue_redraw()
+	return true
+
+
+func update_pilot_power_menu_state() -> void:
+	if not pilot_power_menu_is_open():
+		return
+	if not can_use_pilot_power_menu():
+		close_pilot_power_menu()
+		return
+	update_pilot_power_menu_layout()
+	update_pilot_power_menu_ui()
+
+
+func update_pilot_power_menu_ui() -> void:
+	if pilot_power_menu == null:
+		return
+	var reactor_output := get_reactor_output()
+	var allocated := get_total_allocated_power()
+	var free_power := reactor_output - allocated
+	if pilot_power_summary_label:
+		pilot_power_summary_label.text = "Reactor output %d | Allocated %d | Free %d" % [reactor_output, allocated, free_power]
+	if pilot_power_hit_chance_label:
+		pilot_power_hit_chance_label.text = "Enemy hit chance %d%% | Dodge %d%%" % [get_enemy_hit_chance_percent(), get_dodge_chance_percent()]
+
+	for key in power_order:
+		if not power_alloc.has(key) or not systems.has(key):
+			continue
+		var sys: Dictionary = systems[key]
+		var hp_percent := int(round((float(sys["hp"]) / maxf(1.0, float(sys["max_hp"]))) * 100.0))
+		var allocated_power := int(power_alloc[key])
+		if pilot_power_labels.has(key):
+			var label: Label = pilot_power_labels[key]
+			label.text = "%s  P %d  HP %d%%" % [sys["label"], allocated_power, hp_percent]
+		if pilot_power_minus_buttons.has(key):
+			var minus: Button = pilot_power_minus_buttons[key]
+			minus.disabled = not pilot_power_menu_is_open() or allocated_power <= 0
+		if pilot_power_plus_buttons.has(key):
+			var plus: Button = pilot_power_plus_buttons[key]
+			plus.disabled = not pilot_power_menu_is_open() or allocated_power >= get_power_allocation_limit(key) or allocated >= reactor_output
+
+	if pilot_evasive_button:
+		var task_running := is_pilot_evasive_task_running()
+		if pilot_evasive_active:
+			pilot_evasive_button.text = "Evasive manoeuvres active"
+		elif task_running:
+			pilot_evasive_button.text = "Starting evasive manoeuvres..."
+		elif get_effective_power("engines") <= 0:
+			pilot_evasive_button.text = "Engines need power"
+		else:
+			pilot_evasive_button.text = "Start evasive manoeuvres"
+		pilot_evasive_button.disabled = not pilot_power_menu_is_open() or pilot_evasive_active or task_running or not current_task.is_empty() or get_effective_power("engines") <= 0
+
+
+func adjust_power_from_pilot_menu(sys_key: String, delta: int) -> void:
+	if not pilot_power_menu_is_open():
+		return
+	adjust_power(sys_key, delta)
+	update_pilot_power_menu_ui()
+
+
+func start_pilot_evasive_from_menu() -> void:
+	if not can_use_pilot_power_menu():
+		return
+	if get_effective_power("engines") <= 0:
+		show_toast("Engines need power", Color8(255, 210, 96), EVENT_ICON_POWER)
+		return
+	if not current_task.is_empty():
+		return
+	pilot_evasive_active = false
+	start_task("operate_pilot", "Start evasive manoeuvres", "pilot", get_system_world_position("pilot"), 1.5)
+	update_pilot_power_menu_ui()
+
+
+func is_pilot_evasive_task_running() -> bool:
+	return not current_task.is_empty() and String(current_task.get("type", "")) == "operate_pilot" and String(current_task.get("target", "")) == "pilot"
+
+
 func toggle_pause() -> void:
 	set_game_paused(not game_paused)
 
 
 func set_game_paused(paused: bool) -> void:
+	if paused:
+		close_pilot_power_menu()
 	game_paused = paused
 	if pause_button:
 		pause_button.text = "Resume / Esc" if game_paused else "Pause / Esc"
@@ -3789,6 +4108,7 @@ func update_hud() -> void:
 	update_ship_prompt_layout()
 	update_hull_breach_alert_layout()
 	update_hud_panel_layout()
+	update_pilot_power_menu_layout()
 	update_start_overlay_layout()
 	if hull_breach_alert_label:
 		hull_breach_alert_label.visible = hull_breach_alert_timer > 0.0
@@ -3799,7 +4119,7 @@ func update_hud() -> void:
 	elif game_mode == GAME_MODE_MULTIPLAYER:
 		mode_label = "Multiplayer"
 	phase_label.text = mode_label + " | Phase: " + game_phase.capitalize()
-	var reactor_boost_text := " | Boost +1 " + format_seconds(reactor_boost_timer) if reactor_boost_timer > 0.0 else ""
+	var reactor_boost_text := " | Boost +" + str(get_active_reactor_boost_bonus()) + " " + format_seconds(reactor_boost_timer) if reactor_boost_timer > 0.0 else ""
 	ship_label.text = "Hull %s %d%% | Shield %s %d/%d\nO2 %s %d%% | P %s %d%% | Scrap %d\nReactor %s %d/%d%s" % [
 		format_status_bar(ship_hull, 100.0),
 		int(ship_hull),
@@ -3834,9 +4154,8 @@ func update_hud() -> void:
 			var icon: TextureRect = power_icons[key]
 			icon.texture = make_system_panel_icon(key)
 			icon.modulate = Color(1.0, 1.0, 1.0, 0.45) if hp <= 0.0 or get_effective_power(key) <= 0 else Color.WHITE
-		power_labels[key].text = "%s  P %d/%d  HP %d%%" % [
+		power_labels[key].text = "%s  P %d  HP %d%%" % [
 			sys["label"],
-			get_effective_power(key),
 			int(power_alloc[key]),
 			hp_percent
 		]
@@ -3877,6 +4196,7 @@ func update_hud() -> void:
 	update_breach_panel()
 	update_pause_overlay_ui()
 	update_multiplayer_ui()
+	update_pilot_power_menu_ui()
 
 
 func update_breach_panel() -> void:
@@ -4058,8 +4378,9 @@ func draw_combat_layout_frames() -> void:
 
 
 func draw_decorations() -> void:
-	if not draw_room_prop_64(1, Vector2i(11, 7)):
-		draw_reactor_core(Vector2i(11, 7))
+	var reactor_cell: Vector2i = systems["reactor"]["grid"]
+	if not draw_room_prop_64(1, reactor_cell):
+		draw_reactor_core(reactor_cell)
 	if not draw_room_prop_64(2, Vector2i(11, 12)):
 		draw_med_bed(Vector2i(11, 12))
 	if not draw_room_prop_64(0, Vector2i(11, 2)):
@@ -4071,6 +4392,7 @@ func draw_decorations() -> void:
 		draw_console(Vector2i(19, 9), Color8(110, 220, 170))
 	if not draw_room_prop_64(5, Vector2i(19, 12)):
 		draw_console(Vector2i(19, 12), Color8(160, 170, 230))
+	draw_console(Vector2i(18, 10), Color8(120, 242, 225))
 
 	draw_chair(Vector2i(10, 3), "up")
 	draw_chair(Vector2i(12, 3), "up")
@@ -4081,7 +4403,6 @@ func draw_decorations() -> void:
 
 	draw_crate_stack(Vector2i(2, 11), Color8(116, 86, 54))
 	draw_crate_stack(Vector2i(5, 11), Color8(92, 104, 118))
-	draw_crate_stack(Vector2i(18, 11), Color8(72, 108, 95))
 	draw_crate_stack(Vector2i(21, 3), Color8(96, 86, 122))
 
 	draw_vent(Vector2i(2, 2))
@@ -4092,7 +4413,10 @@ func draw_decorations() -> void:
 
 	draw_pipe_run(Vector2i(9, 8), Vector2i(14, 8), Color8(158, 116, 54))
 	draw_pipe_run(Vector2i(18, 8), Vector2i(21, 8), Color8(67, 145, 125))
+	draw_pipe_run(Vector2i(18, 10), Vector2i(20, 10), Color8(70, 170, 190))
+	draw_pipe_run(Vector2i(18, 12), Vector2i(20, 12), Color8(74, 136, 210))
 	draw_warning_stripes(Vector2i(9, 6), Vector2i(14, 6))
+	draw_warning_stripes(Vector2i(18, 11), Vector2i(20, 11))
 
 
 func draw_bulkheads() -> void:
@@ -4523,7 +4847,7 @@ func draw_action_feedback() -> void:
 		draw_circle(reactor_center, screen_length(36.0 + pulse * 12.0), Color(0.2, 0.92, 0.72, 0.16 + pulse * 0.16))
 		draw_circle(reactor_center, screen_length(24.0 + pulse * 8.0), Color(0.23, 0.58, 1.0, 0.13 + pulse * 0.16))
 		draw_feedback_icon(EVENT_ICON_REACTOR, reactor_center + screen_vector(Vector2(-34, -46)), max(22.0, screen_length(24.0)), 0.95)
-		draw_feedback_text("+1 ENERGY " + format_seconds(reactor_boost_timer), reactor_center + screen_vector(Vector2(18, -60)), 18, Color8(120, 242, 225), 190.0)
+		draw_feedback_text("+" + str(get_active_reactor_boost_bonus()) + " ENERGY " + format_seconds(reactor_boost_timer), reactor_center + screen_vector(Vector2(18, -60)), 18, Color8(120, 242, 225), 190.0)
 
 	if not current_task.is_empty() and active_crew < crew.size():
 		var member: Dictionary = crew[active_crew]
@@ -4797,6 +5121,62 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("Singleplayer should not show the multiplayer UI.")
 	if not remote_players.is_empty():
 		failures.append("Singleplayer should not keep remote players.")
+	if standalone_pilot_power_menu_enabled():
+		if not hud_power_buttons.is_empty():
+			failures.append("Standalone should not expose power +/- buttons in the right HUD.")
+		if pilot_power_menu == null:
+			failures.append("Pilot power menu was not created.")
+		elif pilot_power_menu.visible:
+			failures.append("Pilot power menu should start hidden.")
+		var saved_actor: Dictionary = crew[active_crew].duplicate(true)
+		var saved_power_alloc: Dictionary = power_alloc.duplicate(true)
+		var saved_task: Dictionary = current_task.duplicate(true)
+		var saved_pilot_evasive := pilot_evasive_active
+		var saved_pilot_focus := pilot_focus_timer
+		var pilot_test_actor: Dictionary = crew[active_crew]
+		pilot_test_actor["pos"] = get_system_world_position("pilot")
+		crew[active_crew] = pilot_test_actor
+		use_system("pilot")
+		if not pilot_power_menu_is_open():
+			failures.append("Pilot Console did not open the standalone power menu.")
+		elif pilot_power_labels.size() != power_order.size():
+			failures.append("Pilot power menu is missing power rows.")
+		close_pilot_power_menu()
+		open_pilot_power_menu()
+		for key in power_alloc.keys():
+			power_alloc[key] = 0
+		var pilot_test_output := get_reactor_output()
+		for i in range(pilot_test_output):
+			adjust_power_from_pilot_menu("shields", 1)
+		if int(power_alloc["shields"]) != pilot_test_output or get_effective_power("shields") != pilot_test_output:
+			failures.append("Pilot power menu did not allow assigning all reactor output to shields.")
+		if int(power_alloc["shields"]) <= 2 and pilot_test_output > 2:
+			failures.append("Standalone power allocation is still capped by the old per-system limit.")
+		for key in power_alloc.keys():
+			power_alloc[key] = 0
+		if get_evasion() != 0.0 or get_enemy_hit_chance_percent() != 100:
+			failures.append("Engines without power should force 100% enemy hit chance.")
+		power_alloc["engines"] = 1
+		pilot_evasive_active = false
+		pilot_focus_timer = 0.0
+		var base_evasion := get_evasion()
+		start_pilot_evasive_from_menu()
+		if not is_pilot_evasive_task_running() or pilot_evasive_active:
+			failures.append("Pilot evasive button did not start a loading task.")
+		current_task["progress"] = current_task["duration"]
+		complete_task()
+		current_task.clear()
+		var evasive_evasion := get_evasion()
+		if not pilot_evasive_active or absf(evasive_evasion - minf(base_evasion * 2.0, 0.90)) > 0.01:
+			failures.append("Evasive manoeuvres did not double the current dodge chance.")
+		close_pilot_power_menu()
+		if pilot_evasive_active or get_evasion() >= evasive_evasion - 0.01:
+			failures.append("Evasive manoeuvres did not end when the pilot power menu closed.")
+		crew[active_crew] = saved_actor
+		power_alloc = saved_power_alloc
+		current_task = saved_task
+		pilot_evasive_active = saved_pilot_evasive
+		pilot_focus_timer = saved_pilot_focus
 	set_game_mode(GAME_MODE_MULTIPLAYER)
 	if multiplayer_row == null or not multiplayer_row.visible:
 		failures.append("Multiplayer mode should show the multiplayer UI.")
@@ -4994,20 +5374,27 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("Room atmosphere state count does not match rooms.")
 	if bulkheads.size() != 4:
 		failures.append("Expected 4 bulkheads.")
+	if room_states.has("Reactor"):
+		failures.append("Old Reactor room should be a Corridor now.")
+	if get_room_at_cell(Vector2i(11, 7)) != "Corridor":
+		failures.append("Old Reactor room cells should be assigned to Corridor.")
+	var reactor_test_cell: Vector2i = systems["reactor"]["grid"]
+	if get_room_at_cell(reactor_test_cell) != "Tech" or String(systems["reactor"]["room"]) != "Tech":
+		failures.append("Reactor system should be in the Tech room.")
 
 	for room_name in room_states.keys():
 		set_room_atmosphere(String(room_name), 10.0, 10.0)
 	set_room_atmosphere("Pilot", 100.0, 100.0)
-	set_bulkhead_closed("pilot_reactor", true)
+	set_bulkhead_closed("pilot_corridor", true)
 	equalize_open_bulkheads(1.0)
-	if absf(get_room_pressure("Pilot") - 100.0) > 0.01 or absf(get_room_pressure("Reactor") - 10.0) > 0.01:
+	if absf(get_room_pressure("Pilot") - 100.0) > 0.01 or absf(get_room_pressure("Corridor") - 10.0) > 0.01:
 		failures.append("Closed bulkhead allowed pressure equalization.")
-	var blocked_path: Array[Vector2] = build_grid_path(Vector2i(11, 2), Vector2i(11, 7))
+	var blocked_path: Array[Vector2] = build_grid_path(Vector2i(11, 2), reactor_test_cell)
 	if not blocked_path.is_empty():
 		failures.append("Closed bulkhead did not block pathfinding.")
-	set_bulkhead_closed("pilot_reactor", false)
+	set_bulkhead_closed("pilot_corridor", false)
 	equalize_open_bulkheads(1.0)
-	if get_room_pressure("Pilot") >= 100.0 or get_room_pressure("Reactor") <= 10.0:
+	if get_room_pressure("Pilot") >= 100.0 or get_room_pressure("Corridor") <= 10.0:
 		failures.append("Open bulkhead did not equalize pressure.")
 	for room_name in room_states.keys():
 		set_room_atmosphere(String(room_name), 100.0, 100.0)
@@ -5109,18 +5496,48 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("Engineer did not fully repair breach.")
 
 	var old_reactor_boost_timer := reactor_boost_timer
+	var old_reactor_boost_bonus := reactor_boost_bonus
+	var saved_boost_actor: Dictionary = crew[active_crew].duplicate(true)
 	reactor_boost_timer = 0.0
+	reactor_boost_bonus = 0
+	var boost_test_actor: Dictionary = crew[active_crew]
+	boost_test_actor["role"] = "Engineer"
+	boost_test_actor["pos"] = cell_center(Vector2i(4, 4))
+	crew[active_crew] = boost_test_actor
 	var reactor_output_before := get_reactor_output()
 	current_task = {"type": "boost_reactor", "target": "reactor"}
 	complete_task()
 	current_task.clear()
 	if absf(reactor_boost_timer - REACTOR_BOOST_DURATION) > 0.01:
 		failures.append("Boost Reactor did not set a 120s timer.")
-	if get_reactor_output() != reactor_output_before + 1:
-		failures.append("Boost Reactor did not add exactly 1 reactor output.")
+	if get_active_reactor_boost_bonus() != 2 or get_reactor_output() != reactor_output_before + 2:
+		failures.append("Engineer Boost Reactor did not add exactly 2 reactor output.")
+	reactor_boost_timer = 0.0
+	reactor_boost_bonus = 0
+	boost_test_actor = crew[active_crew]
+	boost_test_actor["role"] = "Pilot"
+	boost_test_actor["pos"] = cell_center(Vector2i(4, 4))
+	crew[active_crew] = boost_test_actor
+	reactor_output_before = get_reactor_output()
+	current_task = {"type": "boost_reactor", "target": "reactor"}
+	complete_task()
+	current_task.clear()
+	if get_active_reactor_boost_bonus() != 1 or get_reactor_output() != reactor_output_before + 1:
+		failures.append("Non-engineer Boost Reactor did not add exactly 1 reactor output.")
+	boost_test_actor = crew[active_crew]
+	boost_test_actor["role"] = "Engineer"
+	boost_test_actor["pos"] = cell_center(Vector2i(4, 4))
+	crew[active_crew] = boost_test_actor
+	current_task = {"type": "boost_reactor", "target": "reactor"}
+	complete_task()
+	current_task.clear()
+	if get_active_reactor_boost_bonus() != 2:
+		failures.append("Engineer Boost Reactor did not upgrade an active +1 boost to +2.")
+	crew[active_crew] = saved_boost_actor
 	reactor_boost_timer = old_reactor_boost_timer
+	reactor_boost_bonus = old_reactor_boost_bonus
 
-	var path_to_weapons: Array[Vector2] = build_grid_path(Vector2i(11, 7), Vector2i(4, 4))
+	var path_to_weapons: Array[Vector2] = build_grid_path(reactor_test_cell, Vector2i(4, 4))
 	if path_to_weapons.is_empty():
 		failures.append("Click movement path to weapons is empty.")
 
