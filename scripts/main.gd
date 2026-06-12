@@ -1443,28 +1443,6 @@ func build_hud() -> void:
 	reward_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root.add_child(reward_label)
 
-	var action_row := HBoxContainer.new()
-	action_row.add_theme_constant_override("separation", 6)
-	root.add_child(action_row)
-
-	breach_test_button = Button.new()
-	breach_test_button.text = "Test: hull breach"
-	breach_test_button.custom_minimum_size = Vector2(170, 26)
-	breach_test_button.pressed.connect(create_random_hull_breach)
-	action_row.add_child(breach_test_button)
-
-	spawn_enemy_button = Button.new()
-	spawn_enemy_button.text = "Spawn enemy"
-	spawn_enemy_button.custom_minimum_size = Vector2(170, 26)
-	spawn_enemy_button.pressed.connect(start_enemy_encounter)
-	action_row.add_child(spawn_enemy_button)
-
-	spawn_heavy_enemy_button = Button.new()
-	spawn_heavy_enemy_button.text = "Spawn heavy"
-	spawn_heavy_enemy_button.custom_minimum_size = Vector2(170, 26)
-	spawn_heavy_enemy_button.pressed.connect(start_heavy_enemy_encounter)
-	action_row.add_child(spawn_heavy_enemy_button)
-
 	var music_row := HBoxContainer.new()
 	music_row.add_theme_constant_override("separation", 6)
 	root.add_child(music_row)
@@ -1621,6 +1599,37 @@ func build_pause_overlay() -> void:
 	pause_menu_button.icon = make_atlas_icon(hud_widget_texture, 2, 16)
 	pause_menu_button.pressed.connect(return_to_mode_menu)
 	title_row.add_child(pause_menu_button)
+
+	var debug_actions_title := Label.new()
+	debug_actions_title.text = "Debug / Test"
+	debug_actions_title.add_theme_font_size_override("font_size", 18)
+	debug_actions_title.add_theme_color_override("font_color", Color8(255, 205, 128))
+	root.add_child(debug_actions_title)
+
+	var debug_actions_row := HBoxContainer.new()
+	debug_actions_row.add_theme_constant_override("separation", 8)
+	root.add_child(debug_actions_row)
+
+	spawn_enemy_button = Button.new()
+	spawn_enemy_button.text = "Small enemy"
+	spawn_enemy_button.custom_minimum_size = Vector2(160, 30)
+	spawn_enemy_button.icon = make_atlas_icon(event_feedback_texture, EVENT_ICON_ENEMY, 16)
+	spawn_enemy_button.pressed.connect(pause_spawn_small_enemy)
+	debug_actions_row.add_child(spawn_enemy_button)
+
+	spawn_heavy_enemy_button = Button.new()
+	spawn_heavy_enemy_button.text = "Heavy enemy"
+	spawn_heavy_enemy_button.custom_minimum_size = Vector2(160, 30)
+	spawn_heavy_enemy_button.icon = make_atlas_icon(event_feedback_texture, EVENT_ICON_WARNING, 16)
+	spawn_heavy_enemy_button.pressed.connect(pause_spawn_heavy_enemy)
+	debug_actions_row.add_child(spawn_heavy_enemy_button)
+
+	breach_test_button = Button.new()
+	breach_test_button.text = "Test hull breach"
+	breach_test_button.custom_minimum_size = Vector2(180, 30)
+	breach_test_button.icon = make_atlas_icon(event_feedback_texture, EVENT_ICON_DAMAGE, 16)
+	breach_test_button.pressed.connect(pause_create_test_hull_breach)
+	debug_actions_row.add_child(breach_test_button)
 
 	var debug_title := Label.new()
 	debug_title.text = "Debug log"
@@ -2718,6 +2727,21 @@ func start_heavy_enemy_encounter() -> void:
 	start_enemy_encounter_with_variant("heavy")
 
 
+func pause_spawn_small_enemy() -> void:
+	start_enemy_encounter()
+	set_game_paused(false)
+
+
+func pause_spawn_heavy_enemy() -> void:
+	start_heavy_enemy_encounter()
+	set_game_paused(false)
+
+
+func pause_create_test_hull_breach() -> void:
+	create_random_hull_breach()
+	set_game_paused(false)
+
+
 func start_enemy_encounter_with_variant(variant: String) -> void:
 	if game_phase == "combat":
 		add_log("Enemy contact already active.")
@@ -3715,28 +3739,25 @@ func update_hud() -> void:
 
 	if game_phase == "reward":
 		reward_label.text = "Enemy disabled. Choose one jump node. The prototype ends after the jump."
-		breach_test_button.visible = false
-		spawn_enemy_button.visible = false
-		spawn_heavy_enemy_button.visible = false
 		node_a_button.visible = true
 		node_b_button.visible = true
 	elif game_phase == "finished":
 		reward_label.text = "Prototype complete."
-		breach_test_button.visible = false
-		spawn_enemy_button.visible = false
-		spawn_heavy_enemy_button.visible = false
 		node_a_button.visible = false
 		node_b_button.visible = false
 	else:
 		reward_label.text = ""
-		breach_test_button.visible = game_phase != "lost"
-		breach_test_button.disabled = game_phase == "lost"
-		spawn_enemy_button.visible = game_phase == "standby"
-		spawn_enemy_button.disabled = game_phase != "standby"
-		spawn_heavy_enemy_button.visible = game_phase == "standby"
-		spawn_heavy_enemy_button.disabled = game_phase != "standby"
 		node_a_button.visible = false
 		node_b_button.visible = false
+
+	var can_spawn_enemy := game_phase == "standby"
+	var can_test_hull_breach := game_phase != "lost" and game_phase != "finished"
+	breach_test_button.visible = can_test_hull_breach
+	breach_test_button.disabled = not can_test_hull_breach
+	spawn_enemy_button.visible = can_spawn_enemy
+	spawn_enemy_button.disabled = not can_spawn_enemy
+	spawn_heavy_enemy_button.visible = can_spawn_enemy
+	spawn_heavy_enemy_button.disabled = not can_spawn_enemy
 
 	update_breach_panel()
 	update_pause_overlay_ui()
@@ -4697,6 +4718,15 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("Pause overlay did not show the debug log.")
 	if pause_menu_button == null:
 		failures.append("Pause menu is missing the mode menu button.")
+	if spawn_enemy_button == null or spawn_heavy_enemy_button == null or breach_test_button == null:
+		failures.append("Pause menu is missing debug/test action buttons.")
+	else:
+		if not pause_panel.is_ancestor_of(spawn_enemy_button) or not pause_panel.is_ancestor_of(spawn_heavy_enemy_button) or not pause_panel.is_ancestor_of(breach_test_button):
+			failures.append("Debug/test action buttons are not inside the pause menu.")
+		if spawn_enemy_button.text != "Small enemy" or spawn_heavy_enemy_button.text != "Heavy enemy" or breach_test_button.text != "Test hull breach":
+			failures.append("Debug/test action buttons have unexpected labels.")
+		if not spawn_enemy_button.is_visible_in_tree() or not spawn_heavy_enemy_button.is_visible_in_tree() or not breach_test_button.is_visible_in_tree():
+			failures.append("Debug/test action buttons should be visible in the standby pause menu.")
 	var paused_timer_before: float = enemy_fire_timer
 	_process(1.0)
 	if absf(enemy_fire_timer - paused_timer_before) > 0.001:
@@ -4704,6 +4734,54 @@ func run_smoke_checks() -> Dictionary:
 	toggle_pause()
 	if game_paused or pause_overlay.visible or log_label.visible:
 		failures.append("Pause overlay did not hide after resume.")
+	set_game_paused(true)
+	pause_spawn_small_enemy()
+	if game_paused or game_phase != "combat" or not enemy_active or enemy_variant != "standard":
+		failures.append("Small enemy pause action did not spawn a standard enemy and close pause.")
+	game_phase = "standby"
+	enemy_active = false
+	enemy_variant = "standard"
+	set_game_paused(true)
+	pause_spawn_heavy_enemy()
+	if game_paused or game_phase != "combat" or not enemy_active or enemy_variant != "heavy":
+		failures.append("Heavy enemy pause action did not spawn a heavy enemy and close pause.")
+	game_phase = "standby"
+	enemy_active = false
+	enemy_variant = "standard"
+	var breach_count_before_pause_action := 0
+	for hazard in hazards:
+		if hazard["type"] == "breach":
+			breach_count_before_pause_action += 1
+	set_game_paused(true)
+	pause_create_test_hull_breach()
+	var breach_count_after_pause_action := 0
+	for hazard in hazards:
+		if hazard["type"] == "breach":
+			breach_count_after_pause_action += 1
+	if game_paused or breach_count_after_pause_action <= breach_count_before_pause_action:
+		failures.append("Hull breach pause action did not create a breach and close pause.")
+	for i in range(hazards.size() - 1, -1, -1):
+		if hazards[i]["type"] == "breach":
+			hazards.remove_at(i)
+	hull_breach_alert_timer = 0.0
+	hull_hit_flash = 0.0
+	shake_timer = 0.0
+	ship_draw_offset = Vector2.ZERO
+	game_phase = "combat"
+	update_hud()
+	if spawn_enemy_button.visible or spawn_heavy_enemy_button.visible or not breach_test_button.visible:
+		failures.append("Pause debug/test visibility rules are wrong during combat.")
+	game_phase = "finished"
+	update_hud()
+	if spawn_enemy_button.visible or spawn_heavy_enemy_button.visible or breach_test_button.visible:
+		failures.append("Pause debug/test visibility rules are wrong after finished.")
+	game_phase = "standby"
+	enemy_active = false
+	enemy_variant = "standard"
+	update_hud()
+	floating_events.clear()
+	toast_events.clear()
+	system_flash_timers.clear()
 	toggle_pause()
 	return_to_mode_menu()
 	if game_mode != GAME_MODE_MENU:
