@@ -135,6 +135,7 @@ var pause_backdrop: ColorRect
 var pause_panel: PanelContainer
 var pause_title_label: Label
 var pause_resume_button: Button
+var pause_menu_button: Button
 var phase_label: Label
 var reward_label: Label
 var breach_test_button: Button
@@ -871,7 +872,12 @@ func set_game_mode(mode: String) -> void:
 	game_mode = mode
 	if start_overlay:
 		start_overlay.visible = game_mode == GAME_MODE_MENU
-	if mode == GAME_MODE_SINGLEPLAYER:
+	if mode == GAME_MODE_MENU:
+		if game_paused:
+			set_game_paused(false)
+		disconnect_multiplayer("MP offline")
+		remote_players.clear()
+	elif mode == GAME_MODE_SINGLEPLAYER:
 		disconnect_multiplayer("SP local")
 		remote_players.clear()
 	elif mode == GAME_MODE_MULTIPLAYER:
@@ -882,6 +888,11 @@ func set_game_mode(mode: String) -> void:
 	update_multiplayer_ui()
 	update_hud()
 	queue_redraw()
+
+
+func return_to_mode_menu() -> void:
+	set_game_mode(GAME_MODE_MENU)
+	add_log("Returned to mode menu.")
 
 
 func connect_multiplayer() -> void:
@@ -1603,6 +1614,13 @@ func build_pause_overlay() -> void:
 	pause_resume_button.custom_minimum_size = Vector2(120, 30)
 	pause_resume_button.pressed.connect(toggle_pause)
 	title_row.add_child(pause_resume_button)
+
+	pause_menu_button = Button.new()
+	pause_menu_button.text = "Mode Menu"
+	pause_menu_button.custom_minimum_size = Vector2(140, 30)
+	pause_menu_button.icon = make_atlas_icon(hud_widget_texture, 2, 16)
+	pause_menu_button.pressed.connect(return_to_mode_menu)
+	title_row.add_child(pause_menu_button)
 
 	var debug_title := Label.new()
 	debug_title.text = "Debug log"
@@ -4677,6 +4695,8 @@ func run_smoke_checks() -> Dictionary:
 	toggle_pause()
 	if not game_paused or not pause_overlay.visible or not log_label.visible:
 		failures.append("Pause overlay did not show the debug log.")
+	if pause_menu_button == null:
+		failures.append("Pause menu is missing the mode menu button.")
 	var paused_timer_before: float = enemy_fire_timer
 	_process(1.0)
 	if absf(enemy_fire_timer - paused_timer_before) > 0.001:
@@ -4684,6 +4704,17 @@ func run_smoke_checks() -> Dictionary:
 	toggle_pause()
 	if game_paused or pause_overlay.visible or log_label.visible:
 		failures.append("Pause overlay did not hide after resume.")
+	toggle_pause()
+	return_to_mode_menu()
+	if game_mode != GAME_MODE_MENU:
+		failures.append("Pause mode menu button did not return to the mode menu.")
+	if game_paused or pause_overlay.visible or log_label.visible:
+		failures.append("Returning to the mode menu did not close the pause overlay.")
+	if start_overlay == null or not start_overlay.visible:
+		failures.append("Returning to the mode menu did not show the start screen.")
+	if multiplayer_row != null and multiplayer_row.visible:
+		failures.append("Mode menu should hide multiplayer controls after returning from pause.")
+	select_singleplayer_mode()
 	show_world_event("TEST", cell_center(Vector2i(4, 4)), Color.WHITE, EVENT_ICON_CHECK, 0.2)
 	show_toast("TEST TOAST", Color.WHITE, EVENT_ICON_WARNING, 0.2)
 	flash_system("weapons", 0.2)
