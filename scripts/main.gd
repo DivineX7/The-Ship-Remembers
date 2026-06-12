@@ -8,6 +8,9 @@ const INTERACT_RANGE := 54.0
 const CREW_RADIUS := 10.0
 const ENEMY_RECT := Rect2(1160, 84, 430, 260)
 const HUD_RECT := Rect2(1160, 376, 600, 650)
+const HUD_SAFE_MARGIN := 12.0
+const HUD_MIN_WIDTH := 320.0
+const HUD_MIN_HEIGHT := 220.0
 const SPRITE_SOURCE_SIZE := 32.0
 const HULL_BREACH_SOURCE_SIZE := 64.0
 const REACTOR_BOOST_DURATION := 120.0
@@ -123,6 +126,7 @@ var shake_strength := 0.0
 var ship_draw_offset := Vector2.ZERO
 
 var hud_layer: CanvasLayer
+var hud_panel: PanelContainer
 var ship_label: Label
 var crew_label: Label
 var task_label: Label
@@ -170,6 +174,7 @@ var character_buttons: Dictionary = {}
 var start_singleplayer_button: Button
 var start_multiplayer_button: Button
 var power_labels: Dictionary = {}
+var power_icons: Dictionary = {}
 var room_world_labels: Array = []
 var system_world_labels: Dictionary = {}
 var crew_world_labels: Array = []
@@ -193,6 +198,7 @@ var hull_breach_fx_texture: Texture2D
 var hull_breach_tile_texture: Texture2D
 var hull_breach_clamp_texture: Texture2D
 var hull_breach_ui_texture: Texture2D
+var door_texture: Texture2D
 var crew_texture: Texture2D
 var crew_roles_texture: Texture2D
 var enemy_texture: Texture2D
@@ -205,6 +211,8 @@ var weapon_shield_fx_texture: Texture2D
 var fire_texture: Texture2D
 var system_damage_texture: Texture2D
 var room_alert_texture: Texture2D
+var room_prop_texture_64: Texture2D
+var room_prop_texture_96: Texture2D
 
 const SOUND_RATE := 22050
 const MUSIC_PATHS := {
@@ -309,6 +317,7 @@ func load_graphics() -> void:
 	hull_breach_tile_texture = load_png_texture("res://assets/graphics/hull_breach_tiles_32.png")
 	hull_breach_clamp_texture = load_png_texture("res://assets/graphics/hull_breach_clamps_32.png")
 	hull_breach_ui_texture = load_png_texture("res://assets/graphics/hull_breach_ui_32.png")
+	door_texture = load_png_texture("res://assets/graphics/doors_airlocks_32.png")
 	crew_texture = load_png_texture("res://assets/graphics/crew_engineer_32.png")
 	crew_roles_texture = load_png_texture("res://assets/graphics/crew_roles_32.png")
 	enemy_texture = load_png_texture("res://assets/graphics/enemy_raider_256x160.png")
@@ -321,6 +330,8 @@ func load_graphics() -> void:
 	fire_texture = load_png_texture("res://assets/graphics/fire_set_32.png")
 	system_damage_texture = load_png_texture("res://assets/graphics/system_damage_32.png")
 	room_alert_texture = load_png_texture("res://assets/graphics/room_alert_overlays_64.png")
+	room_prop_texture_64 = load_png_texture("res://assets/graphics/room_props_64.png")
+	room_prop_texture_96 = load_png_texture("res://assets/graphics/room_props_96.png")
 
 
 func load_png_texture(path: String) -> Texture2D:
@@ -399,6 +410,33 @@ func system_frame(sys_key: String) -> int:
 			return 6
 		_:
 			return 1
+
+
+func room_prop_frame_for_system(sys_key: String) -> int:
+	match sys_key:
+		"pilot":
+			return 0
+		"reactor":
+			return 1
+		"medbay":
+			return 2
+		"weapons":
+			return 3
+		"life_support":
+			return 4
+		"engines":
+			return 5
+		_:
+			return -1
+
+
+func make_system_panel_icon(sys_key: String) -> Texture2D:
+	var prop_frame := room_prop_frame_for_system(sys_key)
+	if prop_frame >= 0:
+		var prop_icon := make_atlas_icon(room_prop_texture_96, prop_frame, 6, 96.0)
+		if prop_icon != null:
+			return prop_icon
+	return make_atlas_icon(system_texture, system_frame(sys_key), 7)
 
 
 func build_rooms() -> void:
@@ -1349,21 +1387,30 @@ func build_hud() -> void:
 	hud_layer.add_child(hull_breach_alert_label)
 	update_hull_breach_alert_layout()
 
-	var panel := PanelContainer.new()
-	panel.position = HUD_RECT.position
-	panel.custom_minimum_size = HUD_RECT.size
-	hud_layer.add_child(panel)
+	hud_panel = PanelContainer.new()
+	hud_panel.clip_contents = true
+	hud_layer.add_child(hud_panel)
+	update_hud_panel_layout()
 
 	var margin := MarginContainer.new()
+	margin.clip_contents = true
 	margin.add_theme_constant_override("margin_left", 10)
 	margin.add_theme_constant_override("margin_top", 10)
 	margin.add_theme_constant_override("margin_right", 10)
 	margin.add_theme_constant_override("margin_bottom", 10)
-	panel.add_child(margin)
+	hud_panel.add_child(margin)
+
+	var scroll := ScrollContainer.new()
+	scroll.clip_contents = true
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	margin.add_child(scroll)
 
 	var root := VBoxContainer.new()
+	root.clip_contents = true
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root.add_theme_constant_override("separation", 3)
-	margin.add_child(root)
+	scroll.add_child(root)
 
 	phase_label = Label.new()
 	phase_label.add_theme_font_size_override("font_size", 15)
@@ -1377,6 +1424,8 @@ func build_hud() -> void:
 	root.add_child(pause_button)
 
 	multiplayer_row = HBoxContainer.new()
+	multiplayer_row.clip_contents = true
+	multiplayer_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	multiplayer_row.add_theme_constant_override("separation", 6)
 	root.add_child(multiplayer_row)
 
@@ -1387,7 +1436,8 @@ func build_hud() -> void:
 
 	multiplayer_url_edit = LineEdit.new()
 	multiplayer_url_edit.text = multiplayer_url
-	multiplayer_url_edit.custom_minimum_size = Vector2(250, 24)
+	multiplayer_url_edit.custom_minimum_size = Vector2(120, 24)
+	multiplayer_url_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	multiplayer_row.add_child(multiplayer_url_edit)
 
 	multiplayer_connect_button = Button.new()
@@ -1398,13 +1448,20 @@ func build_hud() -> void:
 
 	multiplayer_status_label = Label.new()
 	multiplayer_status_label.text = multiplayer_status
-	multiplayer_status_label.custom_minimum_size = Vector2(170, 22)
+	multiplayer_status_label.clip_text = true
+	multiplayer_status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	multiplayer_status_label.custom_minimum_size = Vector2(74, 22)
+	multiplayer_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	multiplayer_row.add_child(multiplayer_status_label)
 
 	ship_label = Label.new()
+	ship_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ship_label.clip_text = true
 	root.add_child(ship_label)
 
 	crew_label = Label.new()
+	crew_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	crew_label.clip_text = true
 	root.add_child(crew_label)
 
 	var power_title := Label.new()
@@ -1415,11 +1472,23 @@ func build_hud() -> void:
 	for sys_key in power_order:
 		var captured_key: String = sys_key
 		var row := HBoxContainer.new()
+		row.clip_contents = true
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_theme_constant_override("separation", 4)
 		root.add_child(row)
 
+		var icon := TextureRect.new()
+		icon.custom_minimum_size = Vector2(28, 28)
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		row.add_child(icon)
+		power_icons[captured_key] = icon
+
 		var label := Label.new()
-		label.custom_minimum_size = Vector2(430, 20)
+		label.clip_text = true
+		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.custom_minimum_size = Vector2(0, 20)
 		row.add_child(label)
 		power_labels[captured_key] = label
 
@@ -1437,13 +1506,17 @@ func build_hud() -> void:
 
 	task_label = Label.new()
 	task_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	task_label.clip_text = true
 	root.add_child(task_label)
 
 	reward_label = Label.new()
 	reward_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	reward_label.clip_text = true
 	root.add_child(reward_label)
 
 	var music_row := HBoxContainer.new()
+	music_row.clip_contents = true
+	music_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	music_row.add_theme_constant_override("separation", 6)
 	root.add_child(music_row)
 
@@ -1463,7 +1536,8 @@ func build_hud() -> void:
 	music_volume_slider.max_value = 100.0
 	music_volume_slider.step = 5.0
 	music_volume_slider.value = music_volume_percent
-	music_volume_slider.custom_minimum_size = Vector2(230, 22)
+	music_volume_slider.custom_minimum_size = Vector2(96, 22)
+	music_volume_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	music_volume_slider.value_changed.connect(_on_music_volume_changed)
 	music_row.add_child(music_volume_slider)
 
@@ -1479,11 +1553,15 @@ func build_hud() -> void:
 	music_row.add_child(music_mute_button)
 
 	music_volume_label = Label.new()
-	music_volume_label.custom_minimum_size = Vector2(110, 22)
+	music_volume_label.clip_text = true
+	music_volume_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	music_volume_label.custom_minimum_size = Vector2(76, 22)
 	music_row.add_child(music_volume_label)
 	update_music_volume_ui()
 
 	var sfx_row := HBoxContainer.new()
+	sfx_row.clip_contents = true
+	sfx_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sfx_row.add_theme_constant_override("separation", 6)
 	root.add_child(sfx_row)
 
@@ -1503,7 +1581,8 @@ func build_hud() -> void:
 	sfx_volume_slider.max_value = 100.0
 	sfx_volume_slider.step = 5.0
 	sfx_volume_slider.value = sfx_volume_percent
-	sfx_volume_slider.custom_minimum_size = Vector2(230, 22)
+	sfx_volume_slider.custom_minimum_size = Vector2(96, 22)
+	sfx_volume_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sfx_volume_slider.value_changed.connect(_on_sfx_volume_changed)
 	sfx_row.add_child(sfx_volume_slider)
 
@@ -1519,7 +1598,9 @@ func build_hud() -> void:
 	sfx_row.add_child(sfx_mute_button)
 
 	sfx_volume_label = Label.new()
-	sfx_volume_label.custom_minimum_size = Vector2(110, 22)
+	sfx_volume_label.clip_text = true
+	sfx_volume_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	sfx_volume_label.custom_minimum_size = Vector2(76, 22)
 	sfx_row.add_child(sfx_volume_label)
 	update_sfx_volume_ui()
 
@@ -1895,7 +1976,7 @@ func handle_left_click(pos: Vector2) -> void:
 			return
 		queue_action_to_system("enemy", "weapons")
 		return
-	if HUD_RECT.has_point(pos) or not get_play_view_rect().has_point(pos):
+	if get_hud_rect().has_point(pos) or not get_play_view_rect().has_point(pos):
 		return
 
 	var world_pos := screen_to_world(pos)
@@ -3291,11 +3372,31 @@ func get_ship_world_rect() -> Rect2:
 	return Rect2(SHIP_OFFSET, Vector2(GRID_W * TILE_SIZE, GRID_H * TILE_SIZE))
 
 
+func get_hud_rect() -> Rect2:
+	var viewport_size := get_viewport_rect().size
+	if viewport_size.x <= HUD_SAFE_MARGIN * 2.0 or viewport_size.y <= HUD_SAFE_MARGIN * 2.0:
+		return Rect2(Vector2.ZERO, Vector2(max(0.0, viewport_size.x), max(0.0, viewport_size.y)))
+	var usable_width: float = viewport_size.x - HUD_SAFE_MARGIN * 2.0
+	var usable_height: float = viewport_size.y - HUD_SAFE_MARGIN * 2.0
+	var min_width: float = min(HUD_MIN_WIDTH, usable_width)
+	var min_height: float = min(HUD_MIN_HEIGHT, usable_height)
+	var width: float = min(HUD_RECT.size.x, usable_width)
+	if viewport_size.x < HUD_RECT.position.x + HUD_RECT.size.x + HUD_SAFE_MARGIN:
+		width = min(width, max(min_width, viewport_size.x * 0.34))
+	width = clampf(width, min_width, usable_width)
+	var x: float = clampf(viewport_size.x - width - HUD_SAFE_MARGIN, HUD_SAFE_MARGIN, viewport_size.x - width)
+	var y: float = min(HUD_RECT.position.y, max(HUD_SAFE_MARGIN, viewport_size.y - min_height - HUD_SAFE_MARGIN))
+	var height: float = min(HUD_RECT.size.y, max(min_height, viewport_size.y - y - HUD_SAFE_MARGIN))
+	height = min(height, usable_height)
+	return Rect2(Vector2(x, y), Vector2(width, height))
+
+
 func get_play_view_rect() -> Rect2:
 	var viewport_size := get_viewport_rect().size
+	var hud_rect := get_hud_rect()
 	var left := 24.0
 	var top := 64.0
-	var right: float = min(HUD_RECT.position.x - 36.0, viewport_size.x - 24.0)
+	var right: float = min(hud_rect.position.x - 36.0, viewport_size.x - 24.0)
 	var bottom: float = viewport_size.y - 86.0
 	return Rect2(Vector2(left, top), Vector2(max(320.0, right - left), max(260.0, bottom - top)))
 
@@ -3363,6 +3464,15 @@ func update_ship_prompt_layout() -> void:
 	var view_rect := get_play_view_rect()
 	ship_prompt_label.position = Vector2(view_rect.position.x, view_rect.end.y + 10.0)
 	ship_prompt_label.custom_minimum_size = Vector2(view_rect.size.x, 48.0)
+
+
+func update_hud_panel_layout() -> void:
+	if not hud_panel:
+		return
+	var rect := get_hud_rect()
+	hud_panel.position = rect.position
+	hud_panel.custom_minimum_size = rect.size
+	hud_panel.size = rect.size
 
 
 func update_hull_breach_alert_layout() -> void:
@@ -3678,6 +3788,7 @@ func update_hud() -> void:
 
 	update_ship_prompt_layout()
 	update_hull_breach_alert_layout()
+	update_hud_panel_layout()
 	update_start_overlay_layout()
 	if hull_breach_alert_label:
 		hull_breach_alert_label.visible = hull_breach_alert_timer > 0.0
@@ -3719,6 +3830,10 @@ func update_hud() -> void:
 		var max_hp := float(sys["max_hp"])
 		var hp := float(sys["hp"])
 		var hp_percent := int(round((hp / maxf(1.0, max_hp)) * 100.0))
+		if power_icons.has(key):
+			var icon: TextureRect = power_icons[key]
+			icon.texture = make_system_panel_icon(key)
+			icon.modulate = Color(1.0, 1.0, 1.0, 0.45) if hp <= 0.0 or get_effective_power(key) <= 0 else Color.WHITE
 		power_labels[key].text = "%s  P %d/%d  HP %d%%" % [
 			sys["label"],
 			get_effective_power(key),
@@ -3943,13 +4058,19 @@ func draw_combat_layout_frames() -> void:
 
 
 func draw_decorations() -> void:
-	draw_reactor_core(Vector2i(11, 7))
-	draw_med_bed(Vector2i(11, 12))
-	draw_console(Vector2i(11, 2), Color8(80, 190, 220))
-	draw_console(Vector2i(4, 4), Color8(230, 125, 80))
+	if not draw_room_prop_64(1, Vector2i(11, 7)):
+		draw_reactor_core(Vector2i(11, 7))
+	if not draw_room_prop_64(2, Vector2i(11, 12)):
+		draw_med_bed(Vector2i(11, 12))
+	if not draw_room_prop_64(0, Vector2i(11, 2)):
+		draw_console(Vector2i(11, 2), Color8(80, 190, 220))
+	if not draw_room_prop_64(3, Vector2i(4, 4)):
+		draw_console(Vector2i(4, 4), Color8(230, 125, 80))
 	draw_console(Vector2i(19, 4), Color8(85, 175, 240))
-	draw_console(Vector2i(19, 9), Color8(110, 220, 170))
-	draw_console(Vector2i(19, 12), Color8(160, 170, 230))
+	if not draw_room_prop_64(4, Vector2i(19, 9)):
+		draw_console(Vector2i(19, 9), Color8(110, 220, 170))
+	if not draw_room_prop_64(5, Vector2i(19, 12)):
+		draw_console(Vector2i(19, 12), Color8(160, 170, 230))
 
 	draw_chair(Vector2i(10, 3), "up")
 	draw_chair(Vector2i(12, 3), "up")
@@ -3980,10 +4101,17 @@ func draw_bulkheads() -> void:
 		var cells: Array = bulkhead["cells"]
 		for cell in cells:
 			var rect := cell_rect(cell, 8.0)
-			var frame := 6 if closed else 7
-			if not draw_atlas_frame(hull_breach_tile_texture, frame, 8, rect):
-				draw_rect(rect, Color8(88, 40, 42) if closed else Color8(42, 88, 58))
-				draw_rect(rect, Color8(230, 220, 160), false, screen_stroke(2.0))
+			var door_frame := 2 if closed else 1
+			if not closed:
+				for room_name in bulkhead.get("rooms", []):
+					if get_room_pressure(String(room_name)) < 92.0:
+						door_frame = 3
+						break
+			if not draw_atlas_frame(door_texture, door_frame, 8, rect):
+				var frame := 6 if closed else 7
+				if not draw_atlas_frame(hull_breach_tile_texture, frame, 8, rect):
+					draw_rect(rect, Color8(88, 40, 42) if closed else Color8(42, 88, 58))
+					draw_rect(rect, Color8(230, 220, 160), false, screen_stroke(2.0))
 			var stripe_color := Color8(255, 84, 74) if closed else Color8(80, 230, 126)
 			draw_line(rect.position + screen_vector(Vector2(4, 4)), rect.end - screen_vector(Vector2(4, 4)), stripe_color, screen_stroke(2.0))
 			draw_line(Vector2(rect.position.x + screen_length(4.0), rect.end.y - screen_length(4.0)), Vector2(rect.end.x - screen_length(4.0), rect.position.y + screen_length(4.0)), stripe_color, screen_stroke(2.0))
@@ -3995,6 +4123,12 @@ func cell_rect(cell: Vector2i, inset: float = 0.0) -> Rect2:
 
 func draw_cell_center(cell: Vector2i) -> Vector2:
 	return world_to_screen(cell_center(cell))
+
+
+func draw_room_prop_64(frame: int, cell: Vector2i, modulate: Color = Color.WHITE) -> bool:
+	var center := draw_cell_center(cell)
+	var size := screen_vector(Vector2(78, 78))
+	return draw_atlas_frame_sized(room_prop_texture_64, frame, 6, Rect2(center - size * 0.5, size), 64.0, modulate)
 
 
 func draw_console(cell: Vector2i, accent: Color) -> void:
@@ -4558,6 +4692,7 @@ func run_smoke_checks() -> Dictionary:
 		"hull_breach_tiles_32.png": hull_breach_tile_texture,
 		"hull_breach_clamps_32.png": hull_breach_clamp_texture,
 		"hull_breach_ui_32.png": hull_breach_ui_texture,
+		"doors_airlocks_32.png": door_texture,
 		"crew_engineer_32.png": crew_texture,
 		"crew_roles_32.png": crew_roles_texture,
 		"enemy_raider_256x160.png": enemy_texture,
@@ -4569,11 +4704,21 @@ func run_smoke_checks() -> Dictionary:
 		"weapon_shield_fx_32.png": weapon_shield_fx_texture,
 		"fire_set_32.png": fire_texture,
 		"system_damage_32.png": system_damage_texture,
-		"room_alert_overlays_64.png": room_alert_texture
+		"room_alert_overlays_64.png": room_alert_texture,
+		"room_props_64.png": room_prop_texture_64,
+		"room_props_96.png": room_prop_texture_96
 	}
 	for texture_name in texture_checks.keys():
 		if texture_checks[texture_name] == null:
 			failures.append("Missing graphic texture: " + String(texture_name))
+	var viewport_rect := Rect2(Vector2.ZERO, get_viewport_rect().size)
+	var hud_rect := get_hud_rect()
+	if hud_rect.position.x < viewport_rect.position.x or hud_rect.position.y < viewport_rect.position.y or hud_rect.end.x > viewport_rect.end.x or hud_rect.end.y > viewport_rect.end.y:
+		failures.append("HUD panel rect can overflow the viewport.")
+	if hud_panel == null:
+		failures.append("HUD panel was not created.")
+	elif not hud_panel.clip_contents:
+		failures.append("HUD panel is not clipping overflowing content.")
 	for music_key in ["peace", "battle", "win"]:
 		if not music_tracks.has(music_key):
 			failures.append("Missing music track: " + music_key)
@@ -4912,7 +5057,7 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Breach minigame popup is not attached to the playfield canvas layer.")
 		if not breach_panel.visible:
 			failures.append("Breach minigame popup did not become visible.")
-		if HUD_RECT.has_point(breach_panel.position):
+		if get_hud_rect().has_point(breach_panel.position):
 			failures.append("Breach minigame popup is still positioned inside the right HUD.")
 		if close_breach_panel_button.text != "X":
 			failures.append("Breach minigame popup does not expose an X close button.")
