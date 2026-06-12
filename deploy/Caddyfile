@@ -11,6 +11,9 @@ http://95.217.219.113 {
 	@health path /health
 	reverse_proxy @health websocket:8080
 
+	@godot_export path / /index.html /index.js /index.pck /index.wasm /index.audio.worklet.js /index.audio.position.worklet.js
+	header @godot_export Cache-Control "no-store"
+
 	root * /srv
 	file_server
 }
