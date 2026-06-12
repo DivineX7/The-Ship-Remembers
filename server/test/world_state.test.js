@@ -78,10 +78,25 @@ test("updates breach repair progress and removes completed breaches", () => {
     type: "request_breach_action",
     action: "weld",
     hazard_id: 1,
-    amount: 40
+    amount: 40,
+    actor_role: "Pilot"
   });
   assert.equal(weld.ok, true);
-  assert.equal(weld.events[0].type, "hazard_removed");
+  assert.equal(weld.events[0].type, "hazard_updated");
+  assert.equal(worldState.hazards.length, 1);
+  assert.equal(worldState.hazards[0].sealed, true);
+  assert.equal(worldState.hazards[0].integrity, 40);
+  assert.equal(worldState.hazards[0].needs_engineer, true);
+
+  const engineerWeld = handleWorldMessage(worldState, {
+    type: "request_breach_action",
+    action: "weld",
+    hazard_id: 1,
+    amount: 1,
+    actor_role: "Engineer"
+  });
+  assert.equal(engineerWeld.ok, true);
+  assert.equal(engineerWeld.events[0].type, "hazard_removed");
   assert.equal(worldState.hazards.length, 0);
 });
 

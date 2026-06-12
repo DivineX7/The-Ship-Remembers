@@ -4,6 +4,7 @@ const GRID_H = 15;
 const VALID_ROOMS = new Set(["Weapons", "Pilot", "Corridor", "Medbay", "Tech"]);
 const VALID_SEVERITIES = new Set(["crack", "hole", "rupture"]);
 const VALID_HAZARD_TYPES = new Set(["breach"]);
+const VALID_ACTOR_ROLES = new Set(["Engineer", "Pilot", "Medical Doctor", "Security Officer", "Quartermaster"]);
 
 const DEFAULT_BULKHEADS = [
   { id: "weapons_corridor", label: "Weapons/Corridor", rooms: ["Weapons", "Corridor"], cells: [{ x: 7, y: 7 }], closed: false },
@@ -109,6 +110,11 @@ function normalizeRoom(value) {
   return VALID_ROOMS.has(room) ? room : null;
 }
 
+function normalizeActorRole(value) {
+  const role = stringField(value, "", 32);
+  return VALID_ACTOR_ROLES.has(role) ? role : "";
+}
+
 function normalizeRoomState(value, fallbackRoom = "") {
   if (value == null || typeof value !== "object") {
     return null;
@@ -170,7 +176,8 @@ function makeBreach(message, worldState) {
     patched: false,
     align: 0,
     clamps: [false, false, false, false],
-    weld: 0
+    weld: 0,
+    needs_engineer: false
   };
 }
 
@@ -261,15 +268,29 @@ function handleBreachAction(worldState, message) {
       if (!allClampsSet(hazard)) {
         return { ok: false, error: "clamps_required" };
       }
+      const actorRole = normalizeActorRole(message.actor_role ?? message.actorRole ?? message.role);
       const amount = clampNumber(message.amount, 0, 0, 75);
       hazard.weld = Math.min(100, hazard.weld + amount);
+      if (actorRole === "Engineer") {
+        hazard.needs_engineer = false;
+      }
       if (hazard.weld >= 100) {
-        const index = findHazardIndex(worldState, hazard.id);
-        if (index !== -1) {
-          worldState.hazards.splice(index, 1);
+        if (actorRole === "Engineer") {
+          const index = findHazardIndex(worldState, hazard.id);
+          if (index !== -1) {
+            worldState.hazards.splice(index, 1);
+          }
+          events.push({ type: "hazard_removed", hazard_id: hazard.id });
+        } else {
+          hazard.sealed = true;
+          hazard.integrity = 40;
+          hazard.patched = true;
+          hazard.repair_stage = "engineer_required";
+          hazard.needs_engineer = true;
+          events.push({ type: "hazard_updated", hazard: publicHazard(hazard) });
         }
-        events.push({ type: "hazard_removed", hazard_id: hazard.id });
       } else {
+        hazard.needs_engineer = false;
         events.push({ type: "hazard_updated", hazard: publicHazard(hazard) });
       }
       break;

@@ -202,6 +202,7 @@ var sfx_last_nonzero_percent := 10
 var oxygen_low_alarm_active := false
 var hull_critical_alarm_active := false
 var audio_enabled := true
+var audio_user_started := false
 var tile_texture: Texture2D
 var system_texture: Texture2D
 var hazard_texture: Texture2D
@@ -301,6 +302,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if game_mode == GAME_MODE_MENU:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
+		ensure_audio_from_user_action()
 		if event.keycode == KEY_ESCAPE:
 			if close_pilot_power_menu():
 				get_viewport().set_input_as_handled()
@@ -321,6 +323,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.keycode == KEY_E:
 			interact_nearby()
 	elif not game_paused and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		ensure_audio_from_user_action()
 		handle_left_click(event.position)
 
 
@@ -799,6 +802,28 @@ func update_music_state() -> void:
 		music_player.play()
 
 
+func ensure_audio_from_user_action() -> void:
+	if not audio_enabled:
+		return
+	apply_sfx_volume()
+	if music_player == null:
+		return
+	apply_music_volume()
+	var music_key := get_music_key_for_phase()
+	if not audio_user_started:
+		audio_user_started = true
+		if music_tracks.has(music_key):
+			current_music_key = music_key
+			music_player.stop()
+			music_player.stream = music_tracks[music_key]
+			music_player.play()
+			update_music_volume_ui()
+		else:
+			update_music_state()
+	elif not music_player.playing:
+		update_music_state()
+
+
 func play_music(music_key: String) -> void:
 	if music_player == null:
 		return
@@ -903,6 +928,7 @@ func update_sfx_volume_ui() -> void:
 
 
 func toggle_multiplayer_connection() -> void:
+	ensure_audio_from_user_action()
 	if game_mode != GAME_MODE_MULTIPLAYER:
 		select_multiplayer_mode()
 		return
@@ -913,10 +939,12 @@ func toggle_multiplayer_connection() -> void:
 
 
 func select_singleplayer_mode() -> void:
+	ensure_audio_from_user_action()
 	set_game_mode(GAME_MODE_SINGLEPLAYER)
 
 
 func select_multiplayer_mode() -> void:
+	ensure_audio_from_user_action()
 	set_game_mode(GAME_MODE_MULTIPLAYER)
 	connect_multiplayer()
 
@@ -1317,6 +1345,7 @@ func request_multiplayer_breach_action(action: String, hazard: Dictionary, extra
 	payload["type"] = "request_breach_action"
 	payload["action"] = action
 	payload["hazard_id"] = int(hazard["id"])
+	payload["actor_role"] = get_active_role()
 	payload["room_state"] = room_state_to_network(String(hazard.get("room", "")))
 	return send_multiplayer_world_request(payload)
 
@@ -1365,7 +1394,8 @@ func network_hazard_to_local(data) -> Dictionary:
 		"patched": bool(data.get("patched", false)),
 		"align": float(data.get("align", 0.0)),
 		"clamps": [bool(clamps[0]), bool(clamps[1]), bool(clamps[2]), bool(clamps[3])],
-		"weld": float(data.get("weld", 0.0))
+		"weld": float(data.get("weld", 0.0)),
+		"needs_engineer": bool(data.get("needs_engineer", data.get("needsEngineer", false)))
 	}
 
 
@@ -1481,6 +1511,10 @@ func apply_multiplayer_hazard_updated(data) -> void:
 			play_sound("breach_sealed")
 			show_world_event("PATCH SET", hazard_world_position(hazard), Color8(255, 222, 112), EVENT_ICON_CHECK)
 			add_log("Emergency patch seated. Leak reduced.")
+		elif not bool(previous.get("needs_engineer", false)) and bool(hazard.get("needs_engineer", false)):
+			play_sound("breach_sealed")
+			show_world_event("ENGINEER REQUIRED", hazard_world_position(hazard), Color8(255, 218, 120), EVENT_ICON_WARNING, 2.2)
+			add_log("Breach sealed temporarily at 40%. Engineer must finish it.")
 		elif count_locked_clamps(hazard) > count_locked_clamps(previous):
 			if all_breach_clamps_set(hazard):
 				show_world_event("READY TO WELD", hazard_world_position(hazard), Color8(255, 224, 115), EVENT_ICON_CHECK, 2.1)
@@ -1650,6 +1684,7 @@ func cleanup_for_test() -> void:
 		music_player.free()
 		music_player = null
 	music_tracks.clear()
+	audio_user_started = false
 	atlas_icon_cache.clear()
 
 
@@ -2907,7 +2942,9 @@ func complete_breach_repair(hazard_id: int) -> void:
 		hazard["sealed"] = true
 		hazard["integrity"] = 40.0
 		hazard["patched"] = true
-		hazard["repair_stage"] = "clamps"
+		hazard["repair_stage"] = "engineer_required"
+		hazard["weld"] = 100.0
+		hazard["needs_engineer"] = true
 		hazards[index] = hazard
 		play_sound("breach_sealed")
 		show_world_event("PATCHED", breach_pos, Color8(255, 218, 120), EVENT_ICON_CHECK)
@@ -3668,6 +3705,7 @@ func create_hazard_at(cell: Vector2i, hazard_type: String, room_name: String = "
 		hazard["align"] = 0.0
 		hazard["clamps"] = [false, false, false, false]
 		hazard["weld"] = 0.0
+		hazard["needs_engineer"] = false
 	next_hazard_id += 1
 	hazards.append(hazard)
 	if hazard_type == "breach":
@@ -4572,6 +4610,9 @@ func update_breach_panel() -> void:
 	var room_o2 := get_room_oxygen(room_name)
 	var leak := get_breach_leak_rate(hazard)
 	var stage := String(hazard.get("repair_stage", "align")).capitalize()
+	var needs_engineer := bool(hazard.get("needs_engineer", false))
+	if needs_engineer:
+		stage = "Engineer required"
 	breach_title_label.text = severity + " breach - " + room_name
 	breach_status_label.text = "Stage %s | P %d%% | O2 %d%% | Leak %.1f/s | Align %d%% | Weld %d%%" % [
 		stage,
@@ -4603,7 +4644,8 @@ func update_breach_panel() -> void:
 		button.icon = make_atlas_icon(hull_breach_clamp_texture, clamp_frame, 4)
 		button.text = ("OK" if locked else "C" + str(i + 1))
 
-	weld_button.disabled = not all_breach_clamps_set(hazard) or not can_work
+	weld_button.disabled = not all_breach_clamps_set(hazard) or not can_work or (needs_engineer and get_active_role() != "Engineer")
+	weld_button.text = "Final Weld" if needs_engineer and get_active_role() == "Engineer" else ("Engineer Required" if needs_engineer else "Weld / Test")
 	weld_button.icon = make_atlas_icon(hull_breach_ui_texture, 0 if float(hazard.get("weld", 0.0)) >= 100.0 else 3, 4)
 
 
@@ -5226,6 +5268,9 @@ func draw_action_feedback() -> void:
 			else:
 				ratio = clampf(float(hazard.get("weld", 0.0)) / 100.0, 0.0, 1.0)
 				label = "WELDING " + str(int(ratio * 100.0)) + "%"
+			if bool(hazard.get("needs_engineer", false)):
+				ratio = 1.0
+				label = "ENGINEER REQUIRED"
 			if all_breach_clamps_set(hazard) and float(hazard.get("weld", 0.0)) <= 0.0:
 				label = "READY TO WELD"
 			var breach_progress_size := Vector2(max(58.0, screen_length(58.0)), max(58.0, screen_length(58.0)))
@@ -5645,6 +5690,28 @@ func run_smoke_checks() -> Dictionary:
 		var synced_breach: Dictionary = hazards[synced_breach_index]
 		if not bool(synced_breach.get("patched", false)) or not all_breach_clamps_set(synced_breach) or int(synced_breach.get("weld", 0)) != 64:
 			failures.append("Multiplayer hazard_updated did not apply repair progress.")
+	handle_multiplayer_message({
+		"type": "hazard_updated",
+		"hazard": {
+			"id": 101,
+			"type": "breach",
+			"grid": {"x": 10, "y": 10},
+			"room": "Medbay",
+			"sealed": true,
+			"integrity": 40,
+			"source": "smoke",
+			"severity": "rupture",
+			"repair_stage": "engineer_required",
+			"patched": true,
+			"align": 100,
+			"clamps": [true, true, true, true],
+			"weld": 100,
+			"needs_engineer": true
+		}
+	})
+	synced_breach_index = get_hazard_index(101)
+	if synced_breach_index == -1 or not bool(hazards[synced_breach_index].get("needs_engineer", false)):
+		failures.append("Multiplayer non-engineer weld should keep the breach and mark Engineer required.")
 	handle_multiplayer_message({"type": "bulkhead_updated", "bulkhead": {"id": "corridor_medbay", "label": "Corridor/Medbay", "rooms": ["Corridor", "Medbay"], "cells": [{"x": 11, "y": 9}, {"x": 12, "y": 9}], "closed": true}})
 	var synced_bulkhead_index := find_bulkhead_index("corridor_medbay")
 	if synced_bulkhead_index == -1 or not bool(bulkheads[synced_bulkhead_index].get("closed", false)):
