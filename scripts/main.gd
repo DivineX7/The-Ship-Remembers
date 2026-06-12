@@ -1507,7 +1507,7 @@ func build_hud() -> void:
 		row.add_child(label)
 		power_labels[captured_key] = label
 
-		if OS.has_feature("web"):
+		if not standalone_pilot_power_menu_enabled():
 			var minus := Button.new()
 			minus.text = "-"
 			minus.custom_minimum_size = Vector2(28, 22)
@@ -3740,7 +3740,7 @@ func add_log(message: String) -> void:
 
 
 func standalone_pilot_power_menu_enabled() -> bool:
-	return not OS.has_feature("web")
+	return true
 
 
 func pilot_power_menu_is_open() -> bool:
