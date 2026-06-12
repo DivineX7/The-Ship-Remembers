@@ -1,6 +1,6 @@
 extends Node2D
 
-const BUILD_VERSION := "0.1001"
+const BUILD_VERSION := "0.1002"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
