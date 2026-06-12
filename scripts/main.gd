@@ -1,5 +1,6 @@
 extends Node2D
 
+const BUILD_VERSION := "0.1001"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
@@ -129,6 +130,7 @@ var ship_draw_offset := Vector2.ZERO
 
 var hud_layer: CanvasLayer
 var hud_panel: PanelContainer
+var version_label: Label
 var ship_label: Label
 var crew_label: Label
 var task_label: Label
@@ -1104,7 +1106,11 @@ func handle_multiplayer_message(message: Dictionary) -> void:
 				for player in players:
 					if typeof(player) == TYPE_DICTIONARY:
 						set_remote_player_state(String(player.get("id", "")), player)
+			if message.has("worldState"):
+				apply_multiplayer_world_state(message["worldState"])
 			multiplayer_status = "MP " + multiplayer_client_id
+		"world_state":
+			apply_multiplayer_world_state(message.get("worldState", {}))
 		"position":
 			set_remote_player_state(String(message.get("id", "")), message)
 		"player_left":
@@ -1114,6 +1120,16 @@ func handle_multiplayer_message(message: Dictionary) -> void:
 			if joined_id != "" and joined_id != multiplayer_client_id and not remote_players.has(joined_id):
 				var spawn_pos := get_ship_world_rect().get_center()
 				remote_players[joined_id] = make_remote_player_defaults(joined_id, spawn_pos)
+		"hazard_spawned":
+			apply_multiplayer_hazard_spawned(message.get("hazard", {}))
+		"hazard_updated":
+			apply_multiplayer_hazard_updated(message.get("hazard", {}))
+		"hazard_removed":
+			apply_multiplayer_hazard_removed(int(message.get("hazard_id", message.get("hazardId", -1))))
+		"room_state_updated":
+			apply_multiplayer_room_state_updated(message)
+		"bulkhead_updated":
+			apply_multiplayer_bulkhead_updated(message.get("bulkhead", {}))
 		"error":
 			multiplayer_status = "MP error"
 
@@ -1249,6 +1265,279 @@ func send_multiplayer_position() -> void:
 	multiplayer_socket.send_text(JSON.stringify(payload))
 
 
+func multiplayer_world_sync_enabled() -> bool:
+	return game_mode == GAME_MODE_MULTIPLAYER
+
+
+func multiplayer_can_send_world_request() -> bool:
+	return multiplayer_world_sync_enabled() and multiplayer_socket != null and multiplayer_socket.get_ready_state() == WebSocketPeer.STATE_OPEN
+
+
+func send_multiplayer_world_request(payload: Dictionary) -> bool:
+	if not multiplayer_can_send_world_request():
+		add_log("Multiplayer world sync is not connected.")
+		show_toast("MP world sync offline", Color8(255, 210, 96), EVENT_ICON_WARNING)
+		return false
+	payload["v"] = MULTIPLAYER_PROTOCOL_VERSION
+	multiplayer_socket.send_text(JSON.stringify(payload))
+	return true
+
+
+func vector_to_network_cell(cell: Vector2i) -> Dictionary:
+	return {"x": cell.x, "y": cell.y}
+
+
+func room_state_to_network(room_name: String) -> Dictionary:
+	return {
+		"room": room_name,
+		"pressure": get_room_pressure(room_name),
+		"oxygen": get_room_oxygen(room_name)
+	}
+
+
+func request_multiplayer_spawn_breach_at(cell: Vector2i, severity: String, source: String = "") -> bool:
+	var room_name := get_room_at_cell(cell)
+	if room_name == "":
+		add_log("Cannot spawn synced breach outside a room.")
+		return false
+	return send_multiplayer_world_request({
+		"type": "request_spawn_breach",
+		"grid": vector_to_network_cell(cell),
+		"room": room_name,
+		"severity": severity,
+		"source": source,
+		"room_state": room_state_to_network(room_name)
+	})
+
+
+func request_multiplayer_breach_action(action: String, hazard: Dictionary, extra: Dictionary = {}) -> bool:
+	if hazard.is_empty():
+		return false
+	var payload := extra.duplicate(true)
+	payload["type"] = "request_breach_action"
+	payload["action"] = action
+	payload["hazard_id"] = int(hazard["id"])
+	payload["room_state"] = room_state_to_network(String(hazard.get("room", "")))
+	return send_multiplayer_world_request(payload)
+
+
+func request_multiplayer_bulkhead_toggle(index: int) -> bool:
+	if index < 0 or index >= bulkheads.size():
+		return false
+	var bulkhead: Dictionary = bulkheads[index]
+	return send_multiplayer_world_request({
+		"type": "request_breach_action",
+		"action": "toggle_bulkhead",
+		"bulkhead_id": String(bulkhead.get("id", "")),
+		"closed": not bool(bulkhead.get("closed", false))
+	})
+
+
+func network_cell_to_vector(value) -> Vector2i:
+	if typeof(value) == TYPE_DICTIONARY:
+		return Vector2i(int(value.get("x", 0)), int(value.get("y", 0)))
+	if typeof(value) == TYPE_ARRAY and value.size() >= 2:
+		return Vector2i(int(value[0]), int(value[1]))
+	return Vector2i.ZERO
+
+
+func network_hazard_to_local(data) -> Dictionary:
+	if typeof(data) != TYPE_DICTIONARY:
+		return {}
+	var hazard_id := int(data.get("id", -1))
+	var hazard_type := String(data.get("type", ""))
+	if hazard_id <= 0 or hazard_type == "":
+		return {}
+	var grid := network_cell_to_vector(data.get("grid", {"x": int(data.get("grid_x", 0)), "y": int(data.get("grid_y", 0))}))
+	var clamps: Array = data.get("clamps", [false, false, false, false])
+	while clamps.size() < 4:
+		clamps.append(false)
+	return {
+		"id": hazard_id,
+		"type": hazard_type,
+		"grid": grid,
+		"room": String(data.get("room", get_room_at_cell(grid))),
+		"sealed": bool(data.get("sealed", false)),
+		"integrity": float(data.get("integrity", 0.0)),
+		"source": String(data.get("source", "")),
+		"severity": String(data.get("severity", "hole")),
+		"repair_stage": String(data.get("repair_stage", data.get("repairStage", "align"))),
+		"patched": bool(data.get("patched", false)),
+		"align": float(data.get("align", 0.0)),
+		"clamps": [bool(clamps[0]), bool(clamps[1]), bool(clamps[2]), bool(clamps[3])],
+		"weld": float(data.get("weld", 0.0))
+	}
+
+
+func network_bulkhead_to_local(data) -> Dictionary:
+	if typeof(data) != TYPE_DICTIONARY:
+		return {}
+	var cells := []
+	var network_cells = data.get("cells", [])
+	if typeof(network_cells) == TYPE_ARRAY:
+		for cell_data in network_cells:
+			cells.append(network_cell_to_vector(cell_data))
+	var linked_rooms := []
+	var rooms_data = data.get("rooms", [])
+	if typeof(rooms_data) == TYPE_ARRAY:
+		for room_name in rooms_data:
+			linked_rooms.append(String(room_name))
+	return {
+		"id": String(data.get("id", "")),
+		"label": String(data.get("label", "")),
+		"rooms": linked_rooms,
+		"cells": cells,
+		"closed": bool(data.get("closed", false))
+	}
+
+
+func apply_multiplayer_world_state(state) -> void:
+	if typeof(state) != TYPE_DICTIONARY:
+		return
+	if state.has("roomStates"):
+		var next_room_states := {}
+		for room in rooms:
+			var room_name := String(room["name"])
+			next_room_states[room_name] = {"pressure": 100.0, "oxygen": 100.0}
+		var network_room_states = state["roomStates"]
+		if typeof(network_room_states) == TYPE_DICTIONARY:
+			for room_name in network_room_states.keys():
+				var room_state = network_room_states[room_name]
+				if typeof(room_state) == TYPE_DICTIONARY:
+					next_room_states[String(room_name)] = {
+						"pressure": clampf(float(room_state.get("pressure", 100.0)), 0.0, 100.0),
+						"oxygen": clampf(float(room_state.get("oxygen", 100.0)), 0.0, 100.0)
+					}
+		room_states = next_room_states
+		oxygen = get_average_room_oxygen()
+	if state.has("bulkheads"):
+		var next_bulkheads := []
+		var network_bulkheads = state["bulkheads"]
+		if typeof(network_bulkheads) == TYPE_ARRAY:
+			for bulkhead_data in network_bulkheads:
+				var bulkhead := network_bulkhead_to_local(bulkhead_data)
+				if not bulkhead.is_empty():
+					next_bulkheads.append(bulkhead)
+		if not next_bulkheads.is_empty():
+			bulkheads = next_bulkheads
+	if state.has("hazards"):
+		hazards.clear()
+		var network_hazards = state["hazards"]
+		if typeof(network_hazards) == TYPE_ARRAY:
+			for hazard_data in network_hazards:
+				var hazard := network_hazard_to_local(hazard_data)
+				if not hazard.is_empty():
+					hazards.append(hazard)
+	if state.has("nextHazardId"):
+		next_hazard_id = max(next_hazard_id, int(state["nextHazardId"]))
+	if active_breach_id != -1 and get_hazard_index(active_breach_id) == -1:
+		close_breach_minigame()
+	update_hud()
+	queue_redraw()
+
+
+func upsert_multiplayer_hazard(hazard: Dictionary, show_feedback: bool) -> void:
+	if hazard.is_empty():
+		return
+	var index := get_hazard_index(int(hazard["id"]))
+	var was_new := index == -1
+	if was_new:
+		hazards.append(hazard)
+	else:
+		hazards[index] = hazard
+	next_hazard_id = max(next_hazard_id, int(hazard["id"]) + 1)
+	if show_feedback and was_new and String(hazard.get("type", "")) == "breach":
+		play_sound("breach_start")
+		show_hull_breach_alert(String(hazard.get("room", "")))
+		show_world_event("BREACH", hazard_world_position(hazard), Color8(255, 82, 72), EVENT_ICON_WARNING, 2.2)
+	update_hud()
+	queue_redraw()
+
+
+func count_locked_clamps(hazard: Dictionary) -> int:
+	var count := 0
+	var clamps: Array = hazard.get("clamps", [])
+	for clamp_set in clamps:
+		if bool(clamp_set):
+			count += 1
+	return count
+
+
+func apply_multiplayer_hazard_spawned(data) -> void:
+	upsert_multiplayer_hazard(network_hazard_to_local(data), true)
+
+
+func apply_multiplayer_hazard_updated(data) -> void:
+	var hazard := network_hazard_to_local(data)
+	if hazard.is_empty():
+		return
+	var previous := {}
+	var index := get_hazard_index(int(hazard["id"]))
+	if index != -1:
+		previous = hazards[index].duplicate(true)
+	upsert_multiplayer_hazard(hazard, false)
+	if not previous.is_empty():
+		if not bool(previous.get("patched", false)) and bool(hazard.get("patched", false)):
+			play_sound("breach_sealed")
+			show_world_event("PATCH SET", hazard_world_position(hazard), Color8(255, 222, 112), EVENT_ICON_CHECK)
+			add_log("Emergency patch seated. Leak reduced.")
+		elif count_locked_clamps(hazard) > count_locked_clamps(previous):
+			if all_breach_clamps_set(hazard):
+				show_world_event("READY TO WELD", hazard_world_position(hazard), Color8(255, 224, 115), EVENT_ICON_CHECK, 2.1)
+				add_log("All clamps locked. Ready to weld.")
+			else:
+				show_world_event("CLAMP LOCKED", hazard_world_position(hazard), Color8(124, 239, 142), EVENT_ICON_LOCK)
+				add_log("Clamp locked.")
+
+
+func apply_multiplayer_hazard_removed(hazard_id: int) -> void:
+	var index := get_hazard_index(hazard_id)
+	if index == -1:
+		return
+	var hazard: Dictionary = hazards[index]
+	var breach_pos := hazard_world_position(hazard)
+	hazards.remove_at(index)
+	if active_breach_id == hazard_id:
+		active_breach_id = -1
+		breach_popup_anchor_world = breach_pos
+		has_breach_popup_anchor = true
+		breach_popup_close_timer = 1.0
+		breach_popup_complete_message = "Hull breach sealed. Popup closing..."
+	play_sound("breach_sealed")
+	play_sound("repair_done")
+	show_world_event("BREACH SEALED", breach_pos, Color8(120, 244, 158), EVENT_ICON_CHECK, 2.2)
+	add_log("Hull breach sealed.")
+	update_hud()
+	queue_redraw()
+
+
+func apply_multiplayer_room_state_updated(message: Dictionary) -> void:
+	var room_name := String(message.get("room", ""))
+	if room_name == "" or not room_states.has(room_name):
+		return
+	var state = message.get("state", {})
+	if typeof(state) != TYPE_DICTIONARY:
+		return
+	set_room_atmosphere(room_name, float(state.get("pressure", get_room_pressure(room_name))), float(state.get("oxygen", get_room_oxygen(room_name))))
+	oxygen = get_average_room_oxygen()
+	update_hud()
+
+
+func apply_multiplayer_bulkhead_updated(data) -> void:
+	var bulkhead := network_bulkhead_to_local(data)
+	if bulkhead.is_empty():
+		return
+	var index := find_bulkhead_index(String(bulkhead.get("id", "")))
+	if index == -1:
+		bulkheads.append(bulkhead)
+	else:
+		bulkheads[index] = bulkhead
+	if bool(bulkhead.get("closed", false)):
+		move_crew_out_of_bulkhead_cells(bulkhead)
+	update_hud()
+	queue_redraw()
+
+
 func update_remote_player_timeouts() -> void:
 	var now := get_multiplayer_time()
 	for player_id in remote_players.keys():
@@ -1378,6 +1667,16 @@ func make_world_label(text: String, color: Color, size: int) -> Label:
 func build_hud() -> void:
 	hud_layer = CanvasLayer.new()
 	add_child(hud_layer)
+
+	version_label = Label.new()
+	version_label.text = "v" + BUILD_VERSION
+	version_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	version_label.add_theme_font_size_override("font_size", 14)
+	version_label.add_theme_color_override("font_color", Color8(178, 196, 210))
+	version_label.add_theme_color_override("font_outline_color", Color8(4, 6, 10))
+	version_label.add_theme_constant_override("outline_size", 4)
+	hud_layer.add_child(version_label)
+	update_version_label_layout()
 
 	ship_prompt_label = Label.new()
 	ship_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -2490,6 +2789,9 @@ func work_on_breach_align() -> void:
 	if bool(hazard.get("patched", false)):
 		add_log("Emergency patch is already aligned.")
 		return
+	if multiplayer_world_sync_enabled():
+		request_multiplayer_breach_action("align_patch", hazard, {"amount": get_breach_alignment_step(hazard)})
+		return
 
 	hazard["align"] = min(100.0, float(hazard.get("align", 0.0)) + get_breach_alignment_step(hazard))
 	if float(hazard["align"]) >= 100.0:
@@ -2519,6 +2821,9 @@ func toggle_active_breach_clamp(clamp_index: int) -> void:
 	var clamps: Array = hazard.get("clamps", [false, false, false, false])
 	if clamp_index < 0 or clamp_index >= clamps.size():
 		return
+	if multiplayer_world_sync_enabled():
+		request_multiplayer_breach_action("toggle_clamp", hazard, {"clamp_index": clamp_index})
+		return
 	clamps[clamp_index] = true
 	hazard["clamps"] = clamps
 	if all_breach_clamps_set(hazard):
@@ -2544,6 +2849,9 @@ func weld_active_breach() -> void:
 		return
 
 	var step := 36.0 * get_task_efficiency("repair_breach", int(hazard["id"]))
+	if multiplayer_world_sync_enabled():
+		request_multiplayer_breach_action("weld", hazard, {"amount": step})
+		return
 	hazard["weld"] = min(100.0, float(hazard.get("weld", 0.0)) + step)
 	if float(hazard["weld"]) >= 100.0:
 		complete_breach_repair(int(hazard["id"]))
@@ -2566,6 +2874,9 @@ func isolate_active_breach_room() -> void:
 	var hazard := get_active_breach()
 	if hazard.is_empty():
 		return
+	if multiplayer_world_sync_enabled():
+		request_multiplayer_breach_action("isolate_room", hazard)
+		return
 	close_room_bulkheads(String(hazard["room"]))
 
 
@@ -2577,6 +2888,9 @@ func complete_breach_repair(hazard_id: int) -> void:
 
 	var hazard: Dictionary = hazards[index]
 	var breach_pos := hazard_world_position(hazard)
+	if multiplayer_world_sync_enabled():
+		request_multiplayer_breach_action("weld", hazard, {"amount": 100.0})
+		return
 	if get_active_role() == "Engineer":
 		breach_popup_anchor_world = hazard_world_position(hazard)
 		has_breach_popup_anchor = true
@@ -3019,6 +3333,9 @@ func set_bulkhead_closed(bulkhead_id: String, closed: bool) -> void:
 func toggle_bulkhead(index: int) -> void:
 	if index < 0 or index >= bulkheads.size():
 		return
+	if multiplayer_world_sync_enabled():
+		request_multiplayer_bulkhead_toggle(index)
+		return
 	var bulkhead: Dictionary = bulkheads[index]
 	var next_closed := not bool(bulkhead.get("closed", false))
 	bulkhead["closed"] = next_closed
@@ -3245,12 +3562,23 @@ func create_hazard_near_system(sys_key: String, hazard_type: String, severity: S
 	var cells := get_walkable_cells_in_room(room_name)
 	if cells.is_empty():
 		return
-	create_hazard_at(cells[randi() % cells.size()], hazard_type, room_name, severity, source)
+	var cell: Vector2i = cells[randi() % cells.size()]
+	if multiplayer_world_sync_enabled() and hazard_type == "breach":
+		var breach_severity := severity if severity != "" else "hole"
+		request_multiplayer_spawn_breach_at(cell, breach_severity, source)
+		return
+	create_hazard_at(cell, hazard_type, room_name, severity, source)
 
 
 func create_heavy_enemy_breach_near_system(sys_key: String) -> bool:
 	if has_active_hull_breach():
 		return false
+	if multiplayer_world_sync_enabled():
+		var sys: Dictionary = systems[sys_key]
+		var cells := get_walkable_cells_in_room(String(sys["room"]))
+		if cells.is_empty():
+			return false
+		return request_multiplayer_spawn_breach_at(cells[randi() % cells.size()], "rupture", "heavy_enemy")
 	create_hazard_near_system(sys_key, "breach", "rupture", "heavy_enemy")
 	return true
 
@@ -3267,6 +3595,11 @@ func create_random_hull_breach() -> int:
 	var cell: Vector2i = candidates[randi() % candidates.size()]
 	var room_name := get_room_at_cell(cell)
 	var severity := String(BREACH_SEVERITIES[randi() % BREACH_SEVERITIES.size()])
+	if multiplayer_world_sync_enabled():
+		if request_multiplayer_spawn_breach_at(cell, severity, "test"):
+			hull_hit_flash = 0.28
+			start_ship_shake(0.28, 6.0)
+		return -1
 	var hazard_id := create_hazard_at(cell, "breach", room_name, severity)
 	hull_hit_flash = 0.28
 	start_ship_shake(0.28, 6.0)
@@ -3635,6 +3968,15 @@ func update_ship_prompt_layout() -> void:
 	var view_rect := get_play_view_rect()
 	ship_prompt_label.position = Vector2(view_rect.position.x, view_rect.end.y + 10.0)
 	ship_prompt_label.custom_minimum_size = Vector2(view_rect.size.x, 48.0)
+
+
+func update_version_label_layout() -> void:
+	if not version_label:
+		return
+	var viewport_size := get_viewport_rect().size
+	version_label.position = Vector2(10.0, max(0.0, viewport_size.y - 30.0))
+	version_label.custom_minimum_size = Vector2(160.0, 22.0)
+	version_label.size = version_label.custom_minimum_size
 
 
 func update_hud_panel_layout() -> void:
@@ -4106,6 +4448,7 @@ func update_hud() -> void:
 		return
 
 	update_ship_prompt_layout()
+	update_version_label_layout()
 	update_hull_breach_alert_layout()
 	update_hud_panel_layout()
 	update_pilot_power_menu_layout()
@@ -5043,6 +5386,12 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("HUD panel was not created.")
 	elif not hud_panel.clip_contents:
 		failures.append("HUD panel is not clipping overflowing content.")
+	if version_label == null:
+		failures.append("Version label was not created.")
+	elif version_label.text != "v" + BUILD_VERSION:
+		failures.append("Version label does not show the build version.")
+	elif version_label.position.x > 16.0 or version_label.position.y < get_viewport_rect().size.y - 40.0:
+		failures.append("Version label is not anchored near the bottom-left corner.")
 	for music_key in ["peace", "battle", "win"]:
 		if not music_tracks.has(music_key):
 			failures.append("Missing music track: " + music_key)
@@ -5233,6 +5582,84 @@ func run_smoke_checks() -> Dictionary:
 	handle_multiplayer_message({"type": "player_left", "id": "peer_test"})
 	if remote_players.has("peer_test"):
 		failures.append("Multiplayer player_left did not remove the remote player.")
+	handle_multiplayer_message({
+		"type": "world_state",
+		"worldState": {
+			"hazards": [{
+				"id": 101,
+				"type": "breach",
+				"grid": {"x": 10, "y": 10},
+				"room": "Medbay",
+				"sealed": false,
+				"integrity": 0,
+				"source": "smoke",
+				"severity": "rupture",
+				"repair_stage": "align",
+				"patched": false,
+				"align": 0,
+				"clamps": [false, false, false, false],
+				"weld": 0
+			}],
+			"roomStates": {
+				"Weapons": {"pressure": 100, "oxygen": 100},
+				"Pilot": {"pressure": 100, "oxygen": 100},
+				"Corridor": {"pressure": 100, "oxygen": 100},
+				"Medbay": {"pressure": 64, "oxygen": 72},
+				"Tech": {"pressure": 100, "oxygen": 100}
+			},
+			"bulkheads": [
+				{"id": "weapons_corridor", "label": "Weapons/Corridor", "rooms": ["Weapons", "Corridor"], "cells": [{"x": 7, "y": 7}], "closed": false},
+				{"id": "corridor_tech", "label": "Corridor/Tech", "rooms": ["Corridor", "Tech"], "cells": [{"x": 16, "y": 7}], "closed": false},
+				{"id": "pilot_corridor", "label": "Pilot/Corridor", "rooms": ["Pilot", "Corridor"], "cells": [{"x": 11, "y": 5}, {"x": 12, "y": 5}], "closed": false},
+				{"id": "corridor_medbay", "label": "Corridor/Medbay", "rooms": ["Corridor", "Medbay"], "cells": [{"x": 11, "y": 9}, {"x": 12, "y": 9}], "closed": false}
+			],
+			"nextHazardId": 102
+		}
+	})
+	if get_hazard_index(101) == -1:
+		failures.append("Multiplayer world_state did not apply active hazards.")
+	if absf(get_room_pressure("Medbay") - 64.0) > 0.01 or absf(get_room_oxygen("Medbay") - 72.0) > 0.01:
+		failures.append("Multiplayer world_state did not apply room atmosphere.")
+	handle_multiplayer_message({
+		"type": "hazard_updated",
+		"hazard": {
+			"id": 101,
+			"type": "breach",
+			"grid": {"x": 10, "y": 10},
+			"room": "Medbay",
+			"sealed": true,
+			"integrity": 0,
+			"source": "smoke",
+			"severity": "rupture",
+			"repair_stage": "weld",
+			"patched": true,
+			"align": 100,
+			"clamps": [true, true, true, true],
+			"weld": 64
+		}
+	})
+	var synced_breach_index := get_hazard_index(101)
+	if synced_breach_index == -1:
+		failures.append("Multiplayer hazard_updated removed the breach unexpectedly.")
+	else:
+		var synced_breach: Dictionary = hazards[synced_breach_index]
+		if not bool(synced_breach.get("patched", false)) or not all_breach_clamps_set(synced_breach) or int(synced_breach.get("weld", 0)) != 64:
+			failures.append("Multiplayer hazard_updated did not apply repair progress.")
+	handle_multiplayer_message({"type": "bulkhead_updated", "bulkhead": {"id": "corridor_medbay", "label": "Corridor/Medbay", "rooms": ["Corridor", "Medbay"], "cells": [{"x": 11, "y": 9}, {"x": 12, "y": 9}], "closed": true}})
+	var synced_bulkhead_index := find_bulkhead_index("corridor_medbay")
+	if synced_bulkhead_index == -1 or not bool(bulkheads[synced_bulkhead_index].get("closed", false)):
+		failures.append("Multiplayer bulkhead_updated did not close the synced bulkhead.")
+	handle_multiplayer_message({"type": "room_state_updated", "room": "Medbay", "state": {"pressure": 42, "oxygen": 51}})
+	if absf(get_room_pressure("Medbay") - 42.0) > 0.01 or absf(get_room_oxygen("Medbay") - 51.0) > 0.01:
+		failures.append("Multiplayer room_state_updated did not update atmosphere.")
+	open_breach_minigame(101)
+	handle_multiplayer_message({"type": "hazard_removed", "hazard_id": 101})
+	if get_hazard_index(101) != -1 or active_breach_id == 101:
+		failures.append("Multiplayer hazard_removed did not remove the active breach.")
+	hazards.clear()
+	active_breach_id = -1
+	setup_room_states()
+	setup_bulkheads()
 	set_game_mode(GAME_MODE_SINGLEPLAYER)
 	if not remote_players.is_empty():
 		failures.append("Returning to singleplayer did not clear remote players.")

@@ -22,13 +22,13 @@ Open this folder in Godot or run:
 - `Spawn heavy`: bring in a stronger non-lethal raider that can strip shields and create one active hull breach
 - Left-click active enemy ship: walk to weapons and fire when charged
 - `E`: interact with nearby system, fire, breach, bulkhead, med device or console
-- Mouse: power allocation buttons
+- Pilot Console: power allocation and evasive manoeuvres menu
 
 ## Prototype Scope
 
 - 40x40 prototype tile grid for fullscreen readability
 - 1920x1080 prototype viewport tuned for fullscreen testing
-- 5 ship rooms: Weapons, Pilot, Reactor, Medbay, Tech
+- 5 ship rooms: Weapons, Pilot, Corridor, Medbay, Tech
 - 1 crew member: Engineer
 - Larger combat layout with player ship on the left and enemy exterior view on the right
 - Systems: Reactor, Weapons, Shields, Life Support, Engines, Med Device, Pilot Console
@@ -51,9 +51,9 @@ Open this folder in Godot or run:
 .\Godot_v4.6.3-stable_win64_console.exe --headless --path . --script res://tests/smoke_test.gd
 ```
 
-## Optional Multiplayer Position Sync
+## Optional Multiplayer Browser Sync
 
-This prototype has a small WebSocket vertical slice for browser multiplayer tests. It only synchronizes player positions. Ship systems, weapons, breaches, hazards, combat, power allocation and oxygen are still local singleplayer simulation.
+This prototype has a small WebSocket vertical slice for browser multiplayer tests. It synchronizes player positions and hull-breach world state. Breach spawn, clamp state, patch/weld progress, removal, room atmosphere snapshots and bulkhead state are relayed through the WebSocket server. Ship systems, weapons, fires, combat and power allocation are still local prototype simulation.
 
 If no WebSocket server is running, the game continues to work as normal singleplayer. Multiplayer starts only when the in-game `MP` row is connected.
 
@@ -92,6 +92,8 @@ Then:
 3. In each client, keep the default MP URL `ws://localhost:8080/ws`.
 4. Press `Connect`.
 5. Move the local crew member. Other clients should see a blue remote-player marker.
+6. Open the pause menu and use `Test hull breach`; both clients should see the same breach.
+7. Repair the breach from either client; patch/clamp/weld progress should update on both clients.
 
 ### Later Browser/Web Test
 
@@ -167,4 +169,4 @@ The raw IP on HTTP redirects there so Godot Web runs in a secure browser context
 - Put Caddy, nginx or Traefik in front of the WebSocket server for TLS and `wss://`.
 - Open firewall ports `80`, `443` and, only if testing directly by IP, `8080`.
 - Serve the Godot Web export as static files.
-- Keep the WebSocket server authoritative only for presence/position until gameplay sync is designed.
+- Keep expanding server authority before syncing combat, systems, fire and power allocation.

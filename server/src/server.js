@@ -1,5 +1,6 @@
 import http from "node:http";
 import { WebSocketServer } from "ws";
+import { createWorldState, handleWorldMessage, snapshotWorldState } from "./world_state.js";
 
 const PORT = Number.parseInt(process.env.PORT ?? "8080", 10);
 const HOST = process.env.HOST ?? "0.0.0.0";
@@ -7,6 +8,7 @@ const MAX_TEXT_LENGTH = 32;
 
 let nextClientId = 1;
 const clients = new Map();
+const worldState = createWorldState();
 
 const server = http.createServer((req, res) => {
   if (req.url === "/health") {
@@ -120,7 +122,8 @@ wss.on("connection", (ws) => {
     alive: true
   });
 
-  send(ws, { type: "welcome", id: clientId, players: snapshotFor(clientId) });
+  send(ws, { type: "welcome", id: clientId, players: snapshotFor(clientId), worldState: snapshotWorldState(worldState) });
+  send(ws, { type: "world_state", worldState: snapshotWorldState(worldState) });
   broadcast({ type: "player_joined", id: clientId }, clientId);
 
   ws.on("message", (rawMessage) => {
@@ -132,22 +135,32 @@ wss.on("connection", (ws) => {
       return;
     }
 
-    if (message.type !== "position") {
+    if (message.type === "position") {
+      const playerState = playerStateFromMessage(message);
+      if (playerState == null) {
+        send(ws, { type: "error", error: "invalid_position" });
+        return;
+      }
+
+      const client = clients.get(clientId);
+      if (!client) {
+        return;
+      }
+      client.state = playerState;
+      broadcast({ type: "position", id: clientId, ...playerState }, clientId);
       return;
     }
 
-    const playerState = playerStateFromMessage(message);
-    if (playerState == null) {
-      send(ws, { type: "error", error: "invalid_position" });
-      return;
+    if (message.type === "request_spawn_breach" || message.type === "request_breach_action") {
+      const result = handleWorldMessage(worldState, message);
+      if (!result.ok) {
+        send(ws, { type: "error", error: result.error });
+        return;
+      }
+      for (const event of result.events ?? []) {
+        broadcast(event);
+      }
     }
-
-    const client = clients.get(clientId);
-    if (!client) {
-      return;
-    }
-    client.state = playerState;
-    broadcast({ type: "position", id: clientId, ...playerState }, clientId);
   });
 
   ws.on("pong", () => {
