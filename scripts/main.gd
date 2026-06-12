@@ -1,6 +1,6 @@
 extends Node2D
 
-const BUILD_VERSION := "0.1003"
+const BUILD_VERSION := "0.1004"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
@@ -2016,49 +2016,6 @@ func build_hud() -> void:
 	crew_label.clip_text = true
 	root.add_child(crew_label)
 
-	var power_title := Label.new()
-	power_title.text = "Power allocation"
-	power_title.add_theme_font_size_override("font_size", 13)
-	root.add_child(power_title)
-
-	for sys_key in power_order:
-		var captured_key: String = sys_key
-		var row := HBoxContainer.new()
-		row.clip_contents = true
-		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_theme_constant_override("separation", 4)
-		root.add_child(row)
-
-		var icon := TextureRect.new()
-		icon.custom_minimum_size = Vector2(28, 28)
-		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		row.add_child(icon)
-		power_icons[captured_key] = icon
-
-		var label := Label.new()
-		label.clip_text = true
-		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		label.custom_minimum_size = Vector2(0, 20)
-		row.add_child(label)
-		power_labels[captured_key] = label
-
-		if not standalone_pilot_power_menu_enabled():
-			var minus := Button.new()
-			minus.text = "-"
-			minus.custom_minimum_size = Vector2(28, 22)
-			minus.pressed.connect(func() -> void: adjust_power(captured_key, -1))
-			row.add_child(minus)
-			hud_power_buttons.append(minus)
-
-			var plus := Button.new()
-			plus.text = "+"
-			plus.custom_minimum_size = Vector2(28, 22)
-			plus.pressed.connect(func() -> void: adjust_power(captured_key, 1))
-			row.add_child(plus)
-			hud_power_buttons.append(plus)
-
 	task_label = Label.new()
 	task_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	task_label.clip_text = true
@@ -2211,7 +2168,7 @@ func build_pilot_power_menu() -> void:
 	root.add_child(title_row)
 
 	var title := Label.new()
-	title.text = "Pilot Power"
+	title.text = "Pilot Console - Power"
 	title.add_theme_font_size_override("font_size", 22)
 	title.add_theme_color_override("font_color", Color8(238, 246, 255))
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4894,21 +4851,6 @@ func update_hud() -> void:
 		crew_text += marker + str(i + 1) + " " + member["name"] + " (" + String(member.get("role", "Crew")) + ") " + state + "\n"
 	crew_label.text = crew_text
 
-	for key in power_order:
-		var sys: Dictionary = systems[key]
-		var max_hp := float(sys["max_hp"])
-		var hp := float(sys["hp"])
-		var hp_percent := int(round((hp / maxf(1.0, max_hp)) * 100.0))
-		if power_icons.has(key):
-			var icon: TextureRect = power_icons[key]
-			icon.texture = make_system_panel_icon(key)
-			icon.modulate = Color(1.0, 1.0, 1.0, 0.45) if hp <= 0.0 or get_effective_power(key) <= 0 else Color.WHITE
-		power_labels[key].text = "%s  P %d  HP %d%%" % [
-			sys["label"],
-			int(power_alloc[key]),
-			hp_percent
-		]
-
 	var controls := "Controls: WASD/left-click move/use | E interact | M map | Esc pause | Click bulkhead toggle"
 	if enemy_active:
 		controls += " | Click enemy to auto-fire"
@@ -5949,6 +5891,8 @@ func run_smoke_checks() -> Dictionary:
 	if standalone_pilot_power_menu_enabled():
 		if not hud_power_buttons.is_empty():
 			failures.append("Standalone should not expose power +/- buttons in the right HUD.")
+		if not power_labels.is_empty() or not power_icons.is_empty():
+			failures.append("Power allocation should only be visible in the Pilot Console menu, not the side HUD.")
 		if pilot_power_menu == null:
 			failures.append("Pilot power menu was not created.")
 		elif pilot_power_menu.visible:
