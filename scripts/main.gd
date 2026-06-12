@@ -16,8 +16,9 @@ const SPRITE_SOURCE_SIZE := 32.0
 const HULL_BREACH_SOURCE_SIZE := 64.0
 const REACTOR_BOOST_DURATION := 120.0
 const BREACH_SEVERITIES := ["crack", "hole", "rupture"]
-const BREACH_POPUP_SIZE := Vector2(470, 168)
+const BREACH_POPUP_SIZE := Vector2(520, 244)
 const HULL_BREACH_ALERT_DURATION := 2.6
+const HEAVY_BREACH_WARNING_DURATION := 1.15
 const FLOATING_EVENT_DURATION := 1.8
 const TOAST_DURATION := 2.0
 const SYSTEM_FLASH_DURATION := 0.65
@@ -39,6 +40,184 @@ const CHARACTER_PILOT := "pilot"
 const CHARACTER_MEDICAL_DOCTOR := "medical_doctor"
 const CHARACTER_SECURITY_OFFICER := "security_officer"
 const CHARACTER_QUARTERMASTER := "quartermaster"
+
+class BreachRepairRig:
+	extends Control
+
+	var tile_texture: Texture2D
+	var state_texture: Texture2D
+	var clamp_texture: Texture2D
+	var ui_texture: Texture2D
+	var severity := "hole"
+	var stage := "align"
+	var pressure := 100.0
+	var align := 0.0
+	var weld := 0.0
+	var patched := false
+	var sealed := false
+	var isolated := false
+	var can_work := false
+	var complete := false
+	var clamps: Array = [false, false, false, false]
+
+	func set_textures(tile: Texture2D, state: Texture2D, clamp: Texture2D, ui: Texture2D) -> void:
+		tile_texture = tile
+		state_texture = state
+		clamp_texture = clamp
+		ui_texture = ui
+
+	func set_complete() -> void:
+		complete = true
+		severity = "hole"
+		stage = "weld"
+		pressure = 100.0
+		align = 100.0
+		weld = 100.0
+		patched = true
+		sealed = true
+		isolated = true
+		can_work = false
+		clamps = [true, true, true, true]
+		queue_redraw()
+
+	func set_hazard_state(hazard: Dictionary, room_pressure: float, room_isolated: bool, crew_can_work: bool) -> void:
+		complete = false
+		severity = String(hazard.get("severity", "hole"))
+		stage = String(hazard.get("repair_stage", "align"))
+		pressure = room_pressure
+		align = float(hazard.get("align", 0.0))
+		weld = float(hazard.get("weld", 0.0))
+		patched = bool(hazard.get("patched", false))
+		sealed = bool(hazard.get("sealed", false))
+		isolated = room_isolated
+		can_work = crew_can_work
+		clamps = hazard.get("clamps", [false, false, false, false])
+		queue_redraw()
+
+	func _draw() -> void:
+		var outer := Rect2(Vector2.ZERO, size)
+		draw_rect(outer, Color8(12, 16, 22, 232))
+		draw_rect(outer, Color8(78, 94, 108), false, 1.0)
+		var pad := 8.0
+		var bay := Rect2(Vector2(pad, pad), Vector2(size.x * 0.42, size.y - pad * 2.0))
+		var readout := Rect2(Vector2(bay.end.x + pad, pad), Vector2(size.x - bay.size.x - pad * 3.0, bay.size.y))
+		draw_rect(bay, Color8(20, 25, 31, 245))
+		draw_rect(readout, Color8(18, 23, 29, 230))
+		draw_rect(bay, get_severity_color(0.8), false, 2.0)
+		draw_repair_target(bay)
+		draw_repair_readout(readout)
+
+	func draw_repair_target(area: Rect2) -> void:
+		var center := area.get_center()
+		var radius := minf(area.size.x, area.size.y) * 0.32
+		var ring_color := Color8(101, 225, 147) if isolated else Color8(255, 95, 78)
+		draw_circle(center, radius + 8.0, Color(ring_color.r, ring_color.g, ring_color.b, 0.11))
+		draw_arc(center, radius + 8.0, 0.0, TAU, 48, ring_color, 2.0)
+		var tile_frame := get_tile_frame()
+		draw_atlas(tile_texture, tile_frame, 8, Rect2(center - Vector2(31, 31), Vector2(62, 62)))
+		draw_atlas_sized(state_texture, get_state_frame(), 6, Rect2(center - Vector2(38, 38), Vector2(76, 76)), 64.0)
+		if not sealed:
+			var pulse := 0.45 + sin(float(Time.get_ticks_msec()) / 130.0) * 0.35
+			draw_circle(center, 16.0 + pulse * 10.0, Color(0.46, 0.86, 1.0, 0.16))
+		var offsets := [Vector2(-42, -30), Vector2(42, -30), Vector2(-42, 30), Vector2(42, 30)]
+		for i in range(4):
+			var locked := i < clamps.size() and bool(clamps[i])
+			var frame := 0
+			if patched:
+				frame = 1
+			if locked:
+				frame = 2
+			draw_atlas(clamp_texture, frame, 4, Rect2(center + offsets[i] - Vector2(13, 13), Vector2(26, 26)))
+		if complete:
+			draw_atlas(ui_texture, 0, 4, Rect2(center - Vector2(15, 15), Vector2(30, 30)))
+
+	func draw_repair_readout(area: Rect2) -> void:
+		var y := area.position.y + 12.0
+		draw_status_bar(Rect2(area.position + Vector2(12, y), Vector2(area.size.x - 24.0, 8.0)), 1.0 if isolated else 0.0, Color8(101, 225, 147) if isolated else Color8(255, 95, 78))
+		y += 22.0
+		draw_status_bar(Rect2(area.position + Vector2(12, y), Vector2(area.size.x - 24.0, 8.0)), clampf(pressure / 100.0, 0.0, 1.0), get_pressure_color())
+		y += 22.0
+		draw_status_bar(Rect2(area.position + Vector2(12, y), Vector2(area.size.x - 24.0, 8.0)), clampf(align / 100.0, 0.0, 1.0), Color8(255, 202, 82))
+		y += 22.0
+		var locked := 0
+		for clamp_set in clamps:
+			if bool(clamp_set):
+				locked += 1
+		draw_status_bar(Rect2(area.position + Vector2(12, y), Vector2(area.size.x - 24.0, 8.0)), float(locked) / 4.0, Color8(119, 226, 147))
+		y += 22.0
+		draw_status_bar(Rect2(area.position + Vector2(12, y), Vector2(area.size.x - 24.0, 8.0)), clampf(weld / 100.0, 0.0, 1.0), Color8(118, 206, 255))
+		var active_y := area.position.y + 12.0 + get_stage_index() * 22.0
+		draw_rect(Rect2(area.position + Vector2(7, active_y - 5.0), Vector2(4, 18)), get_severity_color(1.0))
+
+	func draw_status_bar(rect: Rect2, ratio: float, color: Color) -> void:
+		draw_rect(rect.grow(3.0), Color8(8, 11, 15))
+		draw_rect(rect, Color8(45, 52, 61))
+		draw_rect(Rect2(rect.position, Vector2(rect.size.x * clampf(ratio, 0.0, 1.0), rect.size.y)), color)
+		draw_rect(rect, Color8(126, 142, 158), false, 1.0)
+
+	func get_stage_index() -> int:
+		if complete:
+			return 4
+		if stage == "align":
+			return 2
+		if stage == "clamps":
+			return 3
+		if stage == "weld":
+			return 4
+		return 2
+
+	func get_tile_frame() -> int:
+		if patched:
+			return 4
+		if severity == "crack":
+			return 1
+		if severity == "rupture":
+			return 3
+		return 2
+
+	func get_state_frame() -> int:
+		if weld > 0.0 or complete:
+			return 4
+		if all_clamps_set():
+			return 3
+		if patched:
+			return 2
+		if can_work:
+			return 1
+		return 0
+
+	func all_clamps_set() -> bool:
+		if clamps.size() < 4:
+			return false
+		for clamp_set in clamps:
+			if not bool(clamp_set):
+				return false
+		return true
+
+	func get_severity_color(alpha: float = 1.0) -> Color:
+		var color := Color8(255, 198, 72)
+		if severity == "crack":
+			color = Color8(255, 220, 104)
+		elif severity == "rupture":
+			color = Color8(255, 78, 68)
+		color.a = alpha
+		return color
+
+	func get_pressure_color() -> Color:
+		if pressure < 45.0:
+			return Color8(255, 86, 74)
+		if pressure < 78.0:
+			return Color8(255, 198, 72)
+		return Color8(118, 206, 255)
+
+	func draw_atlas(texture: Texture2D, frame: int, columns: int, rect: Rect2, modulate: Color = Color.WHITE) -> void:
+		draw_atlas_sized(texture, frame, columns, rect, 32.0, modulate)
+
+	func draw_atlas_sized(texture: Texture2D, frame: int, columns: int, rect: Rect2, source_size: float, modulate: Color = Color.WHITE) -> void:
+		if texture == null:
+			return
+		var source := Rect2(Vector2((frame % columns) * source_size, int(frame / columns) * source_size), Vector2(source_size, source_size))
+		draw_texture_rect_region(texture, rect, source, modulate)
 
 var character_options := [
 	{"id": CHARACTER_ENGINEER, "name": "Mara", "role": "Engineer", "crew_index": 0, "sprite_row": -1, "color": Color8(255, 183, 88), "bonus": "Repair + Reactor"},
@@ -91,6 +270,9 @@ var game_phase := "standby"
 var game_paused := false
 var enemy_active := false
 var enemy_variant := "standard"
+var heavy_breach_warning_timer := 0.0
+var heavy_breach_warning_duration := 0.0
+var heavy_breach_warning_sys_key := ""
 var current_task: Dictionary = {}
 var active_breach_id := -1
 var breach_popup_close_timer := 0.0
@@ -152,6 +334,8 @@ var spawn_heavy_enemy_button: Button
 var breach_panel: PanelContainer
 var breach_title_label: Label
 var breach_status_label: Label
+var breach_containment_label: Label
+var breach_repair_rig: BreachRepairRig
 var isolate_room_button: Button
 var align_patch_button: Button
 var clamp_buttons: Array[Button] = []
@@ -2113,6 +2297,49 @@ func style_evasive_button(button: Button) -> void:
 	button.add_theme_color_override("font_disabled_color", Color8(172, 154, 108))
 
 
+func style_breach_button(button: Button, tone: String) -> void:
+	var normal := Color8(42, 48, 58, 225)
+	var hover := Color8(56, 65, 78, 235)
+	var pressed := Color8(32, 38, 48, 245)
+	var disabled := Color8(36, 41, 48, 170)
+	var border := Color8(110, 130, 150)
+	var font := Color8(236, 242, 248)
+	var disabled_font := Color8(150, 164, 176)
+	match tone:
+		"primary":
+			normal = Color8(91, 68, 24, 235)
+			hover = Color8(120, 86, 28, 245)
+			pressed = Color8(74, 52, 18, 250)
+			disabled = Color8(48, 43, 31, 180)
+			border = Color8(243, 183, 70)
+			font = Color8(255, 235, 170)
+			disabled_font = Color8(180, 158, 105)
+		"danger":
+			normal = Color8(89, 34, 32, 235)
+			hover = Color8(122, 42, 38, 245)
+			pressed = Color8(68, 26, 25, 250)
+			disabled = Color8(48, 33, 33, 180)
+			border = Color8(255, 98, 82)
+			font = Color8(255, 226, 220)
+			disabled_font = Color8(174, 122, 116)
+		"complete":
+			normal = Color8(34, 73, 55, 220)
+			hover = Color8(42, 91, 66, 230)
+			pressed = Color8(25, 55, 43, 240)
+			disabled = Color8(28, 56, 45, 185)
+			border = Color8(101, 225, 147)
+			font = Color8(208, 255, 222)
+			disabled_font = Color8(164, 220, 183)
+	button.add_theme_stylebox_override("normal", make_button_style(normal, border))
+	button.add_theme_stylebox_override("hover", make_button_style(hover, border))
+	button.add_theme_stylebox_override("pressed", make_button_style(pressed, border))
+	button.add_theme_stylebox_override("disabled", make_button_style(disabled, border))
+	button.add_theme_color_override("font_color", font)
+	button.add_theme_color_override("font_hover_color", font)
+	button.add_theme_color_override("font_pressed_color", font)
+	button.add_theme_color_override("font_disabled_color", disabled_font)
+
+
 func build_pause_overlay() -> void:
 	pause_overlay = Control.new()
 	pause_overlay.visible = false
@@ -2328,6 +2555,18 @@ func build_breach_popup() -> void:
 	breach_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	breach_status_label.add_theme_font_size_override("font_size", 12)
 	box.add_child(breach_status_label)
+
+	breach_containment_label = Label.new()
+	breach_containment_label.add_theme_font_size_override("font_size", 12)
+	breach_containment_label.add_theme_color_override("font_color", Color8(255, 208, 112))
+	breach_containment_label.add_theme_color_override("font_outline_color", Color8(10, 8, 4))
+	box.add_child(breach_containment_label)
+
+	breach_repair_rig = BreachRepairRig.new()
+	breach_repair_rig.custom_minimum_size = Vector2(490, 86)
+	breach_repair_rig.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	breach_repair_rig.set_textures(hull_breach_tile_texture, hull_breach_state_texture, hull_breach_clamp_texture, hull_breach_ui_texture)
+	box.add_child(breach_repair_rig)
 
 	var control_row := HBoxContainer.new()
 	control_row.add_theme_constant_override("separation", 5)
@@ -2823,10 +3062,7 @@ func get_breach_alignment_step(hazard: Dictionary) -> float:
 	var step := 34.0
 	if pressure > 65.0:
 		step *= 0.65
-	if severity == "rupture":
-		step *= 0.78
-	elif severity == "crack":
-		step *= 1.2
+	step *= get_breach_alignment_multiplier(severity)
 	return step * get_task_efficiency("repair_breach", int(hazard["id"]))
 
 
@@ -2900,7 +3136,7 @@ func weld_active_breach() -> void:
 		add_log("All clamps must be locked before welding.")
 		return
 
-	var step := 36.0 * get_task_efficiency("repair_breach", int(hazard["id"]))
+	var step := 36.0 * get_breach_weld_multiplier(String(hazard.get("severity", "hole"))) * get_task_efficiency("repair_breach", int(hazard["id"]))
 	if multiplayer_world_sync_enabled():
 		request_multiplayer_breach_action("weld", hazard, {"amount": step})
 		return
@@ -3077,7 +3313,8 @@ func enemy_attack() -> void:
 	show_toast("Hull impact", Color8(255, 116, 92), EVENT_ICON_WARNING)
 
 	if heavy_enemy and randf() < 0.85:
-		create_heavy_enemy_breach_near_system(target_key)
+		if not queue_heavy_enemy_breach_warning(target_key) and randf() < 0.45:
+			create_hazard_near_system(target_key, "fire")
 	elif randf() < (0.70 if heavy_enemy else 0.55):
 		create_hazard_near_system(target_key, "fire")
 
@@ -3209,16 +3446,62 @@ func get_average_room_pressure() -> float:
 	return total / float(room_states.size())
 
 
-func get_breach_leak_rate(hazard: Dictionary) -> float:
-	var severity := String(hazard.get("severity", "hole"))
-	var rate := 5.0
+func get_breach_severity_label(severity: String) -> String:
 	match severity:
 		"crack":
-			rate = 3.6
-		"hole":
-			rate = 5.2
+			return "Crack"
 		"rupture":
-			rate = 9.0
+			return "Rupture"
+		_:
+			return "Hole"
+
+
+func get_breach_severity_color(severity: String, alpha: float = 1.0) -> Color:
+	var color := Color8(255, 202, 82)
+	match severity:
+		"crack":
+			color = Color8(255, 224, 116)
+		"rupture":
+			color = Color8(255, 78, 68)
+		_:
+			color = Color8(255, 154, 78)
+	color.a = alpha
+	return color
+
+
+func get_breach_alignment_multiplier(severity: String) -> float:
+	match severity:
+		"crack":
+			return 1.32
+		"rupture":
+			return 0.68
+		_:
+			return 1.0
+
+
+func get_breach_weld_multiplier(severity: String) -> float:
+	match severity:
+		"crack":
+			return 1.2
+		"rupture":
+			return 0.76
+		_:
+			return 1.0
+
+
+func get_base_breach_leak_rate(severity: String) -> float:
+	match severity:
+		"crack":
+			return 3.2
+		"rupture":
+			return 10.8
+		_:
+			return 5.5
+
+
+func get_breach_leak_rate(hazard: Dictionary) -> float:
+	var severity := String(hazard.get("severity", "hole"))
+	var rate := get_base_breach_leak_rate(severity)
 	if bool(hazard.get("patched", false)) or bool(hazard.get("sealed", false)):
 		rate *= 0.18
 	return rate
@@ -3287,6 +3570,10 @@ func update_timers(delta: float) -> void:
 			has_breach_popup_anchor = false
 	if hull_breach_alert_timer > 0.0:
 		hull_breach_alert_timer = max(0.0, hull_breach_alert_timer - delta)
+	if heavy_breach_warning_timer > 0.0:
+		heavy_breach_warning_timer = max(0.0, heavy_breach_warning_timer - delta)
+		if heavy_breach_warning_timer <= 0.0:
+			resolve_heavy_enemy_breach_warning()
 	if shake_timer > 0.0:
 		shake_timer = max(0.0, shake_timer - delta)
 		var intensity: float = shake_strength * (shake_timer / max(0.001, shake_duration))
@@ -3306,6 +3593,8 @@ func win_combat() -> void:
 	game_phase = "reward"
 	enemy_active = false
 	enemy_variant = "standard"
+	heavy_breach_warning_timer = 0.0
+	heavy_breach_warning_sys_key = ""
 	var reward_scrap := get_combat_reward_scrap()
 	scrap += reward_scrap
 	show_toast("Jump ready", Color8(126, 244, 148), EVENT_ICON_CHECK, 2.4)
@@ -3348,6 +3637,9 @@ func start_enemy_encounter_with_variant(variant: String) -> void:
 	game_phase = "combat"
 	enemy_active = true
 	enemy_variant = variant
+	heavy_breach_warning_timer = 0.0
+	heavy_breach_warning_duration = 0.0
+	heavy_breach_warning_sys_key = ""
 	if enemy_variant == "heavy":
 		enemy_hull_max = 130.0
 	else:
@@ -3363,6 +3655,8 @@ func finish_run(node_name: String) -> void:
 	game_phase = "finished"
 	enemy_active = false
 	enemy_variant = "standard"
+	heavy_breach_warning_timer = 0.0
+	heavy_breach_warning_sys_key = ""
 	add_log("Jumped to " + node_name + ". Prototype ends here.")
 
 
@@ -3637,6 +3931,33 @@ func create_heavy_enemy_breach_near_system(sys_key: String) -> bool:
 	return true
 
 
+func queue_heavy_enemy_breach_warning(sys_key: String) -> bool:
+	if enemy_variant != "heavy" or not systems.has(sys_key):
+		return false
+	if has_active_hull_breach() or heavy_breach_warning_timer > 0.0:
+		return false
+	heavy_breach_warning_sys_key = sys_key
+	heavy_breach_warning_duration = HEAVY_BREACH_WARNING_DURATION
+	heavy_breach_warning_timer = HEAVY_BREACH_WARNING_DURATION
+	var sys: Dictionary = systems[sys_key]
+	show_world_event("BREACH WARNING", get_system_world_position(sys_key), Color8(255, 92, 74), EVENT_ICON_WARNING, 2.0)
+	show_toast("Breach warning: " + String(sys["label"]), Color8(255, 104, 82), EVENT_ICON_WARNING, 1.8)
+	start_ship_shake(0.18, 4.5)
+	add_log("Heavy raider lining up a breaching shot near " + String(sys["label"]) + ".")
+	return true
+
+
+func resolve_heavy_enemy_breach_warning() -> void:
+	var sys_key := heavy_breach_warning_sys_key
+	heavy_breach_warning_sys_key = ""
+	heavy_breach_warning_duration = 0.0
+	if sys_key == "" or not systems.has(sys_key):
+		return
+	if game_phase != "combat" or not enemy_active or enemy_variant != "heavy":
+		return
+	create_heavy_enemy_breach_near_system(sys_key)
+
+
 func create_random_hull_breach() -> int:
 	if game_phase == "finished" or game_phase == "lost":
 		return -1
@@ -3726,9 +4047,10 @@ func create_hazard_at(cell: Vector2i, hazard_type: String, room_name: String = "
 	next_hazard_id += 1
 	hazards.append(hazard)
 	if hazard_type == "breach":
+		var alert_severity := String(hazard.get("severity", "hole"))
 		play_sound("breach_start")
-		show_hull_breach_alert(room_name)
-		show_world_event("BREACH", hazard_world_position(hazard), Color8(255, 82, 72), EVENT_ICON_WARNING, 2.2)
+		show_hull_breach_alert(room_name, alert_severity)
+		show_world_event(get_breach_severity_label(alert_severity).to_upper(), hazard_world_position(hazard), get_breach_severity_color(alert_severity), EVENT_ICON_WARNING, 2.2)
 	else:
 		show_world_event("FIRE", hazard_world_position(hazard), Color8(255, 160, 74), EVENT_ICON_WARNING, 2.0)
 	var label := "Fire" if hazard_type == "fire" else String(hazard.get("severity", "hole")).capitalize() + " hull breach"
@@ -3743,11 +4065,32 @@ func has_active_hull_breach() -> bool:
 	return false
 
 
-func show_hull_breach_alert(room_name: String) -> void:
+func room_has_active_breach(room_name: String) -> bool:
+	for hazard in hazards:
+		if hazard["type"] == "breach" and String(hazard.get("room", "")) == room_name:
+			return true
+	return false
+
+
+func get_room_containment_status(room_name: String) -> String:
+	if not room_has_active_breach(room_name):
+		return ""
+	return "ISO" if is_room_isolated(room_name) else "OPEN"
+
+
+func bulkhead_links_active_breach_room(bulkhead: Dictionary) -> bool:
+	for room_name in bulkhead.get("rooms", []):
+		if room_has_active_breach(String(room_name)):
+			return true
+	return false
+
+
+func show_hull_breach_alert(room_name: String, severity: String = "hole") -> void:
 	hull_breach_alert_timer = HULL_BREACH_ALERT_DURATION
 	if hull_breach_alert_label:
-		hull_breach_alert_label.text = "HULL BREACH - " + room_name.to_upper()
+		hull_breach_alert_label.text = get_breach_severity_label(severity).to_upper() + " BREACH - " + room_name.to_upper()
 		hull_breach_alert_label.visible = true
+		hull_breach_alert_label.add_theme_color_override("font_color", get_breach_severity_color(severity))
 		update_hull_breach_alert_layout()
 
 
@@ -4438,6 +4781,9 @@ func update_world_labels() -> void:
 		var room_name := String(room["name"])
 		var status_color := get_room_status_color(room_name)
 		var status_text := " P" + str(int(get_room_pressure(room_name))) + " O" + str(int(get_room_oxygen(room_name)))
+		var containment_status := get_room_containment_status(room_name)
+		if containment_status != "":
+			status_text += " " + containment_status
 		var label: Label = room_world_labels[i]
 		if map_view_active:
 			var room_rect := screen_rect_from_world(
@@ -4606,12 +4952,21 @@ func update_breach_panel() -> void:
 			breach_panel.visible = true
 			position_breach_popup()
 			breach_title_label.text = "Hull breach repaired"
+			breach_title_label.add_theme_color_override("font_color", Color8(142, 238, 166))
 			breach_status_label.text = breach_popup_complete_message
+			breach_containment_label.text = "Containment secured"
+			breach_containment_label.add_theme_color_override("font_color", Color8(142, 238, 166))
+			breach_repair_rig.set_complete()
 			isolate_room_button.disabled = true
+			isolate_room_button.text = "Room Isolated"
+			style_breach_button(isolate_room_button, "complete")
 			align_patch_button.disabled = true
+			style_breach_button(align_patch_button, "complete")
 			for button in clamp_buttons:
 				button.disabled = true
+				style_breach_button(button, "complete")
 			weld_button.disabled = true
+			style_breach_button(weld_button, "complete")
 		else:
 			breach_panel.visible = false
 		return
@@ -4622,7 +4977,8 @@ func update_breach_panel() -> void:
 	has_breach_popup_anchor = true
 	position_breach_popup()
 	var room_name := String(hazard["room"])
-	var severity := String(hazard.get("severity", "hole")).capitalize()
+	var severity_key := String(hazard.get("severity", "hole"))
+	var severity := get_breach_severity_label(severity_key)
 	var pressure := get_room_pressure(room_name)
 	var room_o2 := get_room_oxygen(room_name)
 	var leak := get_breach_leak_rate(hazard)
@@ -4631,7 +4987,9 @@ func update_breach_panel() -> void:
 	if needs_engineer:
 		stage = "Engineer required"
 	breach_title_label.text = severity + " breach - " + room_name
-	breach_status_label.text = "Stage %s | P %d%% | O2 %d%% | Leak %.1f/s | Align %d%% | Weld %d%%" % [
+	breach_title_label.add_theme_color_override("font_color", get_breach_severity_color(severity_key))
+	breach_status_label.text = "Severity %s | Stage %s | P %d%% | O2 %d%% | Leak %.1f/s | Align %d%% | Weld %d%%" % [
+		severity,
 		stage,
 		int(pressure),
 		int(room_o2),
@@ -4642,11 +5000,23 @@ func update_breach_panel() -> void:
 
 	var can_work := can_work_on_breach(hazard)
 	var room_isolated := is_room_isolated(room_name)
+	if room_isolated:
+		breach_containment_label.text = "Containment sealed - repair can continue"
+		breach_containment_label.add_theme_color_override("font_color", Color8(142, 238, 166))
+	elif pressure < 70.0:
+		breach_containment_label.text = "Containment open - atmosphere venting"
+		breach_containment_label.add_theme_color_override("font_color", Color8(255, 112, 92))
+	else:
+		breach_containment_label.text = "Containment open - close bulkheads"
+		breach_containment_label.add_theme_color_override("font_color", Color8(255, 208, 112))
+	breach_repair_rig.set_hazard_state(hazard, pressure, room_isolated, can_work)
 	isolate_room_button.disabled = room_isolated
 	isolate_room_button.text = "Room Isolated" if room_isolated else "Isolate Room"
 	isolate_room_button.icon = make_atlas_icon(hull_breach_ui_texture, 0 if room_isolated else 1, 4)
+	style_breach_button(isolate_room_button, "complete" if room_isolated else "danger")
 	align_patch_button.disabled = bool(hazard.get("patched", false)) or not can_work
 	align_patch_button.icon = make_atlas_icon(hull_breach_ui_texture, 0 if bool(hazard.get("patched", false)) else 1, 4)
+	style_breach_button(align_patch_button, "complete" if bool(hazard.get("patched", false)) else ("primary" if room_isolated and can_work else "normal"))
 
 	var clamps: Array = hazard.get("clamps", [false, false, false, false])
 	for i in range(clamp_buttons.size()):
@@ -4660,10 +5030,12 @@ func update_breach_panel() -> void:
 			clamp_frame = 2
 		button.icon = make_atlas_icon(hull_breach_clamp_texture, clamp_frame, 4)
 		button.text = ("OK" if locked else "C" + str(i + 1))
+		style_breach_button(button, "complete" if locked else ("primary" if bool(hazard.get("patched", false)) and can_work else "normal"))
 
 	weld_button.disabled = not all_breach_clamps_set(hazard) or not can_work or (needs_engineer and get_active_role() != "Engineer")
 	weld_button.text = "Final Weld" if needs_engineer and get_active_role() == "Engineer" else ("Engineer Required" if needs_engineer else "Weld / Test")
 	weld_button.icon = make_atlas_icon(hull_breach_ui_texture, 0 if float(hazard.get("weld", 0.0)) >= 100.0 else 3, 4)
+	style_breach_button(weld_button, "primary" if not weld_button.disabled else "normal")
 
 
 func position_breach_popup() -> void:
@@ -4720,6 +5092,7 @@ func _draw() -> void:
 	draw_systems()
 	draw_status_bars()
 	draw_hazards()
+	draw_containment_feedback()
 	draw_destination_marker()
 	draw_crew()
 	draw_remote_players()
@@ -4824,6 +5197,7 @@ func draw_decorations() -> void:
 func draw_bulkheads() -> void:
 	for bulkhead in bulkheads:
 		var closed := bool(bulkhead.get("closed", false))
+		var breach_linked := bulkhead_links_active_breach_room(bulkhead)
 		var cells: Array = bulkhead["cells"]
 		for cell in cells:
 			var rect := cell_rect(cell, 8.0)
@@ -4839,6 +5213,15 @@ func draw_bulkheads() -> void:
 					draw_rect(rect, Color8(88, 40, 42) if closed else Color8(42, 88, 58))
 					draw_rect(rect, Color8(230, 220, 160), false, screen_stroke(2.0))
 			var stripe_color := Color8(255, 84, 74) if closed else Color8(80, 230, 126)
+			if breach_linked:
+				var pulse := 0.45 + sin(float(Time.get_ticks_msec()) / 120.0) * 0.35
+				var containment_color := Color8(101, 225, 147) if closed else Color8(255, 92, 74)
+				draw_rect(rect.grow(screen_length(4.0 + pulse * 2.0)), Color(containment_color.r, containment_color.g, containment_color.b, 0.26 + pulse * 0.28), false, screen_stroke(3.0))
+				if closed:
+					draw_feedback_icon(EVENT_ICON_LOCK, rect.get_center(), max(16.0, screen_length(17.0)), 0.92)
+				else:
+					var flow_y := rect.position.y + rect.size.y * 0.5
+					draw_line(Vector2(rect.position.x + screen_length(4.0), flow_y), Vector2(rect.end.x - screen_length(4.0), flow_y), Color8(255, 166, 116), screen_stroke(2.0))
 			draw_line(rect.position + screen_vector(Vector2(4, 4)), rect.end - screen_vector(Vector2(4, 4)), stripe_color, screen_stroke(2.0))
 			draw_line(Vector2(rect.position.x + screen_length(4.0), rect.end.y - screen_length(4.0)), Vector2(rect.end.x - screen_length(4.0), rect.position.y + screen_length(4.0)), stripe_color, screen_stroke(2.0))
 
@@ -5101,6 +5484,20 @@ func draw_room_alert_border(room_name: String, color: Color, pulse: float = 0.0)
 	draw_rect(room_rect.grow(screen_length(10.0)), Color(color.r, color.g, color.b, alpha * 0.28), false, screen_stroke(3.0))
 
 
+func draw_containment_feedback() -> void:
+	for hazard in hazards:
+		if hazard["type"] != "breach":
+			continue
+		var room_name := String(hazard.get("room", ""))
+		if room_name == "" or not is_room_isolated(room_name):
+			continue
+		var pulse := 0.45 + sin(float(Time.get_ticks_msec()) / 180.0) * 0.35
+		draw_room_alert_border(room_name, Color8(101, 225, 147), pulse)
+		var room_rect := get_room_screen_rect(room_name)
+		if room_rect.size != Vector2.ZERO:
+			draw_feedback_text("ISOLATED", room_rect.position + Vector2(room_rect.size.x * 0.5, max(24.0, screen_length(34.0))), 14, Color8(142, 238, 166), minf(170.0, room_rect.size.x))
+
+
 func draw_hazards() -> void:
 	for hazard in hazards:
 		var center := world_to_screen(hazard_world_position(hazard))
@@ -5117,8 +5514,10 @@ func draw_hazards() -> void:
 			draw_circle(center, screen_length(13.0), Color8(255, 92, 32))
 			draw_circle(center + screen_vector(Vector2(3, -3)), screen_length(7.0), Color8(255, 204, 72))
 		elif hazard["type"] == "breach":
+			var severity_key := String(hazard.get("severity", "hole"))
+			var severity_color := get_breach_severity_color(severity_key)
 			var blink := 0.5 + sin(float(Time.get_ticks_msec()) / 90.0) * 0.5
-			draw_room_alert_border(String(hazard.get("room", "")), Color8(255, 62, 52), blink)
+			draw_room_alert_border(String(hazard.get("room", "")), severity_color, blink)
 			var color := Color8(106, 208, 255) if not hazard["sealed"] else Color8(231, 209, 82)
 			var tile_size := screen_vector(Vector2(62, 62))
 			var tile_rect := Rect2(center - tile_size * 0.5, tile_size)
@@ -5136,6 +5535,7 @@ func draw_hazards() -> void:
 					var spark_size := screen_vector(Vector2(36, 36))
 					var spark_frame := 4 + int(Time.get_ticks_msec() / 120) % 2
 					draw_atlas_frame(hull_breach_fx_texture, spark_frame, 8, Rect2(center + screen_vector(Vector2(12, 8)) - spark_size * 0.5, spark_size))
+				draw_feedback_text(get_breach_severity_label(severity_key).to_upper(), center + screen_vector(Vector2(0, 54)), 13, severity_color, 118.0)
 				continue
 			draw_rect(Rect2(center - screen_vector(Vector2(13, 13)), screen_vector(Vector2(26, 26))), color, false, screen_stroke(4.0))
 			draw_line(center + screen_vector(Vector2(-10, 0)), center + screen_vector(Vector2(10, 0)), color, screen_stroke(2.0))
@@ -5243,6 +5643,15 @@ func get_system_world_position(sys_key: String) -> Vector2:
 
 
 func draw_action_feedback() -> void:
+	if heavy_breach_warning_timer > 0.0 and systems.has(heavy_breach_warning_sys_key):
+		var warning_center := world_to_screen(get_system_world_position(heavy_breach_warning_sys_key))
+		var ratio := 1.0 - clampf(heavy_breach_warning_timer / maxf(0.001, heavy_breach_warning_duration), 0.0, 1.0)
+		var pulse := 0.45 + sin(float(Time.get_ticks_msec()) / 90.0) * 0.35
+		draw_circle(warning_center, screen_length(40.0 + pulse * 12.0), Color(1.0, 0.22, 0.16, 0.12 + pulse * 0.18))
+		draw_arc(warning_center, max(28.0, screen_length(34.0)), -PI * 0.5, -PI * 0.5 + TAU * ratio, 48, Color8(255, 92, 74), max(2.0, screen_stroke(3.0)))
+		draw_feedback_icon(EVENT_ICON_WARNING, warning_center + screen_vector(Vector2(-34, -42)), max(22.0, screen_length(24.0)), 0.95)
+		draw_feedback_text("BREACH WARNING", warning_center + screen_vector(Vector2(20, -58)), 16, Color8(255, 132, 104), 190.0)
+
 	if reactor_boost_timer > 0.0 and systems.has("reactor"):
 		var reactor_center := draw_cell_center(systems["reactor"]["grid"])
 		var pulse := 0.5 + sin(float(Time.get_ticks_msec()) / 160.0) * 0.5
@@ -5920,6 +6329,13 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Random hull breach button created the wrong hazard type.")
 		if not BREACH_SEVERITIES.has(String(random_breach.get("severity", ""))):
 			failures.append("Random hull breach has no valid severity.")
+		var crack_probe := {"severity": "crack", "patched": false, "sealed": false}
+		var hole_probe := {"severity": "hole", "patched": false, "sealed": false}
+		var rupture_probe := {"severity": "rupture", "patched": false, "sealed": false}
+		if not (get_breach_leak_rate(crack_probe) < get_breach_leak_rate(hole_probe) and get_breach_leak_rate(hole_probe) < get_breach_leak_rate(rupture_probe)):
+			failures.append("Hull breach severity leak rates are not ordered.")
+		if get_breach_alignment_multiplier("crack") <= get_breach_alignment_multiplier("rupture") or get_breach_weld_multiplier("crack") <= get_breach_weld_multiplier("rupture"):
+			failures.append("Hull breach severity does not affect repair difficulty.")
 		var random_room := String(random_breach["room"])
 		update_hud()
 		if hull_breach_alert_timer <= 0.0 or not hull_breach_alert_label.visible:
@@ -5927,8 +6343,9 @@ func run_smoke_checks() -> Dictionary:
 		if not String(hull_breach_alert_label.text).contains(random_room.to_upper()):
 			failures.append("Hull breach alert does not name the affected room.")
 		var alert_color := hull_breach_alert_label.get_theme_color("font_color")
-		if alert_color.r < 0.8 or alert_color.g > 0.35:
-			failures.append("Hull breach alert is not red.")
+		var expected_alert_color := get_breach_severity_color(String(random_breach.get("severity", "hole")))
+		if absf(alert_color.r - expected_alert_color.r) > 0.04 or absf(alert_color.g - expected_alert_color.g) > 0.04:
+			failures.append("Hull breach alert does not use severity color.")
 		update_timers(HULL_BREACH_ALERT_DURATION + 0.1)
 		update_hud()
 		if hull_breach_alert_label.visible:
@@ -5948,7 +6365,18 @@ func run_smoke_checks() -> Dictionary:
 		var test_member: Dictionary = crew[active_crew]
 		test_member["pos"] = hazard_world_position(hazards[minigame_index])
 		crew[active_crew] = test_member
+		if get_room_containment_status("Medbay") != "OPEN":
+			failures.append("Breach room did not start with open containment status.")
 		close_room_bulkheads("Medbay")
+		if get_room_containment_status("Medbay") != "ISO":
+			failures.append("Breach room did not report isolated containment after closing bulkheads.")
+		var medbay_bulkhead_marked := false
+		for bulkhead in bulkheads:
+			var linked_rooms: Array = bulkhead.get("rooms", [])
+			if linked_rooms.has("Medbay") and bulkhead_links_active_breach_room(bulkhead):
+				medbay_bulkhead_marked = true
+		if not medbay_bulkhead_marked:
+			failures.append("Breach-linked bulkheads were not marked for containment feedback.")
 		open_breach_minigame(minigame_breach_id)
 		update_hud()
 		if breach_panel.get_parent() != hud_layer:
@@ -5961,6 +6389,12 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Breach minigame popup does not expose an X close button.")
 		if not isolate_room_button.disabled or isolate_room_button.text != "Room Isolated":
 			failures.append("Breach popup does not show already-isolated rooms as complete.")
+		if not String(breach_containment_label.text).contains("sealed"):
+			failures.append("Breach popup does not call out sealed containment.")
+		if breach_repair_rig == null or breach_repair_rig.size.x <= 0.0:
+			failures.append("Breach popup does not include the repair rig preview.")
+		elif String(breach_repair_rig.stage) != "align" or not breach_repair_rig.isolated:
+			failures.append("Breach repair rig did not receive active breach state.")
 		var leak_before := get_breach_leak_rate(hazards[minigame_index])
 		for i in range(6):
 			work_on_breach_align()
@@ -5968,6 +6402,9 @@ func run_smoke_checks() -> Dictionary:
 		if minigame_index == -1 or not bool(hazards[minigame_index].get("patched", false)):
 			failures.append("Emergency patch did not apply through minigame.")
 		else:
+			update_hud()
+			if not breach_repair_rig.patched:
+				failures.append("Breach repair rig did not update after emergency patch.")
 			var leak_after := get_breach_leak_rate(hazards[minigame_index])
 			if leak_after >= leak_before:
 				failures.append("Emergency patch did not reduce leak rate.")
@@ -6103,6 +6540,27 @@ func run_smoke_checks() -> Dictionary:
 	for i in range(hazards.size() - 1, -1, -1):
 		if hazards[i]["type"] == "breach":
 			hazards.remove_at(i)
+	heavy_breach_warning_timer = 0.0
+	heavy_breach_warning_sys_key = ""
+	var queued_heavy_warning := queue_heavy_enemy_breach_warning("shields")
+	if not queued_heavy_warning or heavy_breach_warning_timer <= 0.0:
+		failures.append("Heavy enemy did not telegraph breach creation.")
+	if has_active_hull_breach():
+		failures.append("Heavy enemy breach warning created a breach immediately.")
+	update_timers(HEAVY_BREACH_WARNING_DURATION + 0.05)
+	heavy_breach_count = 0
+	for hazard in hazards:
+		if hazard["type"] == "breach":
+			heavy_breach_count += 1
+	if heavy_breach_count != 1:
+		failures.append("Heavy enemy breach warning did not resolve into one breach.")
+	if queue_heavy_enemy_breach_warning("weapons"):
+		failures.append("Heavy enemy queued a second breach while one was active.")
+	for i in range(hazards.size() - 1, -1, -1):
+		if hazards[i]["type"] == "breach":
+			hazards.remove_at(i)
+	heavy_breach_warning_timer = 0.0
+	heavy_breach_warning_sys_key = ""
 	var heavy_breach_first: bool = create_heavy_enemy_breach_near_system("shields")
 	var heavy_breach_second: bool = create_heavy_enemy_breach_near_system("weapons")
 	heavy_breach_count = 0
