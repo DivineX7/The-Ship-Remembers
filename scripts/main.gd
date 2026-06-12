@@ -18,8 +18,11 @@ const FLOATING_EVENT_DURATION := 1.8
 const TOAST_DURATION := 2.0
 const SYSTEM_FLASH_DURATION := 0.65
 const MULTIPLAYER_DEFAULT_URL := "ws://localhost:8080/ws"
-const MULTIPLAYER_SEND_INTERVAL := 0.1
+const MULTIPLAYER_SEND_INTERVAL := 0.033
 const MULTIPLAYER_REMOTE_TIMEOUT := 8.0
+const MULTIPLAYER_REMOTE_SMOOTHING := 18.0
+const MULTIPLAYER_REMOTE_EXTRAPOLATE_SECONDS := 0.08
+const MULTIPLAYER_REMOTE_SNAP_DISTANCE := 180.0
 
 const EVENT_ICON_REACTOR := 1
 const EVENT_ICON_LOCK := 3
@@ -192,6 +195,7 @@ const SFX_PATHS := {
 func _ready() -> void:
 	randomize()
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	multiplayer_url = get_default_multiplayer_url()
 	load_graphics()
 	build_rooms()
 	build_map()
@@ -226,6 +230,7 @@ func _process(delta: float) -> void:
 	update_world_labels()
 	update_music_state()
 	update_multiplayer(delta)
+	update_remote_player_motion(delta)
 	update_hud()
 	queue_redraw()
 
@@ -761,7 +766,7 @@ func toggle_multiplayer_connection() -> void:
 func connect_multiplayer() -> void:
 	if multiplayer_socket != null:
 		disconnect_multiplayer("MP reconnecting")
-	multiplayer_url = MULTIPLAYER_DEFAULT_URL
+	multiplayer_url = get_default_multiplayer_url()
 	if multiplayer_url_edit:
 		var text := multiplayer_url_edit.text.strip_edges()
 		if text != "":
@@ -797,6 +802,16 @@ func disconnect_multiplayer(status_text: String = "MP offline") -> void:
 	remote_players.clear()
 	multiplayer_status = status_text
 	update_multiplayer_ui()
+
+
+func get_default_multiplayer_url() -> String:
+	if OS.has_feature("web"):
+		var protocol = JavaScriptBridge.eval("window.location.protocol", true)
+		var host = JavaScriptBridge.eval("window.location.host", true)
+		if typeof(host) == TYPE_STRING and String(host) != "":
+			var scheme := "wss" if String(protocol) == "https:" else "ws"
+			return "%s://%s/ws" % [scheme, String(host)]
+	return MULTIPLAYER_DEFAULT_URL
 
 
 func update_multiplayer(delta: float) -> void:
@@ -856,7 +871,13 @@ func handle_multiplayer_message(message: Dictionary) -> void:
 		"player_joined":
 			var joined_id := String(message.get("id", ""))
 			if joined_id != "" and joined_id != multiplayer_client_id and not remote_players.has(joined_id):
-				remote_players[joined_id] = {"pos": get_ship_world_rect().get_center(), "last_seen": get_multiplayer_time()}
+				var spawn_pos := get_ship_world_rect().get_center()
+				remote_players[joined_id] = {
+					"pos": spawn_pos,
+					"draw_pos": spawn_pos,
+					"velocity": Vector2.ZERO,
+					"last_seen": get_multiplayer_time()
+				}
 		"error":
 			multiplayer_status = "MP error"
 
@@ -864,9 +885,23 @@ func handle_multiplayer_message(message: Dictionary) -> void:
 func set_remote_player_position(player_id: String, x: float, y: float) -> void:
 	if player_id == "" or player_id == multiplayer_client_id:
 		return
+	var now := get_multiplayer_time()
+	var new_pos := Vector2(x, y)
+	var draw_pos := new_pos
+	var velocity := Vector2.ZERO
+	if remote_players.has(player_id):
+		var previous_player: Dictionary = remote_players[player_id]
+		var previous_pos := Vector2(previous_player.get("pos", new_pos))
+		draw_pos = Vector2(previous_player.get("draw_pos", previous_pos))
+		var elapsed := maxf(now - float(previous_player.get("last_seen", now)), 0.001)
+		velocity = (new_pos - previous_pos) / elapsed
+		if draw_pos.distance_to(new_pos) > MULTIPLAYER_REMOTE_SNAP_DISTANCE:
+			draw_pos = new_pos
 	remote_players[player_id] = {
-		"pos": Vector2(x, y),
-		"last_seen": get_multiplayer_time()
+		"pos": new_pos,
+		"draw_pos": draw_pos,
+		"velocity": velocity,
+		"last_seen": now
 	}
 
 
@@ -891,6 +926,26 @@ func update_remote_player_timeouts() -> void:
 		var player: Dictionary = remote_players[player_id]
 		if now - float(player.get("last_seen", 0.0)) > MULTIPLAYER_REMOTE_TIMEOUT:
 			remote_players.erase(player_id)
+
+
+func update_remote_player_motion(delta: float) -> void:
+	if delta <= 0.0:
+		return
+	var now := get_multiplayer_time()
+	for player_id in remote_players.keys():
+		var player: Dictionary = remote_players[player_id]
+		var target_pos := Vector2(player.get("pos", Vector2.ZERO))
+		var draw_pos := Vector2(player.get("draw_pos", target_pos))
+		var velocity := Vector2(player.get("velocity", Vector2.ZERO))
+		var age := clampf(now - float(player.get("last_seen", now)), 0.0, MULTIPLAYER_REMOTE_EXTRAPOLATE_SECONDS)
+		var predicted_pos := target_pos + velocity * age
+		if draw_pos.distance_to(predicted_pos) > MULTIPLAYER_REMOTE_SNAP_DISTANCE:
+			draw_pos = predicted_pos
+		else:
+			var weight := clampf(delta * MULTIPLAYER_REMOTE_SMOOTHING, 0.0, 1.0)
+			draw_pos = draw_pos.lerp(predicted_pos, weight)
+		player["draw_pos"] = draw_pos
+		remote_players[player_id] = player
 
 
 func get_multiplayer_time() -> float:
@@ -3739,7 +3794,7 @@ func draw_crew() -> void:
 func draw_remote_players() -> void:
 	for player_id in remote_players.keys():
 		var player: Dictionary = remote_players[player_id]
-		var pos := world_to_screen(Vector2(player["pos"]))
+		var pos := world_to_screen(Vector2(player.get("draw_pos", player["pos"])))
 		var size := screen_vector(Vector2(50, 50))
 		var rect := Rect2(pos - size * 0.5, size)
 		if not draw_atlas_frame(crew_texture, 0, 4, rect, Color(0.45, 0.82, 1.0, 0.82)):
