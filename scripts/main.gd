@@ -30,6 +30,19 @@ const WEB_HUD_REFRESH_INTERVAL := 0.1
 const GAME_MODE_MENU := "menu"
 const GAME_MODE_SINGLEPLAYER := "singleplayer"
 const GAME_MODE_MULTIPLAYER := "multiplayer"
+const CHARACTER_ENGINEER := "engineer"
+const CHARACTER_PILOT := "pilot"
+const CHARACTER_MEDICAL_DOCTOR := "medical_doctor"
+const CHARACTER_SECURITY_OFFICER := "security_officer"
+const CHARACTER_QUARTERMASTER := "quartermaster"
+
+var character_options := [
+	{"id": CHARACTER_ENGINEER, "name": "Mara", "role": "Engineer", "crew_index": 0, "sprite_row": -1, "color": Color8(255, 183, 88), "bonus": "Repair + Reactor"},
+	{"id": CHARACTER_PILOT, "name": "Ivo", "role": "Pilot", "crew_index": 1, "sprite_row": 0, "color": Color8(96, 202, 255), "bonus": "Pilot + Engines"},
+	{"id": CHARACTER_MEDICAL_DOCTOR, "name": "Nia", "role": "Medical Doctor", "crew_index": 2, "sprite_row": 1, "color": Color8(116, 232, 170), "bonus": "Medbay + Healing"},
+	{"id": CHARACTER_SECURITY_OFFICER, "name": "Rook", "role": "Security Officer", "crew_index": 3, "sprite_row": 2, "color": Color8(238, 92, 86), "bonus": "Fire response"},
+	{"id": CHARACTER_QUARTERMASTER, "name": "Sera", "role": "Quartermaster", "crew_index": 4, "sprite_row": 3, "color": Color8(126, 222, 210), "bonus": "Extra salvage"}
+]
 
 const EVENT_ICON_REACTOR := 1
 const EVENT_ICON_LOCK := 3
@@ -94,6 +107,7 @@ var multiplayer_send_timer := 0.0
 var remote_players: Dictionary = {}
 var hud_refresh_timer := 0.0
 var game_mode := GAME_MODE_MENU
+var selected_character_id := CHARACTER_ENGINEER
 var move_path: Array[Vector2] = []
 var queued_action: Dictionary = {}
 var selected_destination := Vector2.ZERO
@@ -150,6 +164,8 @@ var start_overlay: Control
 var start_backdrop: ColorRect
 var start_panel: PanelContainer
 var start_title_label: Label
+var character_hint_label: Label
+var character_buttons: Dictionary = {}
 var start_singleplayer_button: Button
 var start_multiplayer_button: Button
 var power_labels: Dictionary = {}
@@ -177,6 +193,7 @@ var hull_breach_tile_texture: Texture2D
 var hull_breach_clamp_texture: Texture2D
 var hull_breach_ui_texture: Texture2D
 var crew_texture: Texture2D
+var crew_roles_texture: Texture2D
 var enemy_texture: Texture2D
 var event_feedback_texture: Texture2D
 var toast_panel_texture: Texture2D
@@ -292,6 +309,7 @@ func load_graphics() -> void:
 	hull_breach_clamp_texture = load_png_texture("res://assets/graphics/hull_breach_clamps_32.png")
 	hull_breach_ui_texture = load_png_texture("res://assets/graphics/hull_breach_ui_32.png")
 	crew_texture = load_png_texture("res://assets/graphics/crew_engineer_32.png")
+	crew_roles_texture = load_png_texture("res://assets/graphics/crew_roles_32.png")
 	enemy_texture = load_png_texture("res://assets/graphics/enemy_raider_256x160.png")
 	event_feedback_texture = load_png_texture("res://assets/graphics/event_feedback_icons_32.png")
 	toast_panel_texture = load_png_texture("res://assets/graphics/toast_panels_160x40.png")
@@ -468,19 +486,53 @@ func setup_systems() -> void:
 
 
 func setup_crew() -> void:
-	crew = [
-		{
-			"name": "Mara",
-			"role": "Engineer",
-			"crew_index": 0,
-			"pos": cell_center(Vector2i(11, 7)),
-			"health": 100.0,
-			"color": Color8(255, 183, 88),
-			"down": false,
-			"moving": false,
-			"facing": Vector2.DOWN
-		}
-	]
+	crew = [make_crew_member_from_character(selected_character_id, cell_center(Vector2i(11, 7)))]
+
+
+func get_character_definition(character_id: String) -> Dictionary:
+	for option in character_options:
+		if String(option["id"]) == character_id:
+			return option
+	return character_options[0]
+
+
+func get_selected_character_definition() -> Dictionary:
+	return get_character_definition(selected_character_id)
+
+
+func make_crew_member_from_character(character_id: String, pos: Vector2) -> Dictionary:
+	var definition := get_character_definition(character_id)
+	return {
+		"name": String(definition["name"]),
+		"role": String(definition["role"]),
+		"crew_index": int(definition["crew_index"]),
+		"pos": pos,
+		"health": 100.0,
+		"color": Color(definition["color"]),
+		"down": false,
+		"moving": false,
+		"facing": Vector2.DOWN
+	}
+
+
+func select_character(character_id: String) -> void:
+	selected_character_id = String(get_character_definition(character_id)["id"])
+	apply_selected_character_to_local_crew()
+	update_character_selection_ui()
+	update_hud()
+	queue_redraw()
+
+
+func apply_selected_character_to_local_crew() -> void:
+	if crew.is_empty():
+		return
+	var definition := get_selected_character_definition()
+	var member: Dictionary = crew[active_crew]
+	member["name"] = String(definition["name"])
+	member["role"] = String(definition["role"])
+	member["crew_index"] = int(definition["crew_index"])
+	member["color"] = Color(definition["color"])
+	crew[active_crew] = member
 
 
 func build_world_labels() -> void:
@@ -815,6 +867,7 @@ func select_multiplayer_mode() -> void:
 
 
 func set_game_mode(mode: String) -> void:
+	apply_selected_character_to_local_crew()
 	game_mode = mode
 	if start_overlay:
 		start_overlay.visible = game_mode == GAME_MODE_MENU
@@ -918,6 +971,20 @@ func get_character_animation_frame(state: String, moving: bool) -> int:
 	if moving or state == "move":
 		return int(Time.get_ticks_msec() / 120) % 8
 	return 0
+
+
+func get_role_sprite_row(role: String) -> int:
+	match role:
+		"Pilot":
+			return 0
+		"Medical Doctor":
+			return 1
+		"Security Officer":
+			return 2
+		"Quartermaster":
+			return 3
+		_:
+			return -1
 
 
 func update_multiplayer(delta: float) -> void:
@@ -1191,6 +1258,25 @@ func update_multiplayer_ui() -> void:
 		var next_status_text := multiplayer_status + suffix
 		if multiplayer_status_label.text != next_status_text:
 			multiplayer_status_label.text = next_status_text
+
+
+func make_character_icon(definition: Dictionary) -> Texture2D:
+	var sprite_row := int(definition.get("sprite_row", -1))
+	if sprite_row < 0 or crew_roles_texture == null:
+		return make_atlas_icon(crew_texture, 0, 4)
+	return make_atlas_icon(crew_roles_texture, sprite_row * 8, 8)
+
+
+func update_character_selection_ui() -> void:
+	for option in character_options:
+		var character_id := String(option["id"])
+		if not character_buttons.has(character_id):
+			continue
+		var button: Button = character_buttons[character_id]
+		var selected := character_id == selected_character_id
+		button.set_pressed_no_signal(selected)
+		var prefix := "> " if selected else ""
+		button.text = prefix + String(option["name"]) + " - " + String(option["role"]) + "\n" + String(option["bonus"])
 
 
 func cleanup_for_test() -> void:
@@ -1547,7 +1633,7 @@ func build_start_overlay() -> void:
 	start_overlay.add_child(start_backdrop)
 
 	start_panel = PanelContainer.new()
-	start_panel.custom_minimum_size = Vector2(520, 220)
+	start_panel.custom_minimum_size = Vector2(760, 430)
 	start_overlay.add_child(start_panel)
 
 	var margin := MarginContainer.new()
@@ -1568,6 +1654,29 @@ func build_start_overlay() -> void:
 	start_title_label.add_theme_color_override("font_color", Color8(238, 244, 250))
 	box.add_child(start_title_label)
 
+	character_hint_label = Label.new()
+	character_hint_label.text = "Choose crew"
+	character_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	character_hint_label.add_theme_font_size_override("font_size", 16)
+	character_hint_label.add_theme_color_override("font_color", Color8(158, 196, 238))
+	box.add_child(character_hint_label)
+
+	var character_grid := GridContainer.new()
+	character_grid.columns = 2
+	character_grid.add_theme_constant_override("h_separation", 10)
+	character_grid.add_theme_constant_override("v_separation", 8)
+	box.add_child(character_grid)
+	character_buttons.clear()
+	for option in character_options:
+		var character_id := String(option["id"])
+		var button := Button.new()
+		button.toggle_mode = true
+		button.custom_minimum_size = Vector2(330, 52)
+		button.icon = make_character_icon(option)
+		button.pressed.connect(select_character.bind(character_id))
+		character_grid.add_child(button)
+		character_buttons[character_id] = button
+
 	var button_row := HBoxContainer.new()
 	button_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	button_row.add_theme_constant_override("separation", 14)
@@ -1587,6 +1696,7 @@ func build_start_overlay() -> void:
 	start_multiplayer_button.pressed.connect(select_multiplayer_mode)
 	button_row.add_child(start_multiplayer_button)
 
+	update_character_selection_ui()
 	update_start_overlay_layout()
 
 
@@ -2041,6 +2151,8 @@ func complete_task() -> void:
 func get_task_efficiency(task_type: String, target) -> float:
 	var role := get_active_role()
 	match task_type:
+		"extinguish_fire":
+			return 1.45 if role == "Security Officer" else 0.9
 		"repair_breach":
 			return 1.8 if role == "Engineer" else 0.85
 		"repair_system":
@@ -2054,6 +2166,10 @@ func get_task_efficiency(task_type: String, target) -> float:
 			return 1.55 if role == "Engineer" else 0.85
 		_:
 			return 1.0
+
+
+func get_combat_reward_scrap() -> int:
+	return 24 if crew_has_role("Quartermaster") else 18
 
 
 func open_breach_minigame(hazard_id: int) -> void:
@@ -2570,9 +2686,10 @@ func win_combat() -> void:
 	game_phase = "reward"
 	enemy_active = false
 	enemy_variant = "standard"
-	scrap += 18
+	var reward_scrap := get_combat_reward_scrap()
+	scrap += reward_scrap
 	show_toast("Jump ready", Color8(126, 244, 148), EVENT_ICON_CHECK, 2.4)
-	add_log("Enemy disabled. Reward: 18 scrap.")
+	add_log("Enemy disabled. Reward: " + str(reward_scrap) + " scrap.")
 
 
 func start_enemy_encounter() -> void:
@@ -3244,6 +3361,13 @@ func get_active_role() -> String:
 	return crew[active_crew]["role"]
 
 
+func crew_has_role(role: String) -> bool:
+	for member in crew:
+		if String(member.get("role", "")) == role:
+			return true
+	return false
+
+
 func crew_near_system(sys_key: String) -> bool:
 	var sys: Dictionary = systems[sys_key]
 	for member in crew:
@@ -3316,7 +3440,10 @@ func update_start_overlay_layout() -> void:
 		start_backdrop.position = Vector2.ZERO
 		start_backdrop.size = viewport_size
 	if start_panel:
-		var panel_size := Vector2(minf(520.0, maxf(320.0, viewport_size.x - 36.0)), 220.0)
+		var panel_size := Vector2(
+			clampf(viewport_size.x - 36.0, 360.0, 820.0),
+			clampf(viewport_size.y - 36.0, 360.0, 520.0)
+		)
 		start_panel.custom_minimum_size = panel_size
 		start_panel.size = panel_size
 		start_panel.position = (viewport_size - panel_size) * 0.5
@@ -3542,7 +3669,7 @@ func update_hud() -> void:
 		var member: Dictionary = crew[i]
 		var marker := "> " if i == active_crew else "  "
 		var state := "DOWN" if member["down"] else format_status_bar(float(member["health"]), 100.0) + " " + str(int(member["health"])) + "%"
-		crew_text += marker + str(i + 1) + " " + member["name"] + " " + state + "\n"
+		crew_text += marker + str(i + 1) + " " + member["name"] + " (" + String(member.get("role", "Crew")) + ") " + state + "\n"
 	crew_label.text = crew_text
 
 	for key in power_order:
@@ -4121,7 +4248,7 @@ func draw_crew() -> void:
 		var member: Dictionary = crew[i]
 		var pos: Vector2 = world_to_screen(Vector2(member["pos"]))
 		var moving := i == active_crew and bool(member.get("moving", false))
-		draw_ss14_style_character(pos, bool(member["down"]), moving)
+		draw_ss14_style_character(pos, bool(member["down"]), moving, -1, Color.WHITE, String(member.get("role", "Engineer")))
 		if i == active_crew:
 			draw_arc(pos, screen_length(17.0), 0.0, TAU, 36, Color8(255, 255, 255), screen_stroke(2.5))
 		if member["down"]:
@@ -4140,7 +4267,7 @@ func draw_remote_players() -> void:
 		var moving := bool(player.get("moving", false)) or state == "move"
 		var color := get_remote_player_draw_color(player)
 		var frame := int(player.get("frame", get_character_animation_frame(state, moving)))
-		draw_ss14_style_character(pos, down, moving, frame, Color(1.0, 1.0, 1.0, 0.95))
+		draw_ss14_style_character(pos, down, moving, frame, Color(1.0, 1.0, 1.0, 0.95), String(player.get("role", "Engineer")))
 		draw_arc(pos, screen_length(20.0), 0.0, TAU, 36, color, screen_stroke(2.5))
 		var facing := Vector2(player.get("facing", Vector2.DOWN))
 		if facing.length() > 0.01 and not down:
@@ -4164,13 +4291,18 @@ func get_remote_player_draw_color(player: Dictionary) -> Color:
 	return Color8(96, 202, 255)
 
 
-func draw_ss14_style_character(pos: Vector2, down: bool, moving: bool = false, frame_override: int = -1, modulate: Color = Color.WHITE) -> void:
+func draw_ss14_style_character(pos: Vector2, down: bool, moving: bool = false, frame_override: int = -1, modulate: Color = Color.WHITE, role: String = "Engineer") -> void:
+	var state := "down" if down else ("move" if moving else "idle")
+	var frame := frame_override if frame_override >= 0 else get_character_animation_frame(state, moving)
+	frame = wrapi(frame, 0, 8)
+	var role_sprite_row := get_role_sprite_row(role)
+	var size := screen_vector(Vector2(56, 56))
+	var rect := Rect2(pos - size * 0.5, size)
+	var final_modulate := Color(0.62, 0.62, 0.66, modulate.a) if down else modulate
+	if role_sprite_row >= 0 and crew_roles_texture != null:
+		draw_atlas_frame(crew_roles_texture, role_sprite_row * 8 + frame, 8, rect, final_modulate)
+		return
 	if crew_texture != null:
-		var state := "down" if down else ("move" if moving else "idle")
-		var frame := frame_override if frame_override >= 0 else get_character_animation_frame(state, moving)
-		var size := screen_vector(Vector2(56, 56))
-		var rect := Rect2(pos - size * 0.5, size)
-		var final_modulate := Color(0.62, 0.62, 0.66, modulate.a) if down else modulate
 		draw_atlas_frame(crew_texture, frame, 4, rect, final_modulate)
 		return
 
@@ -4388,6 +4520,7 @@ func run_smoke_checks() -> Dictionary:
 		"hull_breach_clamps_32.png": hull_breach_clamp_texture,
 		"hull_breach_ui_32.png": hull_breach_ui_texture,
 		"crew_engineer_32.png": crew_texture,
+		"crew_roles_32.png": crew_roles_texture,
 		"enemy_raider_256x160.png": enemy_texture,
 		"event_feedback_icons_32.png": event_feedback_texture,
 		"toast_panels_160x40.png": toast_panel_texture,
@@ -4435,6 +4568,25 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("Start mode screen should be visible at boot.")
 	if start_singleplayer_button == null or start_multiplayer_button == null:
 		failures.append("Start mode buttons are missing.")
+	if character_buttons.size() != character_options.size():
+		failures.append("Character selection buttons are missing.")
+	if selected_character_id != CHARACTER_ENGINEER or String(crew[active_crew].get("role", "")) != "Engineer":
+		failures.append("Default character should be the Engineer.")
+	select_character(CHARACTER_MEDICAL_DOCTOR)
+	if String(crew[active_crew].get("role", "")) != "Medical Doctor" or get_task_efficiency("heal_crew", 0) <= 1.0:
+		failures.append("Medical Doctor selection did not apply the healing bonus.")
+	select_character(CHARACTER_SECURITY_OFFICER)
+	if String(crew[active_crew].get("role", "")) != "Security Officer" or get_task_efficiency("extinguish_fire", 0) <= 1.0:
+		failures.append("Security Officer selection did not apply the fire response bonus.")
+	select_character(CHARACTER_PILOT)
+	if String(crew[active_crew].get("role", "")) != "Pilot" or get_task_efficiency("operate_pilot", 0) <= 1.0:
+		failures.append("Pilot selection did not apply the pilot bonus.")
+	select_character(CHARACTER_QUARTERMASTER)
+	if String(crew[active_crew].get("role", "")) != "Quartermaster" or get_combat_reward_scrap() <= 18:
+		failures.append("Quartermaster selection did not apply the salvage bonus.")
+	select_character(CHARACTER_ENGINEER)
+	if get_task_efficiency("repair_breach", 0) <= 1.0 or get_combat_reward_scrap() != 18:
+		failures.append("Engineer selection did not restore the repair-focused baseline.")
 	if multiplayer_row != null and multiplayer_row.visible:
 		failures.append("Multiplayer UI should be hidden on the mode selection screen.")
 	if multiplayer_socket != null or multiplayer_enabled or multiplayer_connected:
@@ -4451,6 +4603,8 @@ func run_smoke_checks() -> Dictionary:
 	select_singleplayer_mode()
 	if game_mode != GAME_MODE_SINGLEPLAYER:
 		failures.append("Singleplayer button did not enter singleplayer mode.")
+	if String(crew[active_crew].get("role", "")) != "Engineer":
+		failures.append("Singleplayer did not keep the selected character.")
 	if start_overlay != null and start_overlay.visible:
 		failures.append("Start mode screen should hide after choosing singleplayer.")
 	if multiplayer_socket != null or multiplayer_enabled or multiplayer_connected:
