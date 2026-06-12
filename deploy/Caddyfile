@@ -1,4 +1,8 @@
-:80 {
+http://95.217.219.113 {
+	redir https://95.217.219.113.sslip.io{uri} permanent
+}
+
+95.217.219.113.sslip.io {
 	encode zstd gzip
 
 	@websocket path /ws

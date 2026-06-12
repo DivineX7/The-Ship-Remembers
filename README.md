@@ -153,6 +153,14 @@ Then on the server:
 spaceship-update
 ```
 
+The current VPS test URL is:
+
+```text
+https://95.217.219.113.sslip.io
+```
+
+The raw IP on HTTP redirects there so Godot Web runs in a secure browser context. Multiplayer uses the same host automatically as `wss://95.217.219.113.sslip.io/ws`.
+
 ### Hetzner Deployment Open Points
 
 - Point a domain at the VPS if HTTPS browser hosting is needed.
