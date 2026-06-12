@@ -1,6 +1,6 @@
 extends Node2D
 
-const BUILD_VERSION := "0.1002"
+const BUILD_VERSION := "0.1003"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
@@ -713,6 +713,12 @@ func setup_music() -> void:
 
 
 func load_wav_track(track_path: String, loop_stream := true) -> AudioStreamWAV:
+	var imported = ResourceLoader.load(track_path)
+	if imported is AudioStreamWAV:
+		var imported_stream: AudioStreamWAV = imported.duplicate(true)
+		configure_wav_loop(imported_stream, loop_stream)
+		return imported_stream
+
 	var file := FileAccess.open(track_path, FileAccess.READ)
 	if file == null:
 		return null
@@ -759,12 +765,23 @@ func load_wav_track(track_path: String, loop_stream := true) -> AudioStreamWAV:
 	stream.stereo = channels == 2
 	stream.data = bytes.slice(data_offset, data_offset + data_size)
 	if loop_stream:
+		configure_wav_loop(stream, true, int(data_size / (2 * channels)))
+	else:
+		configure_wav_loop(stream, false)
+	return stream
+
+
+func configure_wav_loop(stream: AudioStreamWAV, loop_stream: bool, fallback_loop_end := 0) -> void:
+	if loop_stream:
 		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
 		stream.loop_begin = 0
-		stream.loop_end = int(data_size / (2 * channels))
+		if fallback_loop_end > 0:
+			stream.loop_end = fallback_loop_end
+		elif stream.loop_end <= 0:
+			stream.loop_end = max(1, int(stream.get_length() * float(stream.mix_rate)))
 	else:
 		stream.loop_mode = AudioStreamWAV.LOOP_DISABLED
-	return stream
+		stream.loop_begin = 0
 
 
 func read_ascii(bytes: PackedByteArray, offset: int, length: int) -> String:
