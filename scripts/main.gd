@@ -427,7 +427,9 @@ const SFX_PATHS := {
 	"weapon_charged": "res://assets/audio/sfx/next_pack/07_weapon_charged.wav",
 	"shield_recharge_complete": "res://assets/audio/sfx/next_pack/08_shield_recharge_complete.wav",
 	"oxygen_low_alarm": "res://assets/audio/sfx/next_pack/09_oxygen_low_alarm.wav",
-	"hull_critical_alarm": "res://assets/audio/sfx/next_pack/10_hull_critical_alarm.wav"
+	"hull_critical_alarm": "res://assets/audio/sfx/next_pack/10_hull_critical_alarm.wav",
+	"fire_start": "res://assets/audio/sfx/fire_start.wav",
+	"fire_out": "res://assets/audio/sfx/fire_out.wav"
 }
 
 
@@ -2958,6 +2960,7 @@ func complete_task() -> void:
 			if fire_index != -1:
 				fire_pos = hazard_world_position(hazards[fire_index])
 			remove_hazard_by_id(int(target))
+			play_sound("fire_out")
 			show_world_event("FIRE OUT", fire_pos, Color8(118, 242, 142), EVENT_ICON_CHECK)
 			add_log("Fire extinguished.")
 		"repair_breach":
@@ -4052,6 +4055,8 @@ func create_hazard_at(cell: Vector2i, hazard_type: String, room_name: String = "
 		show_hull_breach_alert(room_name, alert_severity)
 		show_world_event(get_breach_severity_label(alert_severity).to_upper(), hazard_world_position(hazard), get_breach_severity_color(alert_severity), EVENT_ICON_WARNING, 2.2)
 	else:
+		if hazard_type == "fire":
+			play_sound("fire_start")
 		show_world_event("FIRE", hazard_world_position(hazard), Color8(255, 160, 74), EVENT_ICON_WARNING, 2.0)
 	var label := "Fire" if hazard_type == "fire" else String(hazard.get("severity", "hole")).capitalize() + " hull breach"
 	add_log(label + " in " + room_name + ".")
