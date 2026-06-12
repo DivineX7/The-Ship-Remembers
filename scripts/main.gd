@@ -22,6 +22,7 @@ const HEAVY_BREACH_WARNING_DURATION := 1.15
 const FLOATING_EVENT_DURATION := 1.8
 const TOAST_DURATION := 2.0
 const SYSTEM_FLASH_DURATION := 0.65
+const CREW_INJURY_SOUND_THRESHOLDS := [75.0, 50.0, 25.0]
 const MULTIPLAYER_DEFAULT_URL := "ws://localhost:8080/ws"
 const MULTIPLAYER_PROTOCOL_VERSION := 2
 const MULTIPLAYER_SEND_INTERVAL := 0.033
@@ -429,7 +430,10 @@ const SFX_PATHS := {
 	"oxygen_low_alarm": "res://assets/audio/sfx/next_pack/09_oxygen_low_alarm.wav",
 	"hull_critical_alarm": "res://assets/audio/sfx/next_pack/10_hull_critical_alarm.wav",
 	"fire_start": "res://assets/audio/sfx/fire_start.wav",
-	"fire_out": "res://assets/audio/sfx/fire_out.wav"
+	"fire_out": "res://assets/audio/sfx/fire_out.wav",
+	"crew_injured": "res://assets/audio/sfx/crew_injured.wav",
+	"weapon_ready": "res://assets/audio/sfx/weapon_ready.wav",
+	"jump_select": "res://assets/audio/sfx/jump_select.wav"
 }
 
 
@@ -2119,13 +2123,13 @@ func build_hud() -> void:
 	node_a_button = Button.new()
 	node_a_button.text = "Jump: salvage field"
 	node_a_button.visible = false
-	node_a_button.pressed.connect(func() -> void: finish_run("salvage field"))
+	node_a_button.pressed.connect(select_jump_node.bind("salvage field"))
 	root.add_child(node_a_button)
 
 	node_b_button = Button.new()
 	node_b_button.text = "Jump: distress signal"
 	node_b_button.visible = false
-	node_b_button.pressed.connect(func() -> void: finish_run("distress signal"))
+	node_b_button.pressed.connect(select_jump_node.bind("distress signal"))
 	root.add_child(node_b_button)
 
 	build_breach_popup()
@@ -3200,9 +3204,12 @@ func update_combat(delta: float) -> void:
 	if game_phase != "combat":
 		return
 
+	var previous_weapon_charge := weapon_charge
 	if system_is_online("weapons") and get_effective_power("weapons") > 0:
 		var weapon_power := float(get_effective_power("weapons"))
 		weapon_charge = min(100.0, weapon_charge + delta * (7.0 + weapon_power * 7.5) * get_station_bonus("weapons"))
+		if previous_weapon_charge < 100.0 and weapon_charge >= 100.0:
+			play_sound("weapon_ready")
 
 	if system_is_online("shields") and get_effective_power("shields") > 0:
 		var shield_power := float(get_effective_power("shields"))
@@ -3310,6 +3317,8 @@ func update_environment(delta: float) -> void:
 		var member: Dictionary = crew[i]
 		if member["down"]:
 			continue
+		var previous_health := float(member["health"])
+		var was_down := bool(member["down"])
 		var member_room := get_room_at_cell(world_to_cell(member["pos"]))
 		var local_oxygen := get_room_oxygen(member_room) if member_room != "" else oxygen
 		var local_pressure := get_room_pressure(member_room) if member_room != "" else get_average_room_pressure()
@@ -3327,6 +3336,8 @@ func update_environment(delta: float) -> void:
 			else:
 				member["down"] = true
 				add_log(member["name"] + " is down.")
+		if should_play_crew_injured_sound(previous_health, float(member["health"]), was_down, bool(member["down"])):
+			play_sound("crew_injured")
 		crew[i] = member
 
 	fire_damage_timer -= delta
@@ -3339,6 +3350,18 @@ func update_environment(delta: float) -> void:
 	if all_crew_down() and game_phase != "lost" and enemy_variant != "heavy":
 		game_phase = "lost"
 		add_log("All crew are down. Prototype run failed.")
+
+
+func should_play_crew_injured_sound(previous_health: float, current_health: float, was_down: bool, is_down: bool) -> bool:
+	if current_health >= previous_health:
+		return false
+	if not was_down and is_down:
+		return true
+	for threshold in CREW_INJURY_SOUND_THRESHOLDS:
+		var threshold_value := float(threshold)
+		if previous_health > threshold_value and current_health <= threshold_value:
+			return true
+	return false
 
 
 func update_alert_sounds() -> void:
@@ -3618,6 +3641,11 @@ func finish_run(node_name: String) -> void:
 	heavy_breach_warning_timer = 0.0
 	heavy_breach_warning_sys_key = ""
 	add_log("Jumped to " + node_name + ". Prototype ends here.")
+
+
+func select_jump_node(node_name: String) -> void:
+	play_sound("jump_select")
+	finish_run(node_name)
 
 
 func find_bulkhead_index(bulkhead_id: String) -> int:
