@@ -98,11 +98,12 @@ Then:
 After installing Godot Web export templates and creating a Web export preset:
 
 ```powershell
-mkdir build\web
-.\Godot_v4.6.3-stable_win64_console.exe --headless --path . --export-release "Web" build\web\index.html
-cd build\web
+.\tools\publish_web.ps1
+cd deploy\web
 python -m http.server 9090
 ```
+
+`publish_web.ps1` runs the smoke test, exports the Godot Web build to `build/web`, then mirrors it into `deploy/web` so the files can be committed and deployed by `spaceship-update`.
 
 Open two browser tabs at:
 
@@ -136,6 +137,21 @@ docker compose up -d
 ```
 
 This starts the WebSocket server on port `8080` using `deploy/docker-compose.yml`.
+
+For the VPS flow:
+
+```powershell
+.\tools\publish_web.ps1
+git add scripts/main.gd README.md tools/publish_web.ps1 deploy/web
+git commit -m "Update web build"
+git push
+```
+
+Then on the server:
+
+```bash
+spaceship-update
+```
 
 ### Hetzner Deployment Open Points
 
