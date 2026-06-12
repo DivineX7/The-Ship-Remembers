@@ -1,0 +1,27 @@
+# Godot generated/local files
+.godot/
+*.tmp
+*.translation
+export_presets.cfg
+*.import
+
+# Local programs, portable tools, and Windows shortcuts
+*.exe
+*.lnk
+Godot_v*-stable_win64*/
+Pixelorama-Windows-64bit/
+
+# Dependencies and build outputs
+node_modules/
+dist/
+build/
+
+# Python cache/test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local secrets/config
+.SSH/
+.env
+.env.*

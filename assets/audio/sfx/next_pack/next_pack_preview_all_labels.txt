@@ -1,0 +1,10 @@
+0.000	0.160	01_ui_click
+0.610	1.070	02_map_open
+1.520	1.940	03_map_close
+2.390	2.740	04_crew_selected
+3.190	3.610	05_task_started
+4.060	4.480	06_task_cancelled
+4.930	5.530	07_weapon_charged
+5.980	6.500	08_shield_recharge_complete
+6.950	7.970	09_oxygen_low_alarm
+8.420	9.520	10_hull_critical_alarm

@@ -1,0 +1,28 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    depends_on:
+      - websocket
+    ports:
+      - "80:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./web:/srv:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+
+  websocket:
+    image: node:22-alpine
+    working_dir: /app
+    command: sh -c "npm ci --omit=dev && npm start"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8080
+    volumes:
+      - ../server:/app
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

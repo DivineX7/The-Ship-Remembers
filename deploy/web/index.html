@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SpaceShipCrewSimulator Server Test</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, sans-serif;
+      background: #10131a;
+      color: #edf2ff;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+    }
+
+    main {
+      width: min(720px, calc(100vw - 32px));
+      border: 1px solid #2f3a4f;
+      border-radius: 8px;
+      padding: 24px;
+      background: #171d28;
+      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.28);
+    }
+
+    h1 {
+      margin: 0 0 16px;
+      font-size: 24px;
+      font-weight: 700;
+    }
+
+    dl {
+      display: grid;
+      grid-template-columns: 120px 1fr;
+      gap: 10px 16px;
+      margin: 0;
+    }
+
+    dt {
+      color: #91a3c7;
+    }
+
+    dd {
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+
+    code {
+      color: #9ad8ff;
+    }
+
+    #log {
+      margin-top: 20px;
+      padding: 12px;
+      min-height: 96px;
+      border-radius: 6px;
+      background: #0b0f16;
+      color: #cbd7f0;
+      white-space: pre-wrap;
+      font: 14px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>SpaceShipCrewSimulator Server Test</h1>
+    <dl>
+      <dt>HTTP</dt>
+      <dd><code id="health-url"></code></dd>
+      <dt>WebSocket</dt>
+      <dd><code id="ws-url"></code></dd>
+      <dt>Status</dt>
+      <dd id="status">testing...</dd>
+    </dl>
+    <div id="log"></div>
+  </main>
+
+  <script>
+    const healthUrl = `${location.origin}/health`;
+    const wsUrl = `ws://${location.host}/ws`;
+    const log = document.querySelector("#log");
+    const status = document.querySelector("#status");
+
+    document.querySelector("#health-url").textContent = healthUrl;
+    document.querySelector("#ws-url").textContent = wsUrl;
+
+    function write(line) {
+      log.textContent += `${line}\n`;
+    }
+
+    async function test() {
+      const health = await fetch(healthUrl).then((response) => response.json());
+      write(`health: ${JSON.stringify(health)}`);
+
+      const socket = new WebSocket(wsUrl);
+      socket.addEventListener("open", () => {
+        write("websocket: open");
+        socket.send(JSON.stringify({ type: "position", x: 320, y: 240 }));
+      });
+      socket.addEventListener("message", (event) => {
+        write(`message: ${event.data}`);
+        status.textContent = "ok";
+      });
+      socket.addEventListener("error", () => {
+        write("websocket: error");
+        status.textContent = "error";
+      });
+      socket.addEventListener("close", () => {
+        write("websocket: closed");
+      });
+    }
+
+    test().catch((error) => {
+      write(`error: ${error.message}`);
+      status.textContent = "error";
+    });
+  </script>
+</body>
+</html>

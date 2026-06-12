@@ -1,0 +1,333 @@
+# Space Crew Tactics - Game Design Document
+
+## Kurzfassung
+
+Ein kooperatives Top-down-Raumschiffspiel aus der Vogelperspektive. Die Crew bewegt sich direkt durch ein modulares Schiff, bedient Stationen, repariert Systeme, löscht Brände, versorgt Verletzte und trifft taktische Entscheidungen während Weltraumereignissen und Gefechten.
+
+Die Zielmischung liegt zwischen:
+
+- `Space Station 13/14`: Top-down-Schiff, Räume, Systeme, Crewrollen, emergente Probleme.
+- `Faster Than Light`: klare Reiseentscheidungen, Sektoren, Ressourcenknappheit, taktische Schiffskämpfe.
+- `This Means Warp`: schnelle Crewkoordination und direkte Bedienung von Schiffsmodulen.
+
+Das Spiel soll weniger simulationistisch als `Space Station 13/14` sein, aber mehr Substanz und Konsequenz haben als ein reines Arcade-Crewspiel.
+
+## Zielgefühl
+
+Der Spieler soll sich wie Teil einer kleinen Crew fühlen, die ein beschädigtes, aber vielseitiges Raumschiff durch gefährliche Sektoren bringt. Entscheidungen entstehen aus Druck, knappen Wegen, beschädigten Systemen und unvollständiger Information.
+
+Wichtig ist nicht maximale Simulation, sondern lesbare Komplexität:
+
+- Räume und Systeme sollen logisch wirken.
+- Krisen sollen mehrere Lösungswege haben.
+- Crewrollen sollen sich unterschiedlich anfühlen.
+- Jede Aktion soll schnell verständlich sein.
+- Katastrophen dürfen eskalieren, aber nicht durch versteckte Detailregeln.
+
+## Perspektive und Grafikstil
+
+Das Spiel nutzt eine 2D-Top-down-Perspektive wie `Space Station 13/14`.
+
+### Visuelle Richtung
+
+- Pixelart oder pixelnahe 2D-Grafik.
+- Klare Draufsicht auf Räume, Wände, Türen, Geräte und Figuren.
+- Technische, leicht dreckige Sci-Fi-Station-Ästhetik.
+- Lesbarkeit vor Detailfülle.
+- Räume bekommen starke Funktionsidentität: Brücke, Maschinenraum, Medbay, Waffenraum, Fracht, Quartiere.
+
+### Kamera
+
+- Standard: Schiff von oben, leicht herausgezoomt.
+- Kamera folgt dem aktiven Charakter oder kann frei über das Schiff bewegt werden.
+- Im Kampf optional taktischer Zoom, um das ganze Schiff zu sehen.
+
+### Godot-Ziel
+
+- Godot 4.6.x
+- 2D TileMaps für Schiffsräume und Wände.
+- Node-basierte Systeme für Schiffsmodule.
+- Datengetriebene Definitionen für Räume, Module, Ereignisse und Items.
+
+## Spielmodus und Steuerung
+
+Der erste Entwurf geht von Singleplayer mit direkter Figurensteuerung aus.
+
+Der Spieler kann:
+
+- Ein Crewmitglied direkt steuern.
+- Zwischen Crewmitgliedern wechseln.
+- Systeme, Türen, Maschinen und Geräte direkt im Schiff bedienen.
+- Andere Crewmitglieder später über einfache Prioritäten oder Kontextbefehle unterstützen lassen.
+
+Das Spiel läuft in Echtzeit und ist nicht pausierbar. Es soll dadurch mehr Druck entstehen als bei `FTL`, aber die Aktionen müssen trotzdem klar lesbar und fair ausführbar bleiben.
+
+Multiplayer kann später ergänzt werden, ist aber kein Kernziel für die erste Version.
+
+## Core Loop
+
+1. Der Spieler wählt auf der Sternenkarte ein Ziel.
+2. Während des Fluges tritt ein Ereignis, Auftrag oder Kampf auf.
+3. Die Crew bewegt sich durch das Schiff und bedient Systeme.
+4. Schäden, Ressourcenverbrauch und Verletzungen erzeugen Prioritäten.
+5. Nach dem Ereignis wird repariert, geplündert, gehandelt oder aufgerüstet.
+6. Das Schiff springt weiter Richtung Endziel.
+
+## Moment-to-Moment Gameplay
+
+Der Spieler trifft schnelle operative Entscheidungen:
+
+- Wer geht zur Waffenstation?
+- Wer repariert den Reaktor?
+- Wird Sauerstoff in einen beschädigten Raum geleitet oder abgeschottet?
+- Wird Energie von Schilden auf Triebwerke umverteilt?
+- Wird ein Brand gelöscht oder der Raum evakuiert?
+- Wird ein Gegner geentert oder auf Distanz gehalten?
+
+Die Ausführung ist direkt und taktil, aber nicht hektisch-arcadig. Aktionen haben kurze Dauern, sichtbare Fortschrittsbalken und klare Risiken. Da es keine Pause gibt, müssen Warnungen, Wege und Systemzustände schnell erfassbar sein.
+
+## Simulationstiefe
+
+### Bewusst enthalten
+
+- Raumstruktur mit Türen, Luftschleusen und Wegfindung.
+- Schiffssysteme mit Zustand, Energiebedarf und Bedienplätzen.
+- Schäden an Modulen und Hüllenbereichen.
+- Brände, Lecks und Sauerstoffverlust als größere Krisen.
+- Crewzustände wie Gesundheit, Stress und Erschöpfung.
+- Ressourcen: Energie, Treibstoff, Ersatzteile, Munition, Nahrung oder Vorräte.
+- Boarding als späteres Kernfeature.
+- Schiffsbau als späteres Kernfeature.
+
+### Bewusst vereinfacht
+
+- Keine vollständige Atmosphären-Simulation pro Tile.
+- Keine extrem tiefen Chemie-, Medizin- oder Inventarsysteme wie in `Space Station 13`.
+- Keine hunderten interagierenden Gegenstände.
+- Keine komplexen Job-Bürokratien.
+- Keine Runden mit Antagonisten-Rollen als Kernmodus.
+- Boarding nicht im ersten Prototyp.
+- Schiffsbau nicht im ersten Prototyp.
+
+## Schiffssysteme
+
+### Reaktor
+
+Versorgt das Schiff mit Energie. Wird er beschädigt, müssen Systeme priorisiert werden. Überlastung kann zusätzliche Leistung geben, erzeugt aber Hitze und Risiko.
+
+### Brücke
+
+Steuert Navigation, Sprünge, Sensoren und taktische Manöver.
+
+### Waffen
+
+Waffen brauchen Energie, Munition oder Ladezeit. Crew an der Station verbessert Zielerfassung, Feuerrate oder Spezialeffekte.
+
+### Schilde
+
+Absorbieren Treffer und können gezielt verstärkt werden. Beschädigte Schildgeneratoren machen Hüllentreffer wahrscheinlicher.
+
+### Triebwerke
+
+Beeinflussen Ausweichen, Flucht, Sprungaufladung und manche Ereignisoptionen.
+
+### Lebenserhaltung
+
+Verwaltet Sauerstoff und Temperatur abstrahiert. Schäden erzeugen Zeitdruck, aber keine Mikrosimulation.
+
+### Medbay
+
+Heilt Crewmitglieder, stabilisiert schwere Verletzungen und reduziert langfristige Missionsrisiken.
+
+### Werkstatt / Engineering
+
+Erzeugt oder verbessert Reparaturaktionen, Drohnen, Ersatzteile oder temporäre System-Buffs.
+
+## Crew
+
+Crewmitglieder haben wenige, aber spürbare Eigenschaften:
+
+- Rolle
+- Gesundheit
+- Stress
+- Bewegungsgeschwindigkeit
+- Reparaturfähigkeit
+- Bedienfähigkeit bestimmter Systeme
+- Persönlicher Perk
+
+Jeder kann grundsätzlich jede Aufgabe ausführen, aber Rollen erledigen ihre Spezialaufgaben schneller, effizienter und vollständiger. Ein Medical Doctor kann zum Beispiel einen Hüllenbruch notdürftig schließen, aber nur bis zu einem provisorischen Zustand. Der Raum verliert dann keinen Sauerstoff mehr, bleibt aber beschädigt und muss später von einem Engineer vollständig repariert werden.
+
+### Beispielrollen
+
+#### Pilot
+
+Kann gegnerischen Schüssen besser ausweichen, das Schiff in eine bessere Position bringen und Flucht- oder Sprungmanöver effizienter ausführen.
+
+#### Security Officer
+
+Ist stark gegen Eindringlinge. Kann Kameras und Sicherheitssysteme besser nutzen, erkennt Brände, Hüllenbrüche oder andere Gefahren über das Schiff hinweg schneller und genauer.
+
+#### Quartermaster
+
+Kann Ressourcen effizienter verwalten, Gegenstände herstellen, Forschung betreiben und Blaupausen oder Module freischalten.
+
+#### Engineer
+
+Repariert und baut am effizientesten, kann Systeme überbrücken und ist hauptverantwortlich für Reaktor, Energieverteilung und größere strukturelle Schäden.
+
+#### Medical Doctor
+
+Heilt und stabilisiert Crewmitglieder am besten. Kann Verletzte mit medizinischen Maschinen behandeln und später eventuell wiederbeleben.
+
+## Schiffsbau
+
+Schiffsbau ist ein späteres Kernfeature und orientiert sich an `Cosmoteer: Starship Architect & Commander`.
+
+Der Spieler betrachtet das Schiff weiterhin aus der Vogelperspektive und kann:
+
+- Blueprints für Räume, Wände, Türen, Leitungen und Module platzieren.
+- Geplante Bauteile später durch Crew, Ressourcen und Bauzeit fertigstellen lassen.
+- In späteren Versionen auch direkt anbauen, wenn genug Ressourcen vorhanden sind.
+- Bestehende Räume umbauen, erweitern oder spezialisieren.
+
+Der Schiffsbau soll nicht im ersten Prototyp enthalten sein. Das System muss aber früh in der Architektur berücksichtigt werden, damit Räume, Systeme und Hüllenabschnitte später modular bleiben.
+
+## Kampfdesign
+
+Kämpfe sind Schiffsduelle mit interner Crewkoordination.
+
+Der Spieler sieht:
+
+- Eigenes Schiff als begehbaren Raumplan.
+- Gegnerisches Schiff nur von außen, ähnlich wie bei `FTL`.
+- Systemzustände beider Schiffe, soweit Sensoren sie zeigen.
+
+### Kampfaktionen
+
+- Waffen auf gegnerische Systeme zielen.
+- Energie zwischen Systemen umverteilen.
+- Crew an Stationen schicken.
+- Schäden reparieren.
+- Räume versiegeln.
+- Boarding abwehren oder selbst entern.
+- Flucht vorbereiten.
+
+### Kampfrhythmus
+
+Kampf soll Druck erzeugen, aber Raum für Entscheidungen lassen. Waffen laden in Sekundenintervallen. Treffer erzeugen interne Probleme, die priorisiert werden müssen.
+
+## Ereignisse und Reise
+
+Die Sternenkarte ist sektorbasiert wie bei `FTL`.
+
+Jeder Knoten kann enthalten:
+
+- Kampf
+- Notsignal
+- Handelsposten
+- Wrack
+- Anomalie
+- Crew-Begegnung
+- Fraktionsereignis
+- Ressourcenfund
+- Story-Entscheidung
+
+Entscheidungen sollen häufiger auf Schiffszustand und Crewrollen reagieren:
+
+- Ein Engineer kann ein Wrack sicherer bergen.
+- Gute Sensoren zeigen versteckte Risiken.
+- Niedriger Sauerstoff macht Rettungsmissionen gefährlicher.
+- Beschädigte Triebwerke erschweren Fluchtoptionen.
+
+## Progression
+
+Progression entsteht über:
+
+- Neue Crewmitglieder
+- Schiffsmodule
+- Waffen
+- System-Upgrades
+- Perks
+- Ruf bei Fraktionen
+- Blaupausen
+- Ressourcenentscheidungen
+
+Upgrades sollen die Spielweise verändern, nicht nur Zahlen erhöhen.
+
+Die Kampagne ist roguelike-orientiert: Runs bestehen aus einer Folge von Sektoren, Ereignissen, Kämpfen und Ressourcenentscheidungen. Scheitern ist Teil des Spiels. Freischaltungen können neue Schiffe, Start-Crew, Module, Waffen oder Blueprint-Optionen betreffen.
+
+## Ton und Welt
+
+Der Ton ist ernsthaft, aber nicht trocken. Das Schiff ist ein Arbeitsplatz unter Druck. Humor kann aus Situationen entstehen, aber das Spiel ist keine Slapstick-Parodie.
+
+Die Welt wirkt gebraucht:
+
+- Alte Schiffe
+- Improvisierte Reparaturen
+- Fraktionskonflikte
+- Gefährliche Nebel und Grenzsektoren
+- Kleine moralische Entscheidungen statt epischer Heldenpathos
+
+## Erste spielbare Version
+
+Der erste Prototyp sollte nur einen kleinen, aber vollständigen Loop enthalten.
+
+### Umfang
+
+- Ein kleines Schiff mit 5 Räumen:
+  - Reaktorraum
+  - Medizin
+  - Pilotenraum
+  - Waffenraum
+  - Schildraum oder kombinierter Technikraum für Subsysteme
+- Drei Crewmitglieder.
+- Systeme:
+  - Reaktor
+  - Waffen
+  - Schilde
+  - Lebenserhaltung
+  - Triebwerke
+  - medizinisches Gerät zum Heilen
+  - Pilotenpult
+- Ein einfacher Gegner, dessen Innenräume nicht sichtbar sind. Der Gegner wird nur von außen dargestellt, ähnlich wie bei `FTL`.
+- Ein Kampfereignis.
+- Reparatur, Feuer, Schaden und Energieverteilung.
+- Nach dem Kampf: Belohnung und Sprung zum nächsten Knoten.
+- Zwei mögliche Folgeknoten, danach endet der Prototyp.
+
+### Ziel des Prototyps
+
+Prüfen, ob das Kerngefühl funktioniert:
+
+- Ist es interessant, Crew durch das Schiff zu schicken?
+- Entstehen klare Prioritäten?
+- Sind Schäden lesbar?
+- Ist der Kampf taktisch, ohne chaotisch zu werden?
+- Fühlt sich das Schiff wie ein Ort an?
+
+## Designentscheidungen für die nächste Runde
+
+Bereits entschieden:
+
+- Direkte Figurensteuerung statt primärer Klickbefehle.
+- Echtzeit ohne Pause.
+- Boarding soll es geben, aber erst später.
+- Schiffsbau soll später kommen, orientiert an `Cosmoteer: Starship Architect & Commander`.
+- Kampagne wird roguelike-orientiert.
+- Multiplayer ist ein späteres Ziel, nicht Teil der ersten Version.
+
+Noch offen:
+
+1. Welche drei Crewrollen sind im ersten Prototyp spielbar?
+2. Wie genau funktioniert Rollen-Effizienz numerisch?
+3. Wie viele aktive Warnungen darf das Spiel gleichzeitig zeigen, ohne unübersichtlich zu werden?
+4. Wie wird Energieverteilung bedient: direkt am Reaktor, über ein UI, oder beides?
+5. Wie sehen die ersten zwei Folgeknoten nach dem Prototyp-Kampf aus?
+
+## Aktuelle Leitplanken
+
+- Top-down-Schiff zuerst, Sternenkarte zweitens.
+- Weniger Mikrosimulation als `Space Station 13/14`.
+- Mehr taktische Tiefe und Konsequenz als `This Means Warp`.
+- Jede Krise braucht sichtbare Ursache, sichtbaren Zustand und klare Gegenmaßnahmen.
+- Godot-Implementierung soll modular und datengetrieben aufgebaut werden.

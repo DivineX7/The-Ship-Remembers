@@ -1,0 +1,4305 @@
+extends Node2D
+
+const TILE_SIZE := 100
+const GRID_W := 24
+const GRID_H := 15
+const SHIP_OFFSET := Vector2(24, 92)
+const INTERACT_RANGE := 54.0
+const CREW_RADIUS := 10.0
+const ENEMY_RECT := Rect2(1160, 84, 430, 260)
+const HUD_RECT := Rect2(1160, 376, 600, 650)
+const SPRITE_SOURCE_SIZE := 32.0
+const HULL_BREACH_SOURCE_SIZE := 64.0
+const REACTOR_BOOST_DURATION := 120.0
+const BREACH_SEVERITIES := ["crack", "hole", "rupture"]
+const BREACH_POPUP_SIZE := Vector2(470, 168)
+const HULL_BREACH_ALERT_DURATION := 2.6
+const FLOATING_EVENT_DURATION := 1.8
+const TOAST_DURATION := 2.0
+const SYSTEM_FLASH_DURATION := 0.65
+const MULTIPLAYER_DEFAULT_URL := "ws://localhost:8080/ws"
+const MULTIPLAYER_SEND_INTERVAL := 0.1
+const MULTIPLAYER_REMOTE_TIMEOUT := 8.0
+
+const EVENT_ICON_REACTOR := 1
+const EVENT_ICON_LOCK := 3
+const EVENT_ICON_WARNING := 4
+const EVENT_ICON_CHECK := 6
+const EVENT_ICON_SHIELD := 7
+const EVENT_ICON_IMPACT := 8
+const EVENT_ICON_DAMAGE := 9
+const EVENT_ICON_POWER := 12
+const EVENT_ICON_ENEMY := 13
+
+var ship_map: Array = []
+var rooms: Array = []
+var room_colors: Dictionary = {}
+var room_states: Dictionary = {}
+var bulkheads: Array = []
+var systems: Dictionary = {}
+var system_order: Array = []
+var power_order: Array = []
+var power_alloc: Dictionary = {}
+var crew: Array = []
+var active_crew := 0
+var hazards: Array = []
+var next_hazard_id := 1
+
+var ship_hull := 100.0
+var oxygen := 100.0
+var shield_points := 32.0
+var shield_max := 50.0
+var enemy_hull := 80.0
+var enemy_hull_max := 80.0
+var weapon_charge := 35.0
+var enemy_fire_timer := 4.5
+var fire_damage_timer := 2.0
+var pilot_focus_timer := 0.0
+var shield_tune_timer := 0.0
+var reactor_boost_timer := 0.0
+var scrap := 0
+var game_phase := "standby"
+var game_paused := false
+var enemy_active := false
+var enemy_variant := "standard"
+var current_task: Dictionary = {}
+var active_breach_id := -1
+var breach_popup_close_timer := 0.0
+var breach_popup_complete_message := ""
+var breach_popup_anchor_world := Vector2.ZERO
+var has_breach_popup_anchor := false
+var hull_breach_alert_timer := 0.0
+var event_log: Array = []
+var floating_events: Array = []
+var toast_events: Array = []
+var system_flash_timers: Dictionary = {}
+var atlas_icon_cache: Dictionary = {}
+var multiplayer_socket: WebSocketPeer
+var multiplayer_enabled := false
+var multiplayer_connected := false
+var multiplayer_client_id := ""
+var multiplayer_status := "MP offline"
+var multiplayer_url := MULTIPLAYER_DEFAULT_URL
+var multiplayer_send_timer := 0.0
+var remote_players: Dictionary = {}
+var move_path: Array[Vector2] = []
+var queued_action: Dictionary = {}
+var selected_destination := Vector2.ZERO
+var has_destination := false
+var shield_hit_flash := 0.0
+var hull_hit_flash := 0.0
+var weapon_fire_flash := 0.0
+var camera_offset := Vector2.ZERO
+var map_view_active := false
+var shake_timer := 0.0
+var shake_duration := 0.0
+var shake_strength := 0.0
+var ship_draw_offset := Vector2.ZERO
+
+var hud_layer: CanvasLayer
+var ship_label: Label
+var crew_label: Label
+var task_label: Label
+var ship_prompt_label: Label
+var hull_breach_alert_label: Label
+var log_label: Label
+var pause_button: Button
+var pause_overlay: Control
+var pause_backdrop: ColorRect
+var pause_panel: PanelContainer
+var pause_title_label: Label
+var pause_resume_button: Button
+var phase_label: Label
+var reward_label: Label
+var breach_test_button: Button
+var spawn_enemy_button: Button
+var spawn_heavy_enemy_button: Button
+var breach_panel: PanelContainer
+var breach_title_label: Label
+var breach_status_label: Label
+var isolate_room_button: Button
+var align_patch_button: Button
+var clamp_buttons: Array[Button] = []
+var weld_button: Button
+var close_breach_panel_button: Button
+var node_a_button: Button
+var node_b_button: Button
+var music_volume_label: Label
+var music_volume_slider: HSlider
+var music_mute_button: Button
+var sfx_volume_label: Label
+var sfx_volume_slider: HSlider
+var sfx_mute_button: Button
+var multiplayer_url_edit: LineEdit
+var multiplayer_connect_button: Button
+var multiplayer_status_label: Label
+var power_labels: Dictionary = {}
+var room_world_labels: Array = []
+var system_world_labels: Dictionary = {}
+var crew_world_labels: Array = []
+var enemy_name_label: Label
+var sound_players: Dictionary = {}
+var music_player: AudioStreamPlayer
+var music_tracks: Dictionary = {}
+var current_music_key := ""
+var music_volume_percent := 10
+var music_last_nonzero_percent := 10
+var sfx_volume_percent := 10
+var sfx_last_nonzero_percent := 10
+var oxygen_low_alarm_active := false
+var hull_critical_alarm_active := false
+var audio_enabled := true
+var tile_texture: Texture2D
+var system_texture: Texture2D
+var hazard_texture: Texture2D
+var hull_breach_state_texture: Texture2D
+var hull_breach_fx_texture: Texture2D
+var hull_breach_tile_texture: Texture2D
+var hull_breach_clamp_texture: Texture2D
+var hull_breach_ui_texture: Texture2D
+var crew_texture: Texture2D
+var enemy_texture: Texture2D
+var event_feedback_texture: Texture2D
+var toast_panel_texture: Texture2D
+var hud_widget_texture: Texture2D
+var action_progress_texture: Texture2D
+var debug_log_texture: Texture2D
+var weapon_shield_fx_texture: Texture2D
+var fire_texture: Texture2D
+var system_damage_texture: Texture2D
+var room_alert_texture: Texture2D
+
+const SOUND_RATE := 22050
+const MUSIC_PATHS := {
+	"peace": "res://assets/audio/music/clean/01_peace_machine_chapel.wav",
+	"battle": "res://assets/audio/music/clean/02_battle_iron_liturgy.wav",
+	"win": "res://assets/audio/music/clean/03_win_ritual_ascent.wav"
+}
+const SFX_PATHS := {
+	"ui_click": "res://assets/audio/sfx/next_pack/01_ui_click.wav",
+	"map_open": "res://assets/audio/sfx/next_pack/02_map_open.wav",
+	"map_close": "res://assets/audio/sfx/next_pack/03_map_close.wav",
+	"crew_selected": "res://assets/audio/sfx/next_pack/04_crew_selected.wav",
+	"task_started": "res://assets/audio/sfx/next_pack/05_task_started.wav",
+	"task_cancelled": "res://assets/audio/sfx/next_pack/06_task_cancelled.wav",
+	"weapon_charged": "res://assets/audio/sfx/next_pack/07_weapon_charged.wav",
+	"shield_recharge_complete": "res://assets/audio/sfx/next_pack/08_shield_recharge_complete.wav",
+	"oxygen_low_alarm": "res://assets/audio/sfx/next_pack/09_oxygen_low_alarm.wav",
+	"hull_critical_alarm": "res://assets/audio/sfx/next_pack/10_hull_critical_alarm.wav"
+}
+
+
+func _ready() -> void:
+	randomize()
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	load_graphics()
+	build_rooms()
+	build_map()
+	setup_room_states()
+	setup_bulkheads()
+	setup_systems()
+	setup_crew()
+	update_camera(0.0)
+	build_world_labels()
+	build_hud()
+	setup_audio()
+	setup_music()
+	add_log("Prototype online. WASD or left-click to move.")
+	add_log("Use Spawn enemy when you want to start combat.")
+	queue_redraw()
+
+
+func _process(delta: float) -> void:
+	if game_paused:
+		update_multiplayer(0.0)
+		update_hud()
+		queue_redraw()
+		return
+	handle_movement(delta)
+	update_queued_action()
+	update_task(delta)
+	update_combat(delta)
+	update_environment(delta)
+	update_alert_sounds()
+	update_timers(delta)
+	update_camera(delta)
+	update_world_labels()
+	update_music_state()
+	update_multiplayer(delta)
+	update_hud()
+	queue_redraw()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_ESCAPE:
+			toggle_pause()
+			get_viewport().set_input_as_handled()
+			return
+		if game_paused:
+			return
+		if event.keycode == KEY_1:
+			set_active_crew(0)
+		elif event.keycode == KEY_2:
+			set_active_crew(1)
+		elif event.keycode == KEY_3:
+			set_active_crew(2)
+		elif event.keycode == KEY_M:
+			toggle_map_view()
+		elif event.keycode == KEY_E:
+			interact_nearby()
+	elif not game_paused and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		handle_left_click(event.position)
+
+
+func load_graphics() -> void:
+	tile_texture = load_png_texture("res://assets/graphics/tiles_ship_32.png")
+	system_texture = load_png_texture("res://assets/graphics/systems_ship_32.png")
+	hazard_texture = load_png_texture("res://assets/graphics/hazards_32.png")
+	hull_breach_state_texture = load_png_texture("res://assets/graphics/hull_breach_states_64.png")
+	hull_breach_fx_texture = load_png_texture("res://assets/graphics/hull_breach_fx_32.png")
+	hull_breach_tile_texture = load_png_texture("res://assets/graphics/hull_breach_tiles_32.png")
+	hull_breach_clamp_texture = load_png_texture("res://assets/graphics/hull_breach_clamps_32.png")
+	hull_breach_ui_texture = load_png_texture("res://assets/graphics/hull_breach_ui_32.png")
+	crew_texture = load_png_texture("res://assets/graphics/crew_engineer_32.png")
+	enemy_texture = load_png_texture("res://assets/graphics/enemy_raider_256x160.png")
+	event_feedback_texture = load_png_texture("res://assets/graphics/event_feedback_icons_32.png")
+	toast_panel_texture = load_png_texture("res://assets/graphics/toast_panels_160x40.png")
+	hud_widget_texture = load_png_texture("res://assets/graphics/hud_widgets_32.png")
+	action_progress_texture = load_png_texture("res://assets/graphics/action_progress_ui.png")
+	debug_log_texture = load_png_texture("res://assets/graphics/debug_log_ui.png")
+	weapon_shield_fx_texture = load_png_texture("res://assets/graphics/weapon_shield_fx_32.png")
+	fire_texture = load_png_texture("res://assets/graphics/fire_set_32.png")
+	system_damage_texture = load_png_texture("res://assets/graphics/system_damage_32.png")
+	room_alert_texture = load_png_texture("res://assets/graphics/room_alert_overlays_64.png")
+
+
+func load_png_texture(path: String) -> Texture2D:
+	var image := Image.new()
+	var error := image.load(path)
+	if error != OK:
+		push_warning("Could not load graphic: " + path)
+		return null
+	return ImageTexture.create_from_image(image)
+
+
+func atlas_source_sized(frame: int, columns: int, source_size: float) -> Rect2:
+	var x := float(frame % columns) * source_size
+	var y := float(int(floor(float(frame) / float(columns)))) * source_size
+	return Rect2(Vector2(x, y), Vector2(source_size, source_size))
+
+
+func atlas_source(frame: int, columns: int) -> Rect2:
+	return atlas_source_sized(frame, columns, SPRITE_SOURCE_SIZE)
+
+
+func draw_atlas_frame(texture: Texture2D, frame: int, columns: int, rect: Rect2, modulate: Color = Color.WHITE) -> bool:
+	if texture == null:
+		return false
+	draw_texture_rect_region(texture, rect, atlas_source(frame, columns), modulate)
+	return true
+
+
+func draw_atlas_frame_sized(texture: Texture2D, frame: int, columns: int, rect: Rect2, source_size: float, modulate: Color = Color.WHITE) -> bool:
+	if texture == null:
+		return false
+	draw_texture_rect_region(texture, rect, atlas_source_sized(frame, columns, source_size), modulate)
+	return true
+
+
+func make_atlas_icon(texture: Texture2D, frame: int, columns: int, source_size: float = SPRITE_SOURCE_SIZE) -> Texture2D:
+	if texture == null:
+		return null
+	var cache_key: String = str(texture.get_instance_id()) + ":" + str(frame) + ":" + str(columns) + ":" + str(int(source_size))
+	if atlas_icon_cache.has(cache_key):
+		return atlas_icon_cache[cache_key]
+	var atlas := AtlasTexture.new()
+	atlas.atlas = texture
+	atlas.region = atlas_source_sized(frame, columns, source_size)
+	atlas_icon_cache[cache_key] = atlas
+	return atlas
+
+
+func draw_tile_frame(frame: int, rect: Rect2, modulate: Color = Color.WHITE) -> bool:
+	return draw_atlas_frame(tile_texture, frame, 8, rect, modulate)
+
+
+func draw_tile_cell(frame: int, cell: Vector2i, inset: float = 0.0, modulate: Color = Color.WHITE) -> bool:
+	return draw_tile_frame(frame, cell_rect(cell, inset), modulate)
+
+
+func system_frame(sys_key: String) -> int:
+	match sys_key:
+		"reactor":
+			return 0
+		"pilot":
+			return 1
+		"weapons":
+			return 2
+		"shields":
+			return 3
+		"life_support":
+			return 4
+		"engines":
+			return 5
+		"medbay":
+			return 6
+		_:
+			return 1
+
+
+func build_rooms() -> void:
+	room_colors = {
+		"Weapons": Color8(50, 59, 72),
+		"Pilot": Color8(42, 67, 78),
+		"Reactor": Color8(64, 54, 45),
+		"Medbay": Color8(48, 70, 66),
+		"Tech": Color8(58, 58, 78)
+	}
+	rooms = [
+		{"name": "Weapons", "rect": Rect2i(1, 1, 6, 13)},
+		{"name": "Pilot", "rect": Rect2i(8, 1, 8, 4)},
+		{"name": "Reactor", "rect": Rect2i(8, 6, 8, 3)},
+		{"name": "Medbay", "rect": Rect2i(8, 10, 8, 4)},
+		{"name": "Tech", "rect": Rect2i(17, 1, 6, 13)}
+	]
+
+
+func build_map() -> void:
+	ship_map.clear()
+	for y in range(GRID_H):
+		var row := []
+		for x in range(GRID_W):
+			row.append(".")
+		ship_map.append(row)
+
+	for x in range(GRID_W):
+		set_wall(x, 0)
+		set_wall(x, GRID_H - 1)
+	for y in range(GRID_H):
+		set_wall(0, y)
+		set_wall(GRID_W - 1, y)
+
+	for y in range(1, GRID_H - 1):
+		set_wall(7, y)
+		set_wall(16, y)
+	set_floor(7, 7)
+	set_floor(16, 7)
+
+	for x in range(8, 16):
+		set_wall(x, 5)
+		set_wall(x, 9)
+	set_floor(11, 5)
+	set_floor(12, 5)
+	set_floor(11, 9)
+	set_floor(12, 9)
+
+
+func setup_room_states() -> void:
+	room_states.clear()
+	for room in rooms:
+		var room_name: String = room["name"]
+		room_states[room_name] = {"pressure": 100.0, "oxygen": 100.0}
+	oxygen = get_average_room_oxygen()
+
+
+func setup_bulkheads() -> void:
+	bulkheads = [
+		{"id": "weapons_reactor", "label": "Weapons/Reactor", "rooms": ["Weapons", "Reactor"], "cells": [Vector2i(7, 7)], "closed": false},
+		{"id": "reactor_tech", "label": "Reactor/Tech", "rooms": ["Reactor", "Tech"], "cells": [Vector2i(16, 7)], "closed": false},
+		{"id": "pilot_reactor", "label": "Pilot/Reactor", "rooms": ["Pilot", "Reactor"], "cells": [Vector2i(11, 5), Vector2i(12, 5)], "closed": false},
+		{"id": "reactor_medbay", "label": "Reactor/Medbay", "rooms": ["Reactor", "Medbay"], "cells": [Vector2i(11, 9), Vector2i(12, 9)], "closed": false}
+	]
+
+
+func setup_systems() -> void:
+	system_order = ["reactor", "pilot", "weapons", "shields", "life_support", "engines", "medbay"]
+	power_order = ["life_support", "shields", "engines", "weapons", "medbay"]
+	systems = {
+		"reactor": {"label": "Reactor", "short": "R", "grid": Vector2i(11, 7), "room": "Reactor", "hp": 100.0, "max_hp": 100.0, "specialist": "Engineer", "power_max": 0},
+		"pilot": {"label": "Pilot Console", "short": "P", "grid": Vector2i(11, 2), "room": "Pilot", "hp": 100.0, "max_hp": 100.0, "specialist": "Pilot", "power_max": 0},
+		"weapons": {"label": "Weapons", "short": "W", "grid": Vector2i(4, 4), "room": "Weapons", "hp": 100.0, "max_hp": 100.0, "specialist": "Engineer", "power_max": 2},
+		"shields": {"label": "Shields", "short": "S", "grid": Vector2i(19, 4), "room": "Tech", "hp": 100.0, "max_hp": 100.0, "specialist": "Engineer", "power_max": 2},
+		"life_support": {"label": "Life Support", "short": "O2", "grid": Vector2i(19, 9), "room": "Tech", "hp": 100.0, "max_hp": 100.0, "specialist": "Engineer", "power_max": 1},
+		"engines": {"label": "Engines", "short": "E", "grid": Vector2i(19, 12), "room": "Tech", "hp": 100.0, "max_hp": 100.0, "specialist": "Pilot", "power_max": 2},
+		"medbay": {"label": "Med Device", "short": "M", "grid": Vector2i(11, 12), "room": "Medbay", "hp": 100.0, "max_hp": 100.0, "specialist": "Medical Doctor", "power_max": 1}
+	}
+	power_alloc = {
+		"life_support": 1,
+		"shields": 1,
+		"engines": 1,
+		"weapons": 1,
+		"medbay": 0
+	}
+
+
+func setup_crew() -> void:
+	crew = [
+		{"name": "Mara", "role": "Engineer", "pos": cell_center(Vector2i(11, 7)), "health": 100.0, "color": Color8(255, 183, 88), "down": false}
+	]
+
+
+func build_world_labels() -> void:
+	room_world_labels.clear()
+	for room in rooms:
+		var label := make_world_label(room["name"], Color8(218, 226, 232), 12)
+		var rect: Rect2i = room["rect"]
+		label.position = world_to_screen(SHIP_OFFSET + Vector2(rect.position.x * TILE_SIZE + 7, rect.position.y * TILE_SIZE + 5))
+		label.z_index = 20
+		add_child(label)
+		room_world_labels.append(label)
+
+	system_world_labels.clear()
+	for key in system_order:
+		var sys: Dictionary = systems[key]
+		var label := make_world_label(String(sys["short"]), Color8(247, 252, 255), 10)
+		label.custom_minimum_size = Vector2(32, 16)
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		label.position = world_to_screen(cell_center(sys["grid"])) + Vector2(-16, -8)
+		label.visible = false
+		label.z_index = 25
+		add_child(label)
+		system_world_labels[key] = label
+
+	crew_world_labels.clear()
+
+	enemy_name_label = make_world_label("Enemy raider - outside view only", Color8(245, 214, 190), 13)
+	enemy_name_label.position = ENEMY_RECT.position + Vector2(8, -22)
+	add_child(enemy_name_label)
+
+
+func setup_audio() -> void:
+	sound_players = {
+		"player_fire": make_sound_player(make_tone_stream(760.0, 0.14, 0.34, "laser")),
+		"enemy_fire": make_sound_player(make_tone_stream(190.0, 0.18, 0.32, "warning")),
+		"shield_hit": make_sound_player(make_tone_stream(430.0, 0.13, 0.26, "pulse")),
+		"hull_hit": make_sound_player(make_tone_stream(95.0, 0.22, 0.42, "noise")),
+		"breach_start": make_sound_player(make_tone_stream(130.0, 0.28, 0.36, "warning")),
+		"breach_sealed": make_sound_player(make_tone_stream(520.0, 0.18, 0.22, "pulse")),
+		"repair_done": make_sound_player(make_tone_stream(620.0, 0.16, 0.24, "pulse"))
+	}
+	for key in SFX_PATHS.keys():
+		var stream := load_wav_track(SFX_PATHS[key], false)
+		if stream == null:
+			push_warning("Missing SFX: " + SFX_PATHS[key])
+			continue
+		sound_players[key] = make_sound_player(stream)
+	apply_sfx_volume()
+
+
+func make_sound_player(stream: AudioStream) -> AudioStreamPlayer:
+	var player := AudioStreamPlayer.new()
+	player.stream = stream
+	player.volume_db = -80.0
+	add_child(player)
+	return player
+
+
+func make_tone_stream(frequency: float, duration: float, volume: float, mode: String) -> AudioStreamWAV:
+	var sample_count: int = int(float(SOUND_RATE) * duration)
+	var bytes := PackedByteArray()
+	bytes.resize(sample_count * 2)
+
+	for i in range(sample_count):
+		var t: float = float(i) / float(SOUND_RATE)
+		var ratio: float = float(i) / float(max(1, sample_count - 1))
+		var envelope: float = max(0.0, 1.0 - ratio)
+		var sample: float = 0.0
+		if mode == "laser":
+			var f: float = lerpf(frequency, frequency * 0.55, ratio)
+			sample = sin(TAU * f * t) * envelope
+		elif mode == "warning":
+			sample = sin(TAU * frequency * t) * (0.55 + 0.45 * sin(TAU * 18.0 * t)) * envelope
+		elif mode == "pulse":
+			sample = sin(TAU * frequency * t) * exp(-ratio * 5.0)
+		else:
+			sample = (randf() * 2.0 - 1.0) * envelope
+
+		var pcm: int = int(clampf(sample * volume, -1.0, 1.0) * 32767.0)
+		if pcm < 0:
+			pcm += 65536
+		bytes[i * 2] = pcm & 0xff
+		bytes[i * 2 + 1] = (pcm >> 8) & 0xff
+
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = SOUND_RATE
+	stream.stereo = false
+	stream.data = bytes
+	return stream
+
+
+func play_sound(sound_key: String) -> void:
+	if not audio_enabled:
+		return
+	if not sound_players.has(sound_key):
+		return
+	var player: AudioStreamPlayer = sound_players[sound_key]
+	apply_sfx_volume()
+	player.stop()
+	player.play()
+
+
+func setup_music() -> void:
+	music_tracks.clear()
+	for key in MUSIC_PATHS.keys():
+		var track_path: String = MUSIC_PATHS[key]
+		var stream := load_wav_track(track_path)
+		if stream == null:
+			push_warning("Missing music track: " + track_path)
+			continue
+		music_tracks[key] = stream
+
+	music_player = AudioStreamPlayer.new()
+	add_child(music_player)
+	music_player.finished.connect(_on_music_finished)
+	apply_music_volume()
+	update_music_state()
+
+
+func load_wav_track(track_path: String, loop_stream := true) -> AudioStreamWAV:
+	var file := FileAccess.open(track_path, FileAccess.READ)
+	if file == null:
+		return null
+
+	var bytes := file.get_buffer(file.get_length())
+	if bytes.size() < 44:
+		return null
+	if read_ascii(bytes, 0, 4) != "RIFF" or read_ascii(bytes, 8, 4) != "WAVE":
+		return null
+
+	var cursor := 12
+	var channels := 0
+	var sample_rate := 0
+	var bits_per_sample := 0
+	var data_offset := -1
+	var data_size := 0
+	while cursor + 8 <= bytes.size():
+		var chunk_id := read_ascii(bytes, cursor, 4)
+		var chunk_size := read_u32_le(bytes, cursor + 4)
+		var chunk_start := cursor + 8
+		if chunk_start + chunk_size > bytes.size():
+			break
+		if chunk_id == "fmt ":
+			var audio_format := read_u16_le(bytes, chunk_start)
+			channels = read_u16_le(bytes, chunk_start + 2)
+			sample_rate = read_u32_le(bytes, chunk_start + 4)
+			bits_per_sample = read_u16_le(bytes, chunk_start + 14)
+			if audio_format != 1:
+				return null
+		elif chunk_id == "data":
+			data_offset = chunk_start
+			data_size = chunk_size
+			break
+		cursor = chunk_start + chunk_size + (chunk_size % 2)
+
+	if data_offset < 0 or data_size <= 0:
+		return null
+	if bits_per_sample != 16 or (channels != 1 and channels != 2):
+		return null
+
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = sample_rate
+	stream.stereo = channels == 2
+	stream.data = bytes.slice(data_offset, data_offset + data_size)
+	if loop_stream:
+		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		stream.loop_begin = 0
+		stream.loop_end = int(data_size / (2 * channels))
+	else:
+		stream.loop_mode = AudioStreamWAV.LOOP_DISABLED
+	return stream
+
+
+func read_ascii(bytes: PackedByteArray, offset: int, length: int) -> String:
+	var slice := PackedByteArray()
+	for i in range(length):
+		if offset + i >= bytes.size():
+			break
+		slice.append(bytes[offset + i])
+	return slice.get_string_from_ascii()
+
+
+func read_u16_le(bytes: PackedByteArray, offset: int) -> int:
+	return int(bytes[offset]) | (int(bytes[offset + 1]) << 8)
+
+
+func read_u32_le(bytes: PackedByteArray, offset: int) -> int:
+	return int(bytes[offset]) | (int(bytes[offset + 1]) << 8) | (int(bytes[offset + 2]) << 16) | (int(bytes[offset + 3]) << 24)
+
+
+func get_music_key_for_phase() -> String:
+	if game_phase == "combat" or game_phase == "lost":
+		return "battle"
+	if game_phase == "reward" or game_phase == "finished":
+		return "win"
+	return "peace"
+
+
+func update_music_state() -> void:
+	if music_player == null:
+		return
+	var music_key := get_music_key_for_phase()
+	if music_key != current_music_key:
+		play_music(music_key)
+	elif not music_player.playing and music_tracks.has(music_key):
+		music_player.play()
+
+
+func play_music(music_key: String) -> void:
+	if music_player == null:
+		return
+	if not music_tracks.has(music_key):
+		return
+	current_music_key = music_key
+	music_player.stop()
+	music_player.stream = music_tracks[music_key]
+	apply_music_volume()
+	music_player.play()
+	update_music_volume_ui()
+
+
+func _on_music_finished() -> void:
+	if current_music_key != "":
+		play_music(current_music_key)
+
+
+func set_music_volume_percent(value: int) -> void:
+	music_volume_percent = clampi(value, 0, 100)
+	if music_volume_percent > 0:
+		music_last_nonzero_percent = music_volume_percent
+	apply_music_volume()
+	update_music_volume_ui()
+
+
+func adjust_music_volume(delta: int) -> void:
+	set_music_volume_percent(music_volume_percent + delta)
+
+
+func toggle_music_mute() -> void:
+	if music_volume_percent <= 0:
+		set_music_volume_percent(music_last_nonzero_percent)
+	else:
+		set_music_volume_percent(0)
+
+
+func _on_music_volume_changed(value: float) -> void:
+	set_music_volume_percent(int(round(value)))
+
+
+func apply_music_volume() -> void:
+	if music_player == null:
+		return
+	if music_volume_percent <= 0:
+		music_player.volume_db = -80.0
+	else:
+		music_player.volume_db = linear_to_db(float(music_volume_percent) / 100.0)
+
+
+func update_music_volume_ui() -> void:
+	if music_volume_label:
+		var state := "Music"
+		if current_music_key != "":
+			state = current_music_key.capitalize()
+		music_volume_label.text = "%s %d%%" % [state, music_volume_percent]
+	if music_mute_button:
+		music_mute_button.text = "Unmute" if music_volume_percent <= 0 else "Mute"
+	if music_volume_slider:
+		music_volume_slider.set_value_no_signal(float(music_volume_percent))
+
+
+func set_sfx_volume_percent(value: int) -> void:
+	sfx_volume_percent = clampi(value, 0, 100)
+	if sfx_volume_percent > 0:
+		sfx_last_nonzero_percent = sfx_volume_percent
+	apply_sfx_volume()
+	update_sfx_volume_ui()
+
+
+func adjust_sfx_volume(delta: int) -> void:
+	set_sfx_volume_percent(sfx_volume_percent + delta)
+
+
+func toggle_sfx_mute() -> void:
+	if sfx_volume_percent <= 0:
+		set_sfx_volume_percent(sfx_last_nonzero_percent)
+	else:
+		set_sfx_volume_percent(0)
+
+
+func _on_sfx_volume_changed(value: float) -> void:
+	set_sfx_volume_percent(int(round(value)))
+
+
+func apply_sfx_volume() -> void:
+	var volume_db := -80.0
+	if sfx_volume_percent > 0:
+		volume_db = linear_to_db(float(sfx_volume_percent) / 100.0)
+	for player in sound_players.values():
+		var audio_player: AudioStreamPlayer = player
+		audio_player.volume_db = volume_db
+
+
+func update_sfx_volume_ui() -> void:
+	if sfx_volume_label:
+		sfx_volume_label.text = "SFX %d%%" % sfx_volume_percent
+	if sfx_mute_button:
+		sfx_mute_button.text = "Unmute" if sfx_volume_percent <= 0 else "Mute"
+	if sfx_volume_slider:
+		sfx_volume_slider.set_value_no_signal(float(sfx_volume_percent))
+
+
+func toggle_multiplayer_connection() -> void:
+	if multiplayer_socket != null:
+		disconnect_multiplayer("MP offline")
+	else:
+		connect_multiplayer()
+
+
+func connect_multiplayer() -> void:
+	if multiplayer_socket != null:
+		disconnect_multiplayer("MP reconnecting")
+	multiplayer_url = MULTIPLAYER_DEFAULT_URL
+	if multiplayer_url_edit:
+		var text := multiplayer_url_edit.text.strip_edges()
+		if text != "":
+			multiplayer_url = text
+	multiplayer_socket = WebSocketPeer.new()
+	var error := multiplayer_socket.connect_to_url(multiplayer_url)
+	if error != OK:
+		multiplayer_socket = null
+		multiplayer_enabled = false
+		multiplayer_connected = false
+		multiplayer_status = "MP connect failed"
+		add_log("Multiplayer connect failed: " + multiplayer_url)
+		update_multiplayer_ui()
+		return
+	multiplayer_enabled = true
+	multiplayer_connected = false
+	multiplayer_client_id = ""
+	multiplayer_send_timer = 0.0
+	remote_players.clear()
+	multiplayer_status = "MP connecting"
+	add_log("Multiplayer connecting: " + multiplayer_url)
+	update_multiplayer_ui()
+
+
+func disconnect_multiplayer(status_text: String = "MP offline") -> void:
+	if multiplayer_socket != null:
+		multiplayer_socket.close()
+	multiplayer_socket = null
+	multiplayer_enabled = false
+	multiplayer_connected = false
+	multiplayer_client_id = ""
+	multiplayer_send_timer = 0.0
+	remote_players.clear()
+	multiplayer_status = status_text
+	update_multiplayer_ui()
+
+
+func update_multiplayer(delta: float) -> void:
+	if multiplayer_socket == null:
+		return
+	multiplayer_socket.poll()
+	var state := multiplayer_socket.get_ready_state()
+	if state == WebSocketPeer.STATE_OPEN:
+		if not multiplayer_connected:
+			multiplayer_connected = true
+			multiplayer_status = "MP connected"
+			add_log("Multiplayer connected.")
+		receive_multiplayer_packets()
+		update_remote_player_timeouts()
+		if delta > 0.0:
+			multiplayer_send_timer -= delta
+			if multiplayer_send_timer <= 0.0:
+				multiplayer_send_timer = MULTIPLAYER_SEND_INTERVAL
+				send_multiplayer_position()
+	elif state == WebSocketPeer.STATE_CONNECTING:
+		multiplayer_status = "MP connecting"
+	elif state == WebSocketPeer.STATE_CLOSING:
+		multiplayer_status = "MP closing"
+	elif state == WebSocketPeer.STATE_CLOSED:
+		var status_text := "MP disconnected" if multiplayer_enabled else "MP offline"
+		disconnect_multiplayer(status_text)
+	update_multiplayer_ui()
+
+
+func receive_multiplayer_packets() -> void:
+	if multiplayer_socket == null:
+		return
+	while multiplayer_socket.get_available_packet_count() > 0:
+		var packet := multiplayer_socket.get_packet()
+		var parsed = JSON.parse_string(packet.get_string_from_utf8())
+		if typeof(parsed) != TYPE_DICTIONARY:
+			continue
+		handle_multiplayer_message(parsed)
+
+
+func handle_multiplayer_message(message: Dictionary) -> void:
+	var message_type := String(message.get("type", ""))
+	match message_type:
+		"welcome":
+			multiplayer_client_id = String(message.get("id", ""))
+			remote_players.clear()
+			var players = message.get("players", [])
+			if typeof(players) == TYPE_ARRAY:
+				for player in players:
+					if typeof(player) == TYPE_DICTIONARY:
+						set_remote_player_position(String(player.get("id", "")), float(player.get("x", 0.0)), float(player.get("y", 0.0)))
+			multiplayer_status = "MP " + multiplayer_client_id
+		"position":
+			set_remote_player_position(String(message.get("id", "")), float(message.get("x", 0.0)), float(message.get("y", 0.0)))
+		"player_left":
+			remote_players.erase(String(message.get("id", "")))
+		"player_joined":
+			var joined_id := String(message.get("id", ""))
+			if joined_id != "" and joined_id != multiplayer_client_id and not remote_players.has(joined_id):
+				remote_players[joined_id] = {"pos": get_ship_world_rect().get_center(), "last_seen": get_multiplayer_time()}
+		"error":
+			multiplayer_status = "MP error"
+
+
+func set_remote_player_position(player_id: String, x: float, y: float) -> void:
+	if player_id == "" or player_id == multiplayer_client_id:
+		return
+	remote_players[player_id] = {
+		"pos": Vector2(x, y),
+		"last_seen": get_multiplayer_time()
+	}
+
+
+func send_multiplayer_position() -> void:
+	if multiplayer_socket == null or multiplayer_socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		return
+	if crew.is_empty() or active_crew < 0 or active_crew >= crew.size():
+		return
+	var member: Dictionary = crew[active_crew]
+	var pos := Vector2(member["pos"])
+	var payload := {
+		"type": "position",
+		"x": pos.x,
+		"y": pos.y
+	}
+	multiplayer_socket.send_text(JSON.stringify(payload))
+
+
+func update_remote_player_timeouts() -> void:
+	var now := get_multiplayer_time()
+	for player_id in remote_players.keys():
+		var player: Dictionary = remote_players[player_id]
+		if now - float(player.get("last_seen", 0.0)) > MULTIPLAYER_REMOTE_TIMEOUT:
+			remote_players.erase(player_id)
+
+
+func get_multiplayer_time() -> float:
+	return float(Time.get_ticks_msec()) / 1000.0
+
+
+func update_multiplayer_ui() -> void:
+	if multiplayer_connect_button:
+		multiplayer_connect_button.text = "Disconnect" if multiplayer_socket != null else "Connect"
+	if multiplayer_status_label:
+		var suffix := ""
+		if multiplayer_connected:
+			suffix = " (" + str(remote_players.size()) + ")"
+		multiplayer_status_label.text = multiplayer_status + suffix
+
+
+func cleanup_for_test() -> void:
+	disconnect_multiplayer("MP offline")
+	for player in sound_players.values():
+		if is_instance_valid(player):
+			player.stop()
+			player.stream = null
+			if player.get_parent() == self:
+				remove_child(player)
+			player.free()
+	sound_players.clear()
+	if music_player and is_instance_valid(music_player):
+		music_player.stop()
+		music_player.stream = null
+		if music_player.get_parent() == self:
+			remove_child(music_player)
+		music_player.free()
+		music_player = null
+	music_tracks.clear()
+	atlas_icon_cache.clear()
+
+
+func make_world_label(text: String, color: Color, size: int) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_color_override("font_outline_color", Color8(8, 10, 13))
+	label.add_theme_constant_override("outline_size", 4)
+	label.add_theme_font_size_override("font_size", size)
+	return label
+
+
+func build_hud() -> void:
+	hud_layer = CanvasLayer.new()
+	add_child(hud_layer)
+
+	ship_prompt_label = Label.new()
+	ship_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ship_prompt_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ship_prompt_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ship_prompt_label.add_theme_font_size_override("font_size", 18)
+	ship_prompt_label.add_theme_color_override("font_color", Color8(235, 240, 246))
+	ship_prompt_label.add_theme_color_override("font_outline_color", Color8(8, 10, 13))
+	ship_prompt_label.add_theme_constant_override("outline_size", 5)
+	hud_layer.add_child(ship_prompt_label)
+	update_ship_prompt_layout()
+
+	hull_breach_alert_label = Label.new()
+	hull_breach_alert_label.visible = false
+	hull_breach_alert_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hull_breach_alert_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hull_breach_alert_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hull_breach_alert_label.add_theme_font_size_override("font_size", 28)
+	hull_breach_alert_label.add_theme_color_override("font_color", Color8(255, 56, 48))
+	hull_breach_alert_label.add_theme_color_override("font_outline_color", Color8(18, 0, 0))
+	hull_breach_alert_label.add_theme_constant_override("outline_size", 8)
+	hud_layer.add_child(hull_breach_alert_label)
+	update_hull_breach_alert_layout()
+
+	var panel := PanelContainer.new()
+	panel.position = HUD_RECT.position
+	panel.custom_minimum_size = HUD_RECT.size
+	hud_layer.add_child(panel)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 10)
+	margin.add_theme_constant_override("margin_top", 10)
+	margin.add_theme_constant_override("margin_right", 10)
+	margin.add_theme_constant_override("margin_bottom", 10)
+	panel.add_child(margin)
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 3)
+	margin.add_child(root)
+
+	phase_label = Label.new()
+	phase_label.add_theme_font_size_override("font_size", 15)
+	root.add_child(phase_label)
+
+	pause_button = Button.new()
+	pause_button.text = "Pause / Esc"
+	pause_button.custom_minimum_size = Vector2(120, 26)
+	pause_button.icon = make_atlas_icon(debug_log_texture, 0, 10)
+	pause_button.pressed.connect(toggle_pause)
+	root.add_child(pause_button)
+
+	var multiplayer_row := HBoxContainer.new()
+	multiplayer_row.add_theme_constant_override("separation", 6)
+	root.add_child(multiplayer_row)
+
+	var multiplayer_title := Label.new()
+	multiplayer_title.text = "MP"
+	multiplayer_title.custom_minimum_size = Vector2(28, 22)
+	multiplayer_row.add_child(multiplayer_title)
+
+	multiplayer_url_edit = LineEdit.new()
+	multiplayer_url_edit.text = multiplayer_url
+	multiplayer_url_edit.custom_minimum_size = Vector2(250, 24)
+	multiplayer_row.add_child(multiplayer_url_edit)
+
+	multiplayer_connect_button = Button.new()
+	multiplayer_connect_button.text = "Connect"
+	multiplayer_connect_button.custom_minimum_size = Vector2(94, 24)
+	multiplayer_connect_button.pressed.connect(toggle_multiplayer_connection)
+	multiplayer_row.add_child(multiplayer_connect_button)
+
+	multiplayer_status_label = Label.new()
+	multiplayer_status_label.text = multiplayer_status
+	multiplayer_status_label.custom_minimum_size = Vector2(170, 22)
+	multiplayer_row.add_child(multiplayer_status_label)
+
+	ship_label = Label.new()
+	root.add_child(ship_label)
+
+	crew_label = Label.new()
+	root.add_child(crew_label)
+
+	var power_title := Label.new()
+	power_title.text = "Power allocation"
+	power_title.add_theme_font_size_override("font_size", 13)
+	root.add_child(power_title)
+
+	for sys_key in power_order:
+		var captured_key: String = sys_key
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		root.add_child(row)
+
+		var label := Label.new()
+		label.custom_minimum_size = Vector2(430, 20)
+		row.add_child(label)
+		power_labels[captured_key] = label
+
+		var minus := Button.new()
+		minus.text = "-"
+		minus.custom_minimum_size = Vector2(28, 22)
+		minus.pressed.connect(func() -> void: adjust_power(captured_key, -1))
+		row.add_child(minus)
+
+		var plus := Button.new()
+		plus.text = "+"
+		plus.custom_minimum_size = Vector2(28, 22)
+		plus.pressed.connect(func() -> void: adjust_power(captured_key, 1))
+		row.add_child(plus)
+
+	task_label = Label.new()
+	task_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root.add_child(task_label)
+
+	reward_label = Label.new()
+	reward_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root.add_child(reward_label)
+
+	var action_row := HBoxContainer.new()
+	action_row.add_theme_constant_override("separation", 6)
+	root.add_child(action_row)
+
+	breach_test_button = Button.new()
+	breach_test_button.text = "Test: hull breach"
+	breach_test_button.custom_minimum_size = Vector2(170, 26)
+	breach_test_button.pressed.connect(create_random_hull_breach)
+	action_row.add_child(breach_test_button)
+
+	spawn_enemy_button = Button.new()
+	spawn_enemy_button.text = "Spawn enemy"
+	spawn_enemy_button.custom_minimum_size = Vector2(170, 26)
+	spawn_enemy_button.pressed.connect(start_enemy_encounter)
+	action_row.add_child(spawn_enemy_button)
+
+	spawn_heavy_enemy_button = Button.new()
+	spawn_heavy_enemy_button.text = "Spawn heavy"
+	spawn_heavy_enemy_button.custom_minimum_size = Vector2(170, 26)
+	spawn_heavy_enemy_button.pressed.connect(start_heavy_enemy_encounter)
+	action_row.add_child(spawn_heavy_enemy_button)
+
+	var music_row := HBoxContainer.new()
+	music_row.add_theme_constant_override("separation", 6)
+	root.add_child(music_row)
+
+	var music_title := Label.new()
+	music_title.text = "Music"
+	music_title.custom_minimum_size = Vector2(52, 22)
+	music_row.add_child(music_title)
+
+	var music_down_button := Button.new()
+	music_down_button.text = "-"
+	music_down_button.custom_minimum_size = Vector2(28, 22)
+	music_down_button.pressed.connect(func() -> void: adjust_music_volume(-10))
+	music_row.add_child(music_down_button)
+
+	music_volume_slider = HSlider.new()
+	music_volume_slider.min_value = 0.0
+	music_volume_slider.max_value = 100.0
+	music_volume_slider.step = 5.0
+	music_volume_slider.value = music_volume_percent
+	music_volume_slider.custom_minimum_size = Vector2(230, 22)
+	music_volume_slider.value_changed.connect(_on_music_volume_changed)
+	music_row.add_child(music_volume_slider)
+
+	var music_up_button := Button.new()
+	music_up_button.text = "+"
+	music_up_button.custom_minimum_size = Vector2(28, 22)
+	music_up_button.pressed.connect(func() -> void: adjust_music_volume(10))
+	music_row.add_child(music_up_button)
+
+	music_mute_button = Button.new()
+	music_mute_button.custom_minimum_size = Vector2(72, 22)
+	music_mute_button.pressed.connect(toggle_music_mute)
+	music_row.add_child(music_mute_button)
+
+	music_volume_label = Label.new()
+	music_volume_label.custom_minimum_size = Vector2(110, 22)
+	music_row.add_child(music_volume_label)
+	update_music_volume_ui()
+
+	var sfx_row := HBoxContainer.new()
+	sfx_row.add_theme_constant_override("separation", 6)
+	root.add_child(sfx_row)
+
+	var sfx_title := Label.new()
+	sfx_title.text = "SFX"
+	sfx_title.custom_minimum_size = Vector2(52, 22)
+	sfx_row.add_child(sfx_title)
+
+	var sfx_down_button := Button.new()
+	sfx_down_button.text = "-"
+	sfx_down_button.custom_minimum_size = Vector2(28, 22)
+	sfx_down_button.pressed.connect(func() -> void: adjust_sfx_volume(-10))
+	sfx_row.add_child(sfx_down_button)
+
+	sfx_volume_slider = HSlider.new()
+	sfx_volume_slider.min_value = 0.0
+	sfx_volume_slider.max_value = 100.0
+	sfx_volume_slider.step = 5.0
+	sfx_volume_slider.value = sfx_volume_percent
+	sfx_volume_slider.custom_minimum_size = Vector2(230, 22)
+	sfx_volume_slider.value_changed.connect(_on_sfx_volume_changed)
+	sfx_row.add_child(sfx_volume_slider)
+
+	var sfx_up_button := Button.new()
+	sfx_up_button.text = "+"
+	sfx_up_button.custom_minimum_size = Vector2(28, 22)
+	sfx_up_button.pressed.connect(func() -> void: adjust_sfx_volume(10))
+	sfx_row.add_child(sfx_up_button)
+
+	sfx_mute_button = Button.new()
+	sfx_mute_button.custom_minimum_size = Vector2(72, 22)
+	sfx_mute_button.pressed.connect(toggle_sfx_mute)
+	sfx_row.add_child(sfx_mute_button)
+
+	sfx_volume_label = Label.new()
+	sfx_volume_label.custom_minimum_size = Vector2(110, 22)
+	sfx_row.add_child(sfx_volume_label)
+	update_sfx_volume_ui()
+
+	node_a_button = Button.new()
+	node_a_button.text = "Jump: salvage field"
+	node_a_button.visible = false
+	node_a_button.pressed.connect(func() -> void: finish_run("salvage field"))
+	root.add_child(node_a_button)
+
+	node_b_button = Button.new()
+	node_b_button.text = "Jump: distress signal"
+	node_b_button.visible = false
+	node_b_button.pressed.connect(func() -> void: finish_run("distress signal"))
+	root.add_child(node_b_button)
+
+	build_breach_popup()
+	build_pause_overlay()
+	connect_button_sounds(hud_layer)
+	update_hud()
+
+
+func connect_button_sounds(root: Node) -> void:
+	for child in root.get_children():
+		if child is Button:
+			var button := child as Button
+			button.pressed.connect(func() -> void: play_sound("ui_click"))
+		connect_button_sounds(child)
+
+
+func build_pause_overlay() -> void:
+	pause_overlay = Control.new()
+	pause_overlay.visible = false
+	pause_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	hud_layer.add_child(pause_overlay)
+
+	pause_backdrop = ColorRect.new()
+	pause_backdrop.color = Color(0.02, 0.025, 0.032, 0.76)
+	pause_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	pause_overlay.add_child(pause_backdrop)
+
+	pause_panel = PanelContainer.new()
+	pause_panel.custom_minimum_size = Vector2(680, 430)
+	pause_overlay.add_child(pause_panel)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 18)
+	margin.add_theme_constant_override("margin_top", 16)
+	margin.add_theme_constant_override("margin_right", 18)
+	margin.add_theme_constant_override("margin_bottom", 18)
+	pause_panel.add_child(margin)
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 10)
+	margin.add_child(root)
+
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 8)
+	root.add_child(title_row)
+
+	pause_title_label = Label.new()
+	pause_title_label.text = "PAUSED"
+	pause_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pause_title_label.add_theme_font_size_override("font_size", 24)
+	pause_title_label.add_theme_color_override("font_color", Color8(238, 244, 250))
+	title_row.add_child(pause_title_label)
+
+	pause_resume_button = Button.new()
+	pause_resume_button.text = "Resume"
+	pause_resume_button.custom_minimum_size = Vector2(120, 30)
+	pause_resume_button.pressed.connect(toggle_pause)
+	title_row.add_child(pause_resume_button)
+
+	var debug_title := Label.new()
+	debug_title.text = "Debug log"
+	debug_title.add_theme_font_size_override("font_size", 18)
+	debug_title.add_theme_color_override("font_color", Color8(160, 218, 255))
+	root.add_child(debug_title)
+
+	log_label = Label.new()
+	log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	log_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	log_label.add_theme_font_size_override("font_size", 16)
+	log_label.add_theme_color_override("font_color", Color8(238, 244, 250))
+	log_label.add_theme_color_override("font_outline_color", Color8(6, 8, 12))
+	log_label.add_theme_constant_override("outline_size", 4)
+	root.add_child(log_label)
+
+	update_pause_overlay_layout()
+
+
+func build_breach_popup() -> void:
+	breach_panel = PanelContainer.new()
+	breach_panel.visible = false
+	breach_panel.custom_minimum_size = BREACH_POPUP_SIZE
+	breach_panel.size = BREACH_POPUP_SIZE
+	hud_layer.add_child(breach_panel)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 10)
+	margin.add_theme_constant_override("margin_top", 8)
+	margin.add_theme_constant_override("margin_right", 10)
+	margin.add_theme_constant_override("margin_bottom", 8)
+	breach_panel.add_child(margin)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	margin.add_child(box)
+
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 6)
+	box.add_child(title_row)
+
+	breach_title_label = Label.new()
+	breach_title_label.add_theme_font_size_override("font_size", 14)
+	breach_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(breach_title_label)
+
+	close_breach_panel_button = Button.new()
+	close_breach_panel_button.text = "X"
+	close_breach_panel_button.icon = make_atlas_icon(hull_breach_ui_texture, 2, 4)
+	close_breach_panel_button.custom_minimum_size = Vector2(32, 26)
+	close_breach_panel_button.pressed.connect(close_breach_minigame)
+	title_row.add_child(close_breach_panel_button)
+
+	breach_status_label = Label.new()
+	breach_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	breach_status_label.add_theme_font_size_override("font_size", 12)
+	box.add_child(breach_status_label)
+
+	var control_row := HBoxContainer.new()
+	control_row.add_theme_constant_override("separation", 5)
+	box.add_child(control_row)
+
+	isolate_room_button = Button.new()
+	isolate_room_button.text = "Isolate Room"
+	isolate_room_button.icon = make_atlas_icon(hull_breach_ui_texture, 1, 4)
+	isolate_room_button.custom_minimum_size = Vector2(138, 24)
+	isolate_room_button.pressed.connect(isolate_active_breach_room)
+	control_row.add_child(isolate_room_button)
+
+	align_patch_button = Button.new()
+	align_patch_button.text = "Align Patch"
+	align_patch_button.icon = make_atlas_icon(hull_breach_ui_texture, 1, 4)
+	align_patch_button.custom_minimum_size = Vector2(138, 24)
+	align_patch_button.pressed.connect(work_on_breach_align)
+	control_row.add_child(align_patch_button)
+
+	var clamp_row := HBoxContainer.new()
+	clamp_row.add_theme_constant_override("separation", 5)
+	box.add_child(clamp_row)
+
+	clamp_buttons.clear()
+	for i in range(4):
+		var captured_index := i
+		var button := Button.new()
+		button.text = "C" + str(i + 1)
+		button.icon = make_atlas_icon(hull_breach_clamp_texture, 0, 4)
+		button.custom_minimum_size = Vector2(62, 24)
+		button.pressed.connect(func() -> void: toggle_active_breach_clamp(captured_index))
+		clamp_buttons.append(button)
+		clamp_row.add_child(button)
+
+	weld_button = Button.new()
+	weld_button.text = "Weld / Test"
+	weld_button.icon = make_atlas_icon(hull_breach_ui_texture, 3, 4)
+	weld_button.custom_minimum_size = Vector2(138, 24)
+	weld_button.pressed.connect(weld_active_breach)
+	clamp_row.add_child(weld_button)
+
+
+func handle_movement(delta: float) -> void:
+	if game_phase == "finished":
+		return
+	if crew.is_empty():
+		return
+	var actor: Dictionary = crew[active_crew]
+	if actor["down"]:
+		return
+
+	var input := Vector2.ZERO
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		input.y -= 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		input.y += 1.0
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		input.x -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		input.x += 1.0
+
+	var speed := 264.0
+
+	if input != Vector2.ZERO:
+		move_path.clear()
+		queued_action.clear()
+		has_destination = false
+		move_actor_by(input.normalized() * speed * delta)
+		return
+
+	if move_path.is_empty():
+		return
+
+	var target: Vector2 = move_path[0]
+	var to_target: Vector2 = target - Vector2(actor["pos"])
+	if to_target.length() <= 4.0:
+		move_path.pop_front()
+		if move_path.is_empty():
+			has_destination = false
+		return
+	move_actor_by(to_target.normalized() * min(speed * delta, to_target.length()))
+
+
+func movement_input_active() -> bool:
+	return Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP) or Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)
+
+
+func move_actor_by(delta_pos: Vector2) -> void:
+	var actor: Dictionary = crew[active_crew]
+	var pos: Vector2 = actor["pos"]
+
+	var next_x := Vector2(pos.x + delta_pos.x, pos.y)
+	if can_stand_at(next_x):
+		pos.x = next_x.x
+	var next_y := Vector2(pos.x, pos.y + delta_pos.y)
+	if can_stand_at(next_y):
+		pos.y = next_y.y
+	actor["pos"] = pos
+	crew[active_crew] = actor
+
+
+func handle_left_click(pos: Vector2) -> void:
+	if game_phase == "finished":
+		return
+	if map_view_active:
+		return
+	if ENEMY_RECT.has_point(pos):
+		if not enemy_active:
+			add_log("No enemy contact. Use Spawn enemy first.")
+			return
+		queue_action_to_system("enemy", "weapons")
+		return
+	if HUD_RECT.has_point(pos) or not get_play_view_rect().has_point(pos):
+		return
+
+	var world_pos := screen_to_world(pos)
+	var bulkhead_index := find_clicked_bulkhead_index(world_pos)
+	if bulkhead_index != -1:
+		toggle_bulkhead(bulkhead_index)
+		return
+
+	var hazard: Dictionary = find_clicked_hazard(world_pos)
+	if not hazard.is_empty():
+		queue_action_to_hazard(hazard)
+		return
+
+	var sys_key: String = find_clicked_system_key(world_pos)
+	if sys_key != "":
+		queue_action_to_system("system", sys_key)
+		return
+
+	var cell: Vector2i = world_to_cell(world_pos)
+	if is_walkable_cell(cell):
+		set_move_target_cell(cell)
+		queued_action.clear()
+
+
+func queue_action_to_system(action_type: String, sys_key: String) -> void:
+	var sys: Dictionary = systems[sys_key]
+	queued_action = {"type": action_type, "target": sys_key}
+	set_move_target_cell(sys["grid"])
+	if action_type == "enemy":
+		add_log("Moving to weapons for target lock.")
+	else:
+		add_log("Moving to " + String(sys["label"]) + ".")
+
+
+func queue_action_to_hazard(hazard: Dictionary) -> void:
+	queued_action = {"type": "hazard", "target": int(hazard["id"])}
+	set_move_target_cell(hazard["grid"])
+	add_log("Moving to " + ("fire." if hazard["type"] == "fire" else "hull breach."))
+
+
+func set_move_target_cell(cell: Vector2i) -> void:
+	var actor: Dictionary = crew[active_crew]
+	var start: Vector2i = world_to_cell(actor["pos"])
+	move_path = build_grid_path(start, cell)
+	if move_path.is_empty() and start == cell:
+		move_path = [cell_center(cell)]
+	selected_destination = cell_center(cell)
+	has_destination = not move_path.is_empty()
+	current_task.clear()
+	if has_destination and queued_action.is_empty():
+		add_log("Moving.")
+
+
+func build_grid_path(start: Vector2i, goal: Vector2i) -> Array[Vector2]:
+	var result: Array[Vector2] = []
+	if not is_walkable_cell(start) or not is_walkable_cell(goal):
+		return result
+	if start == goal:
+		result.append(cell_center(goal))
+		return result
+
+	var frontier: Array[Vector2i] = [start]
+	var came_from: Dictionary = {}
+	came_from[start] = start
+	var index := 0
+	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+
+	while index < frontier.size():
+		var current: Vector2i = frontier[index]
+		index += 1
+		if current == goal:
+			break
+		for dir in dirs:
+			var next_cell: Vector2i = current + dir
+			if not is_walkable_cell(next_cell):
+				continue
+			if came_from.has(next_cell):
+				continue
+			came_from[next_cell] = current
+			frontier.append(next_cell)
+
+	if not came_from.has(goal):
+		add_log("No path to target.")
+		return result
+
+	var path_cells: Array[Vector2i] = []
+	var step: Vector2i = goal
+	while step != start:
+		path_cells.push_front(step)
+		step = came_from[step]
+
+	for cell in path_cells:
+		result.append(cell_center(cell))
+	return result
+
+
+func update_queued_action() -> void:
+	if queued_action.is_empty():
+		return
+	if current_task.is_empty() == false:
+		return
+	if move_path.is_empty() == false:
+		return
+	if crew[active_crew]["down"]:
+		queued_action.clear()
+		return
+
+	match String(queued_action["type"]):
+		"enemy":
+			if weapon_charge >= 100.0:
+				queued_action.clear()
+				fire_player_weapon()
+			else:
+				if not queued_action.has("waiting_logged"):
+					add_log("At weapons. Waiting for weapon charge.")
+					queued_action["waiting_logged"] = true
+		"system":
+			var sys_key: String = String(queued_action["target"])
+			queued_action.clear()
+			use_system(sys_key)
+		"hazard":
+			var hazard_id: int = int(queued_action["target"])
+			var index: int = get_hazard_index(hazard_id)
+			queued_action.clear()
+			if index == -1:
+				return
+			var hazard: Dictionary = hazards[index]
+			if hazard["type"] == "fire":
+				start_task("extinguish_fire", "Extinguish fire", hazard_id, hazard_world_position(hazard), 2.7)
+			elif hazard["type"] == "breach":
+				open_breach_minigame(hazard_id)
+
+
+func find_clicked_system_key(pos: Vector2) -> String:
+	for key in system_order:
+		if not system_is_actionable(key):
+			continue
+		var sys: Dictionary = systems[key]
+		var rect := Rect2(cell_center(sys["grid"]) - Vector2(18, 18), Vector2(36, 36))
+		if rect.has_point(pos):
+			return key
+	return ""
+
+
+func find_clicked_hazard(pos: Vector2) -> Dictionary:
+	for hazard in hazards:
+		if hazard_world_position(hazard).distance_to(pos) <= 22.0:
+			return hazard
+	return {}
+
+
+func interact_nearby() -> void:
+	if game_phase == "finished":
+		return
+	if crew[active_crew]["down"]:
+		add_log("Selected crew member is down.")
+		return
+
+	var hazard := find_nearest_hazard()
+	if not hazard.is_empty():
+		if hazard["type"] == "fire":
+			start_task("extinguish_fire", "Extinguish fire", hazard["id"], hazard_world_position(hazard), 2.7)
+			return
+		if hazard["type"] == "breach":
+			open_breach_minigame(hazard["id"])
+			return
+
+	var bulkhead_index := find_nearest_bulkhead_index()
+	if bulkhead_index != -1:
+		toggle_bulkhead(bulkhead_index)
+		return
+
+	var sys_key := find_nearest_system_key()
+	if sys_key == "":
+		add_log("Nothing in range.")
+		return
+
+	use_system(sys_key)
+
+
+func use_system(sys_key: String) -> void:
+	var sys: Dictionary = systems[sys_key]
+	if sys["hp"] < sys["max_hp"]:
+		start_task("repair_system", "Repair " + sys["label"], sys_key, cell_center(sys["grid"]), 4.2)
+		return
+
+	match sys_key:
+		"weapons":
+			fire_player_weapon()
+		"pilot":
+			start_task("operate_pilot", "Plot evasive course", sys_key, cell_center(sys["grid"]), 1.5)
+		"reactor":
+			start_task("boost_reactor", "Boost Reactor", sys_key, cell_center(sys["grid"]), 2.4)
+		"shields":
+			start_task("tune_shields", "Tune shield harmonics", sys_key, cell_center(sys["grid"]), 2.0)
+		"medbay":
+			var target_index := find_injured_crew_index()
+			if target_index == -1:
+				add_log("No injured crew to treat.")
+			else:
+				start_task("heal_crew", "Treat injured crew", target_index, cell_center(sys["grid"]), 3.0)
+		"life_support":
+			for room_name in room_states.keys():
+				set_room_atmosphere(String(room_name), get_room_pressure(String(room_name)) + 8.0, get_room_oxygen(String(room_name)) + 10.0)
+			oxygen = get_average_room_oxygen()
+			add_log("Life support cycled. Ship atmosphere stabilized.")
+
+
+func start_task(task_type: String, label: String, target, target_pos: Vector2, duration: float) -> void:
+	current_task = {
+		"type": task_type,
+		"label": label,
+		"target": target,
+		"target_pos": target_pos,
+		"duration": duration,
+		"progress": 0.0
+	}
+	play_sound("task_started")
+	add_log(label + " started.")
+
+
+func update_task(delta: float) -> void:
+	if current_task.is_empty():
+		return
+
+	var actor: Dictionary = crew[active_crew]
+	if actor["down"]:
+		add_log("Task cancelled: crew member is down.")
+		play_sound("task_cancelled")
+		current_task.clear()
+		return
+
+	var target_pos: Vector2 = current_task["target_pos"]
+	if actor["pos"].distance_to(target_pos) > INTERACT_RANGE + 18.0:
+		add_log("Task cancelled: moved away.")
+		play_sound("task_cancelled")
+		current_task.clear()
+		return
+
+	current_task["progress"] += delta * get_task_efficiency(current_task["type"], current_task["target"])
+	if current_task["progress"] >= current_task["duration"]:
+		complete_task()
+		current_task.clear()
+
+
+func complete_task() -> void:
+	var task_type: String = current_task["type"]
+	var target = current_task["target"]
+	match task_type:
+		"extinguish_fire":
+			var fire_index := get_hazard_index(int(target))
+			var fire_pos := Vector2(current_task.get("target_pos", get_ship_world_rect().get_center()))
+			if fire_index != -1:
+				fire_pos = hazard_world_position(hazards[fire_index])
+			remove_hazard_by_id(int(target))
+			show_world_event("FIRE OUT", fire_pos, Color8(118, 242, 142), EVENT_ICON_CHECK)
+			add_log("Fire extinguished.")
+		"repair_breach":
+			complete_breach_repair(target)
+		"repair_system":
+			complete_system_repair(target)
+		"operate_pilot":
+			pilot_focus_timer = 8.0
+			show_world_event("EVASIVE", get_system_world_position("pilot"), Color8(118, 206, 255), EVENT_ICON_SHIELD)
+			add_log("Evasive course active.")
+		"boost_reactor":
+			reactor_boost_timer = REACTOR_BOOST_DURATION
+			show_world_event("+1 ENERGY 2:00", get_system_world_position("reactor"), Color8(120, 242, 225), EVENT_ICON_REACTOR, 2.4)
+			show_toast("Boost Reactor +1 energy", Color8(145, 244, 230), EVENT_ICON_REACTOR)
+			add_log("Boost Reactor active: +1 energy for 120s.")
+		"tune_shields":
+			shield_tune_timer = 8.0
+			shield_points = min(shield_max, shield_points + 12.0)
+			show_world_event("SHIELDS +", get_system_world_position("shields"), Color8(100, 198, 255), EVENT_ICON_SHIELD)
+			add_log("Shield harmonics improved.")
+		"heal_crew":
+			complete_heal(target)
+
+
+func get_task_efficiency(task_type: String, target) -> float:
+	var role := get_active_role()
+	match task_type:
+		"repair_breach":
+			return 1.8 if role == "Engineer" else 0.85
+		"repair_system":
+			var sys: Dictionary = systems[target]
+			return 1.65 if role == sys["specialist"] else 0.9
+		"heal_crew":
+			return 1.8 if role == "Medical Doctor" else 0.75
+		"operate_pilot":
+			return 1.6 if role == "Pilot" else 0.85
+		"boost_reactor", "tune_shields":
+			return 1.55 if role == "Engineer" else 0.85
+		_:
+			return 1.0
+
+
+func open_breach_minigame(hazard_id: int) -> void:
+	var index := get_hazard_index(hazard_id)
+	if index == -1:
+		add_log("Breach already gone.")
+		active_breach_id = -1
+		return
+	active_breach_id = hazard_id
+	breach_popup_close_timer = 0.0
+	breach_popup_complete_message = ""
+	var hazard: Dictionary = hazards[index]
+	breach_popup_anchor_world = hazard_world_position(hazard)
+	has_breach_popup_anchor = true
+	add_log("Breach panel open: " + String(hazard["room"]) + " " + String(hazard.get("severity", "hole")) + ".")
+
+
+func close_breach_minigame() -> void:
+	active_breach_id = -1
+	breach_popup_close_timer = 0.0
+	breach_popup_complete_message = ""
+	has_breach_popup_anchor = false
+
+
+func get_active_breach_index() -> int:
+	if active_breach_id == -1:
+		return -1
+	return get_hazard_index(active_breach_id)
+
+
+func get_active_breach() -> Dictionary:
+	var index := get_active_breach_index()
+	if index == -1:
+		return {}
+	return hazards[index]
+
+
+func can_work_on_breach(hazard: Dictionary) -> bool:
+	if hazard.is_empty():
+		return false
+	if crew.is_empty() or crew[active_crew]["down"]:
+		return false
+	return Vector2(crew[active_crew]["pos"]).distance_to(hazard_world_position(hazard)) <= INTERACT_RANGE + 18.0
+
+
+func get_breach_alignment_step(hazard: Dictionary) -> float:
+	var room_name := String(hazard["room"])
+	var pressure := get_room_pressure(room_name)
+	var severity := String(hazard.get("severity", "hole"))
+	var step := 34.0
+	if pressure > 65.0:
+		step *= 0.65
+	if severity == "rupture":
+		step *= 0.78
+	elif severity == "crack":
+		step *= 1.2
+	return step * get_task_efficiency("repair_breach", int(hazard["id"]))
+
+
+func work_on_breach_align() -> void:
+	var index := get_active_breach_index()
+	if index == -1:
+		return
+	var hazard: Dictionary = hazards[index]
+	if not can_work_on_breach(hazard):
+		add_log("Move closer to align the patch.")
+		return
+	if bool(hazard.get("patched", false)):
+		add_log("Emergency patch is already aligned.")
+		return
+
+	hazard["align"] = min(100.0, float(hazard.get("align", 0.0)) + get_breach_alignment_step(hazard))
+	if float(hazard["align"]) >= 100.0:
+		hazard["patched"] = true
+		hazard["sealed"] = true
+		hazard["repair_stage"] = "clamps"
+		play_sound("breach_sealed")
+		show_world_event("PATCH SET", hazard_world_position(hazard), Color8(255, 222, 112), EVENT_ICON_CHECK)
+		add_log("Emergency patch seated. Leak reduced.")
+	else:
+		add_log("Patch alignment " + str(int(hazard["align"])) + "%.")
+	hazards[index] = hazard
+
+
+func toggle_active_breach_clamp(clamp_index: int) -> void:
+	var index := get_active_breach_index()
+	if index == -1:
+		return
+	var hazard: Dictionary = hazards[index]
+	if not can_work_on_breach(hazard):
+		add_log("Move closer to set clamps.")
+		return
+	if not bool(hazard.get("patched", false)):
+		add_log("Align the emergency patch first.")
+		return
+
+	var clamps: Array = hazard.get("clamps", [false, false, false, false])
+	if clamp_index < 0 or clamp_index >= clamps.size():
+		return
+	clamps[clamp_index] = true
+	hazard["clamps"] = clamps
+	if all_breach_clamps_set(hazard):
+		hazard["repair_stage"] = "weld"
+		show_world_event("READY TO WELD", hazard_world_position(hazard), Color8(255, 224, 115), EVENT_ICON_CHECK, 2.1)
+		add_log("All clamps locked. Ready to weld.")
+	else:
+		show_world_event("CLAMP LOCKED", hazard_world_position(hazard), Color8(124, 239, 142), EVENT_ICON_LOCK)
+		add_log("Clamp " + str(clamp_index + 1) + " locked.")
+	hazards[index] = hazard
+
+
+func weld_active_breach() -> void:
+	var index := get_active_breach_index()
+	if index == -1:
+		return
+	var hazard: Dictionary = hazards[index]
+	if not can_work_on_breach(hazard):
+		add_log("Move closer to weld the breach.")
+		return
+	if not all_breach_clamps_set(hazard):
+		add_log("All clamps must be locked before welding.")
+		return
+
+	var step := 36.0 * get_task_efficiency("repair_breach", int(hazard["id"]))
+	hazard["weld"] = min(100.0, float(hazard.get("weld", 0.0)) + step)
+	if float(hazard["weld"]) >= 100.0:
+		complete_breach_repair(int(hazard["id"]))
+	else:
+		hazards[index] = hazard
+		add_log("Weld/test " + str(int(hazard["weld"])) + "%.")
+
+
+func all_breach_clamps_set(hazard: Dictionary) -> bool:
+	var clamps: Array = hazard.get("clamps", [])
+	if clamps.size() < 4:
+		return false
+	for clamp_set in clamps:
+		if not bool(clamp_set):
+			return false
+	return true
+
+
+func isolate_active_breach_room() -> void:
+	var hazard := get_active_breach()
+	if hazard.is_empty():
+		return
+	close_room_bulkheads(String(hazard["room"]))
+
+
+func complete_breach_repair(hazard_id: int) -> void:
+	var index := get_hazard_index(hazard_id)
+	if index == -1:
+		add_log("Breach already gone.")
+		return
+
+	var hazard: Dictionary = hazards[index]
+	var breach_pos := hazard_world_position(hazard)
+	if get_active_role() == "Engineer":
+		breach_popup_anchor_world = hazard_world_position(hazard)
+		has_breach_popup_anchor = true
+		hazards.remove_at(index)
+		if active_breach_id == hazard_id:
+			active_breach_id = -1
+			breach_popup_close_timer = 1.0
+			breach_popup_complete_message = "Hull breach sealed. Popup closing..."
+		play_sound("breach_sealed")
+		play_sound("repair_done")
+		show_world_event("BREACH SEALED", breach_pos, Color8(120, 244, 158), EVENT_ICON_CHECK, 2.2)
+		add_log("Engineer fully repaired the hull breach.")
+	else:
+		hazard["sealed"] = true
+		hazard["integrity"] = 40.0
+		hazard["patched"] = true
+		hazard["repair_stage"] = "clamps"
+		hazards[index] = hazard
+		play_sound("breach_sealed")
+		show_world_event("PATCHED", breach_pos, Color8(255, 218, 120), EVENT_ICON_CHECK)
+		add_log("Breach sealed temporarily at 40%. Engineer must finish it.")
+
+
+func complete_system_repair(sys_key: String) -> void:
+	var sys: Dictionary = systems[sys_key]
+	var role: String = get_active_role()
+	var max_hp: float = float(sys["max_hp"])
+	var current_hp: float = float(sys["hp"])
+	var full_repair: bool = role == String(sys["specialist"])
+	var target_hp: float = max_hp if full_repair else max_hp * 0.6
+	if current_hp >= target_hp and not full_repair:
+		target_hp = min(max_hp, current_hp + 10.0)
+	sys["hp"] = min(max_hp, max(current_hp, target_hp))
+	systems[sys_key] = sys
+
+	if full_repair:
+		show_world_event("REPAIRED", get_system_world_position(sys_key), Color8(122, 244, 153), EVENT_ICON_CHECK)
+		add_log(sys["label"] + " fully repaired by specialist.")
+	else:
+		show_world_event("PATCHED", get_system_world_position(sys_key), Color8(255, 218, 120), EVENT_ICON_CHECK)
+		add_log(sys["label"] + " patched to usable condition.")
+
+
+func complete_heal(target_index: int) -> void:
+	if target_index < 0 or target_index >= crew.size():
+		return
+	var patient: Dictionary = crew[target_index]
+	var amount := 55.0 if get_active_role() == "Medical Doctor" else 25.0
+	patient["health"] = min(100.0, patient["health"] + amount)
+	patient["down"] = patient["health"] <= 0.0
+	crew[target_index] = patient
+	show_world_event("HEALED", Vector2(patient["pos"]), Color8(124, 244, 166), EVENT_ICON_CHECK)
+	add_log(patient["name"] + " treated in medbay.")
+
+
+func update_combat(delta: float) -> void:
+	if game_phase != "combat":
+		return
+
+	if system_is_online("weapons") and get_effective_power("weapons") > 0:
+		var weapon_power := float(get_effective_power("weapons"))
+		weapon_charge = min(100.0, weapon_charge + delta * (7.0 + weapon_power * 7.5) * get_station_bonus("weapons"))
+
+	if system_is_online("shields") and get_effective_power("shields") > 0:
+		var shield_power := float(get_effective_power("shields"))
+		var tune_bonus := 1.8 if shield_tune_timer > 0.0 else 1.0
+		shield_points = min(shield_max, shield_points + delta * (2.2 + shield_power * 3.0) * tune_bonus)
+
+	enemy_fire_timer -= delta
+	if enemy_fire_timer <= 0.0:
+		enemy_fire_timer = 3.8 if enemy_variant == "heavy" else 4.7
+		enemy_attack()
+
+
+func fire_player_weapon() -> void:
+	if game_phase != "combat":
+		add_log("No active target.")
+		return
+	if not system_is_online("weapons"):
+		add_log("Weapons are offline.")
+		return
+	if get_effective_power("weapons") <= 0:
+		add_log("Weapons have no power.")
+		return
+	if weapon_charge < 100.0:
+		add_log("Weapons charging: " + str(int(weapon_charge)) + "%.")
+		return
+
+	var power := get_effective_power("weapons")
+	var damage := 16.0 + float(power) * 5.0
+	enemy_hull = max(0.0, enemy_hull - damage)
+	weapon_charge = 0.0
+	weapon_fire_flash = 0.22
+	play_sound("player_fire")
+	show_screen_event("-" + str(int(damage)), get_enemy_sprite_rect().get_center() + Vector2(64, -18), Color8(255, 160, 84), EVENT_ICON_IMPACT)
+	add_log("Weapons hit enemy hull for " + str(int(damage)) + ".")
+
+	if enemy_hull <= 0.0:
+		win_combat()
+
+
+func enemy_attack() -> void:
+	play_sound("enemy_fire")
+	var evasion := get_evasion()
+	if randf() < evasion:
+		show_world_event("DODGED", get_system_world_position("pilot"), Color8(120, 206, 255), EVENT_ICON_SHIELD)
+		add_log("Incoming shot dodged.")
+		return
+
+	var heavy_enemy: bool = enemy_variant == "heavy"
+	var incoming: float = 52.0 if heavy_enemy else 18.0
+	if shield_points > 0.0 and system_is_online("shields"):
+		var blocked: float = min(shield_points, incoming)
+		shield_points -= blocked
+		incoming -= blocked
+		if incoming <= 0.0:
+			shield_hit_flash = 0.35
+			start_ship_shake(0.22, 4.0)
+			play_sound("shield_hit")
+			show_toast("Shields hit", Color8(118, 206, 255), EVENT_ICON_SHIELD, 1.4)
+			add_log("Shields absorbed incoming fire.")
+			return
+
+	hull_hit_flash = 0.35
+	start_ship_shake(0.35, 9.0)
+	play_sound("hull_hit")
+	ship_hull = max(1.0 if heavy_enemy else 0.0, ship_hull - incoming)
+	var target_key := get_random_damage_target()
+	damage_system(target_key, (18.0 + randf() * 18.0) if heavy_enemy else (12.0 + randf() * 14.0))
+	show_toast("Hull impact", Color8(255, 116, 92), EVENT_ICON_WARNING)
+
+	if heavy_enemy and randf() < 0.85:
+		create_heavy_enemy_breach_near_system(target_key)
+	elif randf() < (0.70 if heavy_enemy else 0.55):
+		create_hazard_near_system(target_key, "fire")
+
+	add_log("Enemy shot hit " + systems[target_key]["label"] + ".")
+	if ship_hull <= 0.0:
+		game_phase = "lost"
+		show_toast("Ship destroyed", Color8(255, 82, 74), EVENT_ICON_WARNING, 2.6)
+		add_log("Ship destroyed. Prototype run failed.")
+
+
+func update_environment(delta: float) -> void:
+	if game_phase == "finished":
+		return
+
+	ensure_room_states()
+	var fire_rooms: Dictionary = {}
+	for hazard in hazards:
+		var room_name := String(hazard.get("room", ""))
+		if not room_states.has(room_name):
+			continue
+		if hazard["type"] == "breach":
+			apply_breach_leak(hazard, delta)
+		elif hazard["type"] == "fire":
+			fire_rooms[room_name] = int(fire_rooms.get(room_name, 0)) + 1
+
+	var life_ok := system_is_online("life_support") and get_effective_power("life_support") > 0
+	apply_room_fires(fire_rooms, delta)
+	apply_life_support_recovery(life_ok, delta)
+	equalize_open_bulkheads(delta)
+	oxygen = get_average_room_oxygen()
+
+	for i in range(crew.size()):
+		var member: Dictionary = crew[i]
+		if member["down"]:
+			continue
+		var member_room := get_room_at_cell(world_to_cell(member["pos"]))
+		var local_oxygen := get_room_oxygen(member_room) if member_room != "" else oxygen
+		var local_pressure := get_room_pressure(member_room) if member_room != "" else get_average_room_pressure()
+		if local_oxygen < 35.0:
+			member["health"] = max(0.0, member["health"] - delta * 2.8)
+		if local_pressure < 28.0:
+			member["health"] = max(0.0, member["health"] - delta * 3.4)
+		for hazard in hazards:
+			if hazard["type"] == "fire" and member["pos"].distance_to(hazard_world_position(hazard)) < 38.0:
+				member["health"] = max(0.0, member["health"] - delta * 8.0)
+		if member["health"] <= 0.0:
+			if enemy_variant == "heavy":
+				member["health"] = 1.0
+				member["down"] = false
+			else:
+				member["down"] = true
+				add_log(member["name"] + " is down.")
+		crew[i] = member
+
+	fire_damage_timer -= delta
+	if fire_damage_timer <= 0.0:
+		fire_damage_timer = 2.0
+		for hazard in hazards:
+			if hazard["type"] == "fire":
+				damage_random_system_in_room(hazard["room"], 4.0)
+
+	if all_crew_down() and game_phase != "lost" and enemy_variant != "heavy":
+		game_phase = "lost"
+		add_log("All crew are down. Prototype run failed.")
+
+
+func update_alert_sounds() -> void:
+	if game_phase == "finished":
+		return
+
+	if oxygen <= 35.0:
+		if not oxygen_low_alarm_active:
+			oxygen_low_alarm_active = true
+			play_sound("oxygen_low_alarm")
+	elif oxygen >= 48.0:
+		oxygen_low_alarm_active = false
+
+	if ship_hull <= 25.0:
+		if not hull_critical_alarm_active:
+			hull_critical_alarm_active = true
+			play_sound("hull_critical_alarm")
+	elif ship_hull >= 38.0:
+		hull_critical_alarm_active = false
+
+
+func ensure_room_states() -> void:
+	for room in rooms:
+		var room_name: String = room["name"]
+		if not room_states.has(room_name):
+			room_states[room_name] = {"pressure": 100.0, "oxygen": 100.0}
+
+
+func get_room_pressure(room_name: String) -> float:
+	if not room_states.has(room_name):
+		return 100.0
+	return float(room_states[room_name].get("pressure", 100.0))
+
+
+func get_room_oxygen(room_name: String) -> float:
+	if not room_states.has(room_name):
+		return 100.0
+	return float(room_states[room_name].get("oxygen", 100.0))
+
+
+func set_room_atmosphere(room_name: String, pressure_value: float, oxygen_value: float) -> void:
+	if not room_states.has(room_name):
+		return
+	var state: Dictionary = room_states[room_name]
+	state["pressure"] = clampf(pressure_value, 0.0, 100.0)
+	state["oxygen"] = clampf(oxygen_value, 0.0, 100.0)
+	room_states[room_name] = state
+
+
+func get_average_room_oxygen() -> float:
+	if room_states.is_empty():
+		return oxygen
+	var total := 0.0
+	for state in room_states.values():
+		total += float(state.get("oxygen", 100.0))
+	return total / float(room_states.size())
+
+
+func get_average_room_pressure() -> float:
+	if room_states.is_empty():
+		return 100.0
+	var total := 0.0
+	for state in room_states.values():
+		total += float(state.get("pressure", 100.0))
+	return total / float(room_states.size())
+
+
+func get_breach_leak_rate(hazard: Dictionary) -> float:
+	var severity := String(hazard.get("severity", "hole"))
+	var rate := 5.0
+	match severity:
+		"crack":
+			rate = 3.6
+		"hole":
+			rate = 5.2
+		"rupture":
+			rate = 9.0
+	if bool(hazard.get("patched", false)) or bool(hazard.get("sealed", false)):
+		rate *= 0.18
+	return rate
+
+
+func apply_breach_leak(hazard: Dictionary, delta: float) -> void:
+	var room_name := String(hazard["room"])
+	var leak := get_breach_leak_rate(hazard)
+	var pressure_loss := leak * delta
+	var oxygen_loss := leak * 0.72 * delta
+	set_room_atmosphere(room_name, get_room_pressure(room_name) - pressure_loss, get_room_oxygen(room_name) - oxygen_loss)
+
+
+func apply_room_fires(fire_rooms: Dictionary, delta: float) -> void:
+	for room_name in fire_rooms.keys():
+		var amount := float(fire_rooms[room_name])
+		set_room_atmosphere(String(room_name), get_room_pressure(String(room_name)), get_room_oxygen(String(room_name)) - delta * amount * 0.55)
+
+
+func apply_life_support_recovery(life_ok: bool, delta: float) -> void:
+	for room_name in room_states.keys():
+		var pressure_value := get_room_pressure(String(room_name))
+		var oxygen_value := get_room_oxygen(String(room_name))
+		if life_ok:
+			pressure_value = min(100.0, pressure_value + delta * 2.5)
+			oxygen_value = min(100.0, oxygen_value + delta * 3.2)
+		else:
+			oxygen_value = max(0.0, oxygen_value - delta * 0.45)
+		set_room_atmosphere(String(room_name), pressure_value, oxygen_value)
+
+
+func equalize_open_bulkheads(delta: float) -> void:
+	var amount := clampf(delta * 0.85, 0.0, 0.45)
+	for bulkhead in bulkheads:
+		if bool(bulkhead.get("closed", false)):
+			continue
+		var linked_rooms: Array = bulkhead["rooms"]
+		if linked_rooms.size() < 2:
+			continue
+		var room_a := String(linked_rooms[0])
+		var room_b := String(linked_rooms[1])
+		var pressure_a := get_room_pressure(room_a)
+		var pressure_b := get_room_pressure(room_b)
+		var oxygen_a := get_room_oxygen(room_a)
+		var oxygen_b := get_room_oxygen(room_b)
+		var pressure_delta := (pressure_b - pressure_a) * amount
+		var oxygen_delta := (oxygen_b - oxygen_a) * amount
+		set_room_atmosphere(room_a, pressure_a + pressure_delta, oxygen_a + oxygen_delta)
+		set_room_atmosphere(room_b, pressure_b - pressure_delta, oxygen_b - oxygen_delta)
+
+
+func update_timers(delta: float) -> void:
+	pilot_focus_timer = max(0.0, pilot_focus_timer - delta)
+	shield_tune_timer = max(0.0, shield_tune_timer - delta)
+	reactor_boost_timer = max(0.0, reactor_boost_timer - delta)
+	shield_hit_flash = max(0.0, shield_hit_flash - delta)
+	hull_hit_flash = max(0.0, hull_hit_flash - delta)
+	weapon_fire_flash = max(0.0, weapon_fire_flash - delta)
+	update_feedback_timers(delta)
+	if breach_popup_close_timer > 0.0:
+		breach_popup_close_timer = max(0.0, breach_popup_close_timer - delta)
+		if breach_popup_close_timer <= 0.0 and active_breach_id == -1:
+			breach_popup_complete_message = ""
+			has_breach_popup_anchor = false
+	if hull_breach_alert_timer > 0.0:
+		hull_breach_alert_timer = max(0.0, hull_breach_alert_timer - delta)
+	if shake_timer > 0.0:
+		shake_timer = max(0.0, shake_timer - delta)
+		var intensity: float = shake_strength * (shake_timer / max(0.001, shake_duration))
+		ship_draw_offset = Vector2(randf_range(-intensity, intensity), randf_range(-intensity, intensity))
+	else:
+		ship_draw_offset = Vector2.ZERO
+
+
+func start_ship_shake(duration: float, strength: float) -> void:
+	if duration >= shake_timer or strength >= shake_strength:
+		shake_timer = duration
+		shake_duration = duration
+		shake_strength = strength
+
+
+func win_combat() -> void:
+	game_phase = "reward"
+	enemy_active = false
+	enemy_variant = "standard"
+	scrap += 18
+	show_toast("Jump ready", Color8(126, 244, 148), EVENT_ICON_CHECK, 2.4)
+	add_log("Enemy disabled. Reward: 18 scrap.")
+
+
+func start_enemy_encounter() -> void:
+	start_enemy_encounter_with_variant("standard")
+
+
+func start_heavy_enemy_encounter() -> void:
+	start_enemy_encounter_with_variant("heavy")
+
+
+func start_enemy_encounter_with_variant(variant: String) -> void:
+	if game_phase == "combat":
+		add_log("Enemy contact already active.")
+		return
+	if game_phase == "reward":
+		add_log("Enemy already disabled. Choose a jump node.")
+		return
+	if game_phase == "finished" or game_phase == "lost":
+		return
+
+	game_phase = "combat"
+	enemy_active = true
+	enemy_variant = variant
+	if enemy_variant == "heavy":
+		enemy_hull_max = 130.0
+	else:
+		enemy_hull_max = 80.0
+	enemy_hull = enemy_hull_max
+	enemy_fire_timer = 3.6 if enemy_variant == "heavy" else 4.5
+	weapon_charge = min(100.0, max(weapon_charge, 35.0))
+	show_toast(("Heavy raider incoming" if enemy_variant == "heavy" else "Enemy incoming"), Color8(255, 146, 92), EVENT_ICON_ENEMY, 2.3)
+	add_log(("Heavy raider" if enemy_variant == "heavy" else "Enemy raider") + " arrived. Combat started.")
+
+
+func finish_run(node_name: String) -> void:
+	game_phase = "finished"
+	enemy_active = false
+	enemy_variant = "standard"
+	add_log("Jumped to " + node_name + ". Prototype ends here.")
+
+
+func find_bulkhead_index(bulkhead_id: String) -> int:
+	for i in range(bulkheads.size()):
+		if String(bulkheads[i]["id"]) == bulkhead_id:
+			return i
+	return -1
+
+
+func set_bulkhead_closed(bulkhead_id: String, closed: bool) -> void:
+	var index := find_bulkhead_index(bulkhead_id)
+	if index == -1:
+		return
+	var bulkhead: Dictionary = bulkheads[index]
+	bulkhead["closed"] = closed
+	bulkheads[index] = bulkhead
+	if closed:
+		move_crew_out_of_bulkhead_cells(bulkhead)
+
+
+func toggle_bulkhead(index: int) -> void:
+	if index < 0 or index >= bulkheads.size():
+		return
+	var bulkhead: Dictionary = bulkheads[index]
+	var next_closed := not bool(bulkhead.get("closed", false))
+	bulkhead["closed"] = next_closed
+	bulkheads[index] = bulkhead
+	if next_closed:
+		move_crew_out_of_bulkhead_cells(bulkhead)
+	add_log(String(bulkhead["label"]) + (" sealed." if next_closed else " opened."))
+
+
+func close_room_bulkheads(room_name: String) -> void:
+	var changed := false
+	for i in range(bulkheads.size()):
+		var bulkhead: Dictionary = bulkheads[i]
+		var linked_rooms: Array = bulkhead["rooms"]
+		if linked_rooms.has(room_name) and not bool(bulkhead.get("closed", false)):
+			bulkhead["closed"] = true
+			bulkheads[i] = bulkhead
+			move_crew_out_of_bulkhead_cells(bulkhead)
+			changed = true
+	add_log((room_name + " isolated.") if changed else (room_name + " is already isolated."))
+
+
+func is_room_isolated(room_name: String) -> bool:
+	var found_bulkhead := false
+	for bulkhead in bulkheads:
+		var linked_rooms: Array = bulkhead["rooms"]
+		if linked_rooms.has(room_name):
+			found_bulkhead = true
+			if not bool(bulkhead.get("closed", false)):
+				return false
+	return found_bulkhead
+
+
+func move_crew_out_of_bulkhead_cells(bulkhead: Dictionary) -> void:
+	var cells: Array = bulkhead["cells"]
+	for i in range(crew.size()):
+		var member: Dictionary = crew[i]
+		var member_cell := world_to_cell(member["pos"])
+		if not cells.has(member_cell):
+			continue
+		var fallback := find_adjacent_open_cell(member_cell)
+		if fallback != member_cell:
+			member["pos"] = cell_center(fallback)
+			crew[i] = member
+
+
+func find_adjacent_open_cell(cell: Vector2i) -> Vector2i:
+	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	for dir in dirs:
+		var candidate: Vector2i = cell + dir
+		if is_walkable_cell(candidate):
+			return candidate
+	return cell
+
+
+func is_closed_bulkhead_cell(cell: Vector2i) -> bool:
+	for bulkhead in bulkheads:
+		if bool(bulkhead.get("closed", false)):
+			var cells: Array = bulkhead["cells"]
+			if cells.has(cell):
+				return true
+	return false
+
+
+func get_bulkhead_world_position(index: int) -> Vector2:
+	if index < 0 or index >= bulkheads.size():
+		return Vector2.ZERO
+	var cells: Array = bulkheads[index]["cells"]
+	var total := Vector2.ZERO
+	for cell in cells:
+		var cell_pos: Vector2i = cell
+		total += cell_center(cell_pos)
+	return total / float(maxi(1, cells.size()))
+
+
+func find_clicked_bulkhead_index(pos: Vector2) -> int:
+	for i in range(bulkheads.size()):
+		if get_bulkhead_world_position(i).distance_to(pos) <= 46.0:
+			return i
+	return -1
+
+
+func find_nearest_bulkhead_index() -> int:
+	if crew.is_empty():
+		return -1
+	var actor: Dictionary = crew[active_crew]
+	var best_index := -1
+	var best_dist := INF
+	for i in range(bulkheads.size()):
+		var dist := Vector2(actor["pos"]).distance_to(get_bulkhead_world_position(i))
+		if dist <= INTERACT_RANGE + 24.0 and dist < best_dist:
+			best_dist = dist
+			best_index = i
+	return best_index
+
+
+func adjust_power(sys_key: String, delta: int) -> void:
+	if not power_alloc.has(sys_key):
+		return
+	var sys: Dictionary = systems[sys_key]
+	var next_value: int = int(power_alloc[sys_key]) + delta
+	next_value = clampi(next_value, 0, int(sys["power_max"]))
+	if delta > 0 and get_total_allocated_power() >= get_reactor_output():
+		show_toast("Not enough reactor output", Color8(255, 210, 96), EVENT_ICON_POWER)
+		add_log("Not enough reactor output.")
+		return
+	power_alloc[sys_key] = next_value
+
+
+func get_reactor_output() -> int:
+	var reactor: Dictionary = systems["reactor"]
+	if reactor["hp"] <= 0.0:
+		return 1
+	var hp_ratio: float = reactor["hp"] / reactor["max_hp"]
+	var output := 4 + int(floor(hp_ratio * 2.0))
+	if reactor_boost_timer > 0.0:
+		output += 1
+	if crew_near_system_with_role("reactor", "Engineer"):
+		output += 1
+	return output
+
+
+func get_total_allocated_power() -> int:
+	var total := 0
+	for key in power_alloc.keys():
+		total += int(power_alloc[key])
+	return total
+
+
+func get_effective_power(sys_key: String) -> int:
+	var remaining := get_reactor_output()
+	for key in power_order:
+		var use: int = min(int(power_alloc[key]), remaining)
+		if key == sys_key:
+			return use
+		remaining -= use
+	return 0
+
+
+func get_evasion() -> float:
+	var evasion := 0.05 + float(get_effective_power("engines")) * 0.08
+	if crew_near_system_with_role("pilot", "Pilot"):
+		evasion += 0.22
+	elif crew_near_system("pilot"):
+		evasion += 0.10
+	if pilot_focus_timer > 0.0:
+		evasion += 0.14
+	return min(evasion, 0.62)
+
+
+func get_station_bonus(sys_key: String) -> float:
+	var best := 1.0
+	var sys: Dictionary = systems[sys_key]
+	for member in crew:
+		if member["down"]:
+			continue
+		if member["pos"].distance_to(cell_center(sys["grid"])) <= INTERACT_RANGE:
+			best = max(best, 1.15)
+			if member["role"] == sys["specialist"]:
+				best = max(best, 1.35)
+	return best
+
+
+func system_is_online(sys_key: String) -> bool:
+	return systems[sys_key]["hp"] > 0.0
+
+
+func damage_system(sys_key: String, amount: float) -> void:
+	var sys: Dictionary = systems[sys_key]
+	sys["hp"] = max(0.0, sys["hp"] - amount)
+	systems[sys_key] = sys
+	flash_system(sys_key)
+	show_world_event("DAMAGED", get_system_world_position(sys_key), Color8(255, 104, 82), EVENT_ICON_DAMAGE)
+
+
+func damage_random_system_in_room(room_name: String, amount: float) -> void:
+	var candidates := []
+	for key in system_order:
+		if systems[key]["room"] == room_name:
+			candidates.append(key)
+	if candidates.is_empty():
+		return
+	damage_system(candidates[randi() % candidates.size()], amount)
+
+
+func get_random_damage_target() -> String:
+	var candidates := []
+	for key in system_order:
+		if key != "reactor" or randf() < 0.35:
+			candidates.append(key)
+	return candidates[randi() % candidates.size()]
+
+
+func create_hazard_near_system(sys_key: String, hazard_type: String, severity: String = "", source: String = "") -> void:
+	var sys: Dictionary = systems[sys_key]
+	var room_name: String = sys["room"]
+	var cells := get_walkable_cells_in_room(room_name)
+	if cells.is_empty():
+		return
+	create_hazard_at(cells[randi() % cells.size()], hazard_type, room_name, severity, source)
+
+
+func create_heavy_enemy_breach_near_system(sys_key: String) -> bool:
+	if has_active_hull_breach():
+		return false
+	create_hazard_near_system(sys_key, "breach", "rupture", "heavy_enemy")
+	return true
+
+
+func create_random_hull_breach() -> int:
+	if game_phase == "finished" or game_phase == "lost":
+		return -1
+
+	var candidates := get_random_hull_breach_candidates()
+	if candidates.is_empty():
+		add_log("No free hull breach location found.")
+		return -1
+
+	var cell: Vector2i = candidates[randi() % candidates.size()]
+	var room_name := get_room_at_cell(cell)
+	var severity := String(BREACH_SEVERITIES[randi() % BREACH_SEVERITIES.size()])
+	var hazard_id := create_hazard_at(cell, "breach", room_name, severity)
+	hull_hit_flash = 0.28
+	start_ship_shake(0.28, 6.0)
+	return hazard_id
+
+
+func get_random_hull_breach_candidates() -> Array:
+	var hull_edge_cells := []
+	var fallback_cells := []
+
+	for room in rooms:
+		var room_name: String = room["name"]
+		for cell in get_walkable_cells_in_room(room_name):
+			if cell_has_hazard(cell) or cell_has_system(cell):
+				continue
+			fallback_cells.append(cell)
+			if is_outer_hull_adjacent_cell(cell):
+				hull_edge_cells.append(cell)
+
+	return hull_edge_cells if not hull_edge_cells.is_empty() else fallback_cells
+
+
+func cell_has_hazard(cell: Vector2i) -> bool:
+	for hazard in hazards:
+		if hazard["grid"] == cell:
+			return true
+	return false
+
+
+func cell_has_system(cell: Vector2i) -> bool:
+	for key in system_order:
+		if systems[key]["grid"] == cell:
+			return true
+	return false
+
+
+func is_outer_hull_adjacent_cell(cell: Vector2i) -> bool:
+	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	for dir in dirs:
+		var neighbor: Vector2i = cell + dir
+		if neighbor.x <= 0 or neighbor.x >= GRID_W - 1 or neighbor.y <= 0 or neighbor.y >= GRID_H - 1:
+			if not is_walkable_cell(neighbor):
+				return true
+	return false
+
+
+func create_hazard_at(cell: Vector2i, hazard_type: String, room_name: String = "", severity: String = "", source: String = "") -> int:
+	if room_name == "":
+		room_name = get_room_at_cell(cell)
+	var hazard := {
+		"id": next_hazard_id,
+		"type": hazard_type,
+		"grid": cell,
+		"room": room_name,
+		"sealed": false,
+		"integrity": 0.0,
+		"source": source
+	}
+	if hazard_type == "breach":
+		var breach_severity := severity
+		if breach_severity == "":
+			breach_severity = "hole"
+		hazard["severity"] = breach_severity
+		hazard["repair_stage"] = "align"
+		hazard["patched"] = false
+		hazard["align"] = 0.0
+		hazard["clamps"] = [false, false, false, false]
+		hazard["weld"] = 0.0
+	next_hazard_id += 1
+	hazards.append(hazard)
+	if hazard_type == "breach":
+		play_sound("breach_start")
+		show_hull_breach_alert(room_name)
+		show_world_event("BREACH", hazard_world_position(hazard), Color8(255, 82, 72), EVENT_ICON_WARNING, 2.2)
+	else:
+		show_world_event("FIRE", hazard_world_position(hazard), Color8(255, 160, 74), EVENT_ICON_WARNING, 2.0)
+	var label := "Fire" if hazard_type == "fire" else String(hazard.get("severity", "hole")).capitalize() + " hull breach"
+	add_log(label + " in " + room_name + ".")
+	return hazard["id"]
+
+
+func has_active_hull_breach() -> bool:
+	for hazard in hazards:
+		if hazard["type"] == "breach":
+			return true
+	return false
+
+
+func show_hull_breach_alert(room_name: String) -> void:
+	hull_breach_alert_timer = HULL_BREACH_ALERT_DURATION
+	if hull_breach_alert_label:
+		hull_breach_alert_label.text = "HULL BREACH - " + room_name.to_upper()
+		hull_breach_alert_label.visible = true
+		update_hull_breach_alert_layout()
+
+
+func find_nearest_hazard() -> Dictionary:
+	var actor: Dictionary = crew[active_crew]
+	var best: Dictionary = {}
+	var best_dist: float = INF
+	for hazard in hazards:
+		var dist: float = actor["pos"].distance_to(hazard_world_position(hazard))
+		if dist <= INTERACT_RANGE and dist < best_dist:
+			best = hazard
+			best_dist = dist
+	return best
+
+
+func find_nearest_system_key() -> String:
+	var actor: Dictionary = crew[active_crew]
+	var best_key := ""
+	var best_dist: float = INF
+	for key in system_order:
+		if not system_is_actionable(key):
+			continue
+		var sys: Dictionary = systems[key]
+		var dist: float = actor["pos"].distance_to(cell_center(sys["grid"]))
+		if dist <= INTERACT_RANGE and dist < best_dist:
+			best_key = key
+			best_dist = dist
+	return best_key
+
+
+func system_is_actionable(sys_key: String) -> bool:
+	if not systems.has(sys_key):
+		return false
+	var sys: Dictionary = systems[sys_key]
+	if float(sys["hp"]) < float(sys["max_hp"]):
+		return true
+	return sys_key != "engines"
+
+
+func find_injured_crew_index() -> int:
+	var best_index := -1
+	var best_health := 101.0
+	for i in range(crew.size()):
+		var member: Dictionary = crew[i]
+		if member["health"] < best_health and member["health"] < 100.0:
+			best_index = i
+			best_health = member["health"]
+	return best_index
+
+
+func get_hazard_index(hazard_id: int) -> int:
+	for i in range(hazards.size()):
+		if hazards[i]["id"] == hazard_id:
+			return i
+	return -1
+
+
+func remove_hazard_by_id(hazard_id: int) -> void:
+	var index := get_hazard_index(hazard_id)
+	if index != -1:
+		hazards.remove_at(index)
+
+
+func hazard_world_position(hazard: Dictionary) -> Vector2:
+	return cell_center(hazard["grid"])
+
+
+func get_walkable_cells_in_room(room_name: String) -> Array:
+	var result := []
+	for room in rooms:
+		if room["name"] != room_name:
+			continue
+		var rect: Rect2i = room["rect"]
+		for y in range(rect.position.y, rect.position.y + rect.size.y):
+			for x in range(rect.position.x, rect.position.x + rect.size.x):
+				var cell := Vector2i(x, y)
+				if is_walkable_cell(cell):
+					result.append(cell)
+		return result
+	return result
+
+
+func set_wall(x: int, y: int) -> void:
+	if x >= 0 and x < GRID_W and y >= 0 and y < GRID_H:
+		ship_map[y][x] = "#"
+
+
+func set_floor(x: int, y: int) -> void:
+	if x >= 0 and x < GRID_W and y >= 0 and y < GRID_H:
+		ship_map[y][x] = "."
+
+
+func can_stand_at(pos: Vector2) -> bool:
+	var samples := [
+		Vector2(-CREW_RADIUS, -CREW_RADIUS),
+		Vector2(CREW_RADIUS, -CREW_RADIUS),
+		Vector2(-CREW_RADIUS, CREW_RADIUS),
+		Vector2(CREW_RADIUS, CREW_RADIUS)
+	]
+	for sample in samples:
+		if not is_world_walkable(pos + sample):
+			return false
+	return true
+
+
+func is_world_walkable(pos: Vector2) -> bool:
+	return is_walkable_cell(world_to_cell(pos))
+
+
+func is_walkable_cell(cell: Vector2i) -> bool:
+	if cell.x < 0 or cell.x >= GRID_W or cell.y < 0 or cell.y >= GRID_H:
+		return false
+	return ship_map[cell.y][cell.x] == "." and not is_closed_bulkhead_cell(cell)
+
+
+func world_to_cell(pos: Vector2) -> Vector2i:
+	var local := pos - SHIP_OFFSET
+	return Vector2i(int(floor(local.x / float(TILE_SIZE))), int(floor(local.y / float(TILE_SIZE))))
+
+
+func cell_center(cell: Vector2i) -> Vector2:
+	return SHIP_OFFSET + Vector2(cell.x * TILE_SIZE + TILE_SIZE * 0.5, cell.y * TILE_SIZE + TILE_SIZE * 0.5)
+
+
+func world_to_screen(pos: Vector2) -> Vector2:
+	return pos * get_view_scale() + camera_offset + ship_draw_offset
+
+
+func screen_to_world(pos: Vector2) -> Vector2:
+	return (pos - camera_offset - ship_draw_offset) / get_view_scale()
+
+
+func screen_length(world_length: float) -> float:
+	return world_length * get_view_scale()
+
+
+func screen_vector(world_vector: Vector2) -> Vector2:
+	return world_vector * get_view_scale()
+
+
+func screen_rect_from_world(world_pos: Vector2, world_size: Vector2) -> Rect2:
+	return Rect2(world_to_screen(world_pos), screen_vector(world_size))
+
+
+func screen_stroke(world_width: float) -> float:
+	return max(1.0, screen_length(world_width))
+
+
+func draw_feedback_text(text: String, center: Vector2, font_size: int, color: Color, width: float = 240.0) -> void:
+	var font := ThemeDB.fallback_font
+	var pos := center + Vector2(-width * 0.5, 0.0)
+	draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_CENTER, width, font_size, 5, Color(0.0, 0.0, 0.0, 0.78))
+	draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_CENTER, width, font_size, color)
+
+
+func draw_feedback_icon(frame: int, center: Vector2, size: float, alpha: float = 1.0) -> void:
+	if frame < 0:
+		return
+	var rect := Rect2(center - Vector2(size, size) * 0.5, Vector2(size, size))
+	draw_atlas_frame(event_feedback_texture, frame, 16, rect, Color(1.0, 1.0, 1.0, alpha))
+
+
+func draw_progress_bar(center: Vector2, ratio: float, width: float, color: Color) -> void:
+	var clamped := clampf(ratio, 0.0, 1.0)
+	var rect := Rect2(center - Vector2(width * 0.5, 5.0), Vector2(width, 10.0))
+	draw_rect(rect.grow(2.0), Color(0.02, 0.04, 0.05, 0.85))
+	draw_rect(rect, Color8(34, 43, 50))
+	draw_rect(Rect2(rect.position, Vector2(rect.size.x * clamped, rect.size.y)), color)
+	draw_rect(rect, Color8(170, 190, 200), false, 1.0)
+
+
+func draw_toast_panel(frame: int, rect: Rect2, alpha: float) -> bool:
+	if toast_panel_texture == null:
+		return false
+	var source := Rect2(Vector2(float(frame) * 160.0, 0.0), Vector2(160.0, 40.0))
+	draw_texture_rect_region(toast_panel_texture, rect, source, Color(1.0, 1.0, 1.0, alpha))
+	return true
+
+
+func get_ship_world_rect() -> Rect2:
+	return Rect2(SHIP_OFFSET, Vector2(GRID_W * TILE_SIZE, GRID_H * TILE_SIZE))
+
+
+func get_play_view_rect() -> Rect2:
+	var viewport_size := get_viewport_rect().size
+	var left := 24.0
+	var top := 64.0
+	var right: float = min(HUD_RECT.position.x - 36.0, viewport_size.x - 24.0)
+	var bottom: float = viewport_size.y - 86.0
+	return Rect2(Vector2(left, top), Vector2(max(320.0, right - left), max(260.0, bottom - top)))
+
+
+func get_view_scale() -> float:
+	return get_map_view_scale() if map_view_active else 1.0
+
+
+func get_map_view_scale() -> float:
+	var view_rect := get_play_view_rect()
+	var world_rect := get_ship_world_rect()
+	var padding := 36.0
+	var fit_width: float = max(0.1, (view_rect.size.x - padding * 2.0) / world_rect.size.x)
+	var fit_height: float = max(0.1, (view_rect.size.y - padding * 2.0) / world_rect.size.y)
+	return min(fit_width, fit_height)
+
+
+func get_desired_camera_offset() -> Vector2:
+	if crew.is_empty():
+		return Vector2.ZERO
+	var view_rect := get_play_view_rect()
+	var scale := get_view_scale()
+	if map_view_active:
+		var world_rect := get_ship_world_rect()
+		var desired_map := view_rect.get_center() - world_rect.get_center() * scale
+		return clamp_camera_offset(desired_map, scale, view_rect, world_rect)
+
+	var actor: Dictionary = crew[active_crew]
+	var desired := view_rect.get_center() - Vector2(actor["pos"]) * scale
+	return clamp_camera_offset(desired, scale, view_rect, get_ship_world_rect())
+
+
+func clamp_camera_offset(offset: Vector2, scale: float, view_rect: Rect2, world_rect: Rect2) -> Vector2:
+	var clamped := offset
+	var scaled_size := world_rect.size * scale
+	var scaled_position := world_rect.position * scale
+	var scaled_end := world_rect.end * scale
+	if scaled_size.x <= view_rect.size.x:
+		clamped.x = view_rect.position.x + (view_rect.size.x - scaled_size.x) * 0.5 - scaled_position.x
+	else:
+		var min_x := view_rect.end.x - scaled_end.x
+		var max_x := view_rect.position.x - scaled_position.x
+		clamped.x = clampf(offset.x, min_x, max_x)
+
+	if scaled_size.y <= view_rect.size.y:
+		clamped.y = view_rect.position.y + (view_rect.size.y - scaled_size.y) * 0.5 - scaled_position.y
+	else:
+		var min_y := view_rect.end.y - scaled_end.y
+		var max_y := view_rect.position.y - scaled_position.y
+		clamped.y = clampf(offset.y, min_y, max_y)
+	return clamped
+
+
+func update_camera(delta: float) -> void:
+	var desired := get_desired_camera_offset()
+	if delta <= 0.0:
+		camera_offset = desired
+	else:
+		camera_offset = camera_offset.lerp(desired, clampf(delta * 8.0, 0.0, 1.0))
+
+
+func update_ship_prompt_layout() -> void:
+	if not ship_prompt_label:
+		return
+	var view_rect := get_play_view_rect()
+	ship_prompt_label.position = Vector2(view_rect.position.x, view_rect.end.y + 10.0)
+	ship_prompt_label.custom_minimum_size = Vector2(view_rect.size.x, 48.0)
+
+
+func update_hull_breach_alert_layout() -> void:
+	if not hull_breach_alert_label:
+		return
+	var view_rect := get_play_view_rect()
+	hull_breach_alert_label.position = Vector2(view_rect.position.x, view_rect.position.y + 18.0)
+	hull_breach_alert_label.custom_minimum_size = Vector2(view_rect.size.x, 46.0)
+	hull_breach_alert_label.size = hull_breach_alert_label.custom_minimum_size
+
+
+func toggle_map_view() -> void:
+	map_view_active = not map_view_active
+	play_sound("map_open" if map_view_active else "map_close")
+	update_camera(0.0)
+	update_world_labels()
+	queue_redraw()
+
+
+func get_room_at_cell(cell: Vector2i) -> String:
+	for room in rooms:
+		var rect: Rect2i = room["rect"]
+		if rect.has_point(cell):
+			return room["name"]
+	return ""
+
+
+func set_active_crew(index: int) -> void:
+	if index < 0 or index >= crew.size():
+		return
+	active_crew = index
+	current_task.clear()
+	play_sound("crew_selected")
+	add_log("Selected " + crew[index]["name"] + " (" + crew[index]["role"] + ").")
+
+
+func get_active_role() -> String:
+	return crew[active_crew]["role"]
+
+
+func crew_near_system(sys_key: String) -> bool:
+	var sys: Dictionary = systems[sys_key]
+	for member in crew:
+		if member["down"]:
+			continue
+		if member["pos"].distance_to(cell_center(sys["grid"])) <= INTERACT_RANGE:
+			return true
+	return false
+
+
+func crew_near_system_with_role(sys_key: String, role: String) -> bool:
+	var sys: Dictionary = systems[sys_key]
+	for member in crew:
+		if member["down"]:
+			continue
+		if member["role"] == role and member["pos"].distance_to(cell_center(sys["grid"])) <= INTERACT_RANGE:
+			return true
+	return false
+
+
+func all_crew_down() -> bool:
+	for member in crew:
+		if not member["down"]:
+			return false
+	return true
+
+
+func add_log(message: String) -> void:
+	event_log.append(message)
+	while event_log.size() > 7:
+		event_log.pop_front()
+
+
+func toggle_pause() -> void:
+	set_game_paused(not game_paused)
+
+
+func set_game_paused(paused: bool) -> void:
+	game_paused = paused
+	if pause_button:
+		pause_button.text = "Resume / Esc" if game_paused else "Pause / Esc"
+	update_pause_overlay_ui()
+	queue_redraw()
+
+
+func update_pause_overlay_layout() -> void:
+	if pause_overlay == null:
+		return
+	var viewport_size := get_viewport_rect().size
+	pause_overlay.position = Vector2.ZERO
+	pause_overlay.size = viewport_size
+	if pause_backdrop:
+		pause_backdrop.position = Vector2.ZERO
+		pause_backdrop.size = viewport_size
+	if pause_panel:
+		var panel_size := Vector2(minf(760.0, viewport_size.x - 64.0), minf(520.0, viewport_size.y - 64.0))
+		panel_size.x = maxf(420.0, panel_size.x)
+		panel_size.y = maxf(300.0, panel_size.y)
+		pause_panel.size = panel_size
+		pause_panel.position = (viewport_size - panel_size) * 0.5
+
+
+func build_debug_log_text() -> String:
+	var log_text := ""
+	for line in event_log:
+		log_text += "- " + line + "\n"
+	if log_text == "":
+		log_text = "- No debug events yet.\n"
+	return log_text
+
+
+func update_pause_overlay_ui() -> void:
+	update_pause_overlay_layout()
+	if pause_overlay:
+		pause_overlay.visible = game_paused
+	if log_label:
+		log_label.visible = game_paused
+		log_label.text = build_debug_log_text()
+
+
+func show_world_event(text: String, world_pos: Vector2, color: Color = Color.WHITE, icon_frame: int = -1, duration: float = FLOATING_EVENT_DURATION) -> void:
+	floating_events.append({
+		"text": text,
+		"pos": world_pos,
+		"world": true,
+		"color": color,
+		"icon": icon_frame,
+		"timer": duration,
+		"duration": duration
+	})
+
+
+func show_screen_event(text: String, screen_pos: Vector2, color: Color = Color.WHITE, icon_frame: int = -1, duration: float = FLOATING_EVENT_DURATION) -> void:
+	floating_events.append({
+		"text": text,
+		"pos": screen_pos,
+		"world": false,
+		"color": color,
+		"icon": icon_frame,
+		"timer": duration,
+		"duration": duration
+	})
+
+
+func show_toast(text: String, color: Color = Color.WHITE, icon_frame: int = -1, duration: float = TOAST_DURATION) -> void:
+	toast_events.append({
+		"text": text,
+		"color": color,
+		"icon": icon_frame,
+		"timer": duration,
+		"duration": duration
+	})
+	while toast_events.size() > 3:
+		toast_events.pop_front()
+
+
+func flash_system(sys_key: String, duration: float = SYSTEM_FLASH_DURATION) -> void:
+	system_flash_timers[sys_key] = max(float(system_flash_timers.get(sys_key, 0.0)), duration)
+
+
+func update_feedback_timers(delta: float) -> void:
+	for i in range(floating_events.size() - 1, -1, -1):
+		floating_events[i]["timer"] = float(floating_events[i]["timer"]) - delta
+		if float(floating_events[i]["timer"]) <= 0.0:
+			floating_events.remove_at(i)
+
+	for i in range(toast_events.size() - 1, -1, -1):
+		toast_events[i]["timer"] = float(toast_events[i]["timer"]) - delta
+		if float(toast_events[i]["timer"]) <= 0.0:
+			toast_events.remove_at(i)
+
+	for key in system_flash_timers.keys():
+		system_flash_timers[key] = max(0.0, float(system_flash_timers[key]) - delta)
+		if float(system_flash_timers[key]) <= 0.0:
+			system_flash_timers.erase(key)
+
+
+func format_seconds(seconds: float) -> String:
+	var total_seconds := maxi(0, int(ceil(seconds)))
+	var minutes := int(total_seconds / 60)
+	var remainder := total_seconds % 60
+	return "%d:%02d" % [minutes, remainder]
+
+
+func format_status_bar(value: float, max_value: float, slots: int = 5) -> String:
+	var ratio := 0.0
+	if max_value > 0.0:
+		ratio = clampf(value / max_value, 0.0, 1.0)
+	var filled := int(round(ratio * float(slots)))
+	var text := "["
+	for i in range(slots):
+		text += "#" if i < filled else "-"
+	return text + "]"
+
+
+func format_power_slots(effective: int, allocated: int, max_value: int) -> String:
+	var text := "["
+	for i in range(max_value):
+		if i < effective:
+			text += "#"
+		elif i < allocated:
+			text += "+"
+		else:
+			text += "-"
+	return text + "]"
+
+
+func get_room_status_color(room_name: String) -> Color:
+	var lowest: float = min(get_room_pressure(room_name), get_room_oxygen(room_name))
+	if lowest < 35.0:
+		return Color8(255, 92, 78)
+	if lowest < 65.0:
+		return Color8(255, 198, 76)
+	return Color8(218, 226, 232)
+
+
+func update_world_labels() -> void:
+	for i in range(room_world_labels.size()):
+		var room: Dictionary = rooms[i]
+		var rect: Rect2i = room["rect"]
+		var room_name := String(room["name"])
+		var status_color := get_room_status_color(room_name)
+		var status_text := " P" + str(int(get_room_pressure(room_name))) + " O" + str(int(get_room_oxygen(room_name)))
+		var label: Label = room_world_labels[i]
+		if map_view_active:
+			var room_rect := screen_rect_from_world(
+				SHIP_OFFSET + Vector2(rect.position.x * TILE_SIZE, rect.position.y * TILE_SIZE),
+				Vector2(rect.size.x * TILE_SIZE, rect.size.y * TILE_SIZE)
+			)
+			label.text = room_name.to_upper() + "\n" + status_text.strip_edges()
+			label.position = room_rect.position
+			label.size = room_rect.size
+			label.custom_minimum_size = room_rect.size
+			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			label.add_theme_color_override("font_color", status_color)
+			label.add_theme_constant_override("outline_size", 7)
+			label.add_theme_font_size_override("font_size", 34)
+		else:
+			label.text = room_name + status_text
+			label.position = world_to_screen(SHIP_OFFSET + Vector2(rect.position.x * TILE_SIZE + 7, rect.position.y * TILE_SIZE + 5))
+			label.size = Vector2(220, 24)
+			label.custom_minimum_size = Vector2.ZERO
+			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+			label.add_theme_color_override("font_color", status_color)
+			label.add_theme_constant_override("outline_size", 4)
+			label.add_theme_font_size_override("font_size", 12)
+
+	for key in system_world_labels.keys():
+		var sys: Dictionary = systems[key]
+		system_world_labels[key].position = world_to_screen(cell_center(sys["grid"])) + Vector2(-16, -8)
+
+	for i in range(crew_world_labels.size()):
+		var member: Dictionary = crew[i]
+		var prefix := "> " if i == active_crew else ""
+		crew_world_labels[i].text = prefix + member["name"]
+		crew_world_labels[i].position = world_to_screen(member["pos"]) + Vector2(-22, 14)
+		if member["down"]:
+			crew_world_labels[i].add_theme_color_override("font_color", Color8(255, 95, 95))
+		else:
+			crew_world_labels[i].add_theme_color_override("font_color", Color8(240, 245, 250))
+
+	if enemy_name_label:
+		if enemy_active:
+			var enemy_label: String = "Heavy raider" if enemy_variant == "heavy" else "Enemy raider"
+			enemy_name_label.text = enemy_label + " - " + str(int(enemy_hull)) + "/" + str(int(enemy_hull_max)) + " hull"
+		elif game_phase == "reward":
+			enemy_name_label.text = "Enemy raider disabled"
+		else:
+			enemy_name_label.text = "No enemy contact"
+
+
+func update_hud() -> void:
+	if not ship_label:
+		return
+
+	update_ship_prompt_layout()
+	update_hull_breach_alert_layout()
+	if hull_breach_alert_label:
+		hull_breach_alert_label.visible = hull_breach_alert_timer > 0.0
+
+	phase_label.text = "Phase: " + game_phase.capitalize()
+	var reactor_boost_text := " | Boost +1 " + format_seconds(reactor_boost_timer) if reactor_boost_timer > 0.0 else ""
+	ship_label.text = "Hull %s %d%% | Shield %s %d/%d\nO2 %s %d%% | P %s %d%% | Scrap %d\nReactor %s %d/%d%s" % [
+		format_status_bar(ship_hull, 100.0),
+		int(ship_hull),
+		format_status_bar(shield_points, shield_max),
+		int(shield_points),
+		int(shield_max),
+		format_status_bar(oxygen, 100.0),
+		int(oxygen),
+		format_status_bar(get_average_room_pressure(), 100.0),
+		int(get_average_room_pressure()),
+		scrap,
+		format_power_slots(get_total_allocated_power(), get_total_allocated_power(), max(1, get_reactor_output())),
+		get_reactor_output(),
+		get_total_allocated_power(),
+		reactor_boost_text
+	]
+
+	var crew_text := "Crew\n"
+	for i in range(crew.size()):
+		var member: Dictionary = crew[i]
+		var marker := "> " if i == active_crew else "  "
+		var state := "DOWN" if member["down"] else format_status_bar(float(member["health"]), 100.0) + " " + str(int(member["health"])) + "%"
+		crew_text += marker + str(i + 1) + " " + member["name"] + " " + state + "\n"
+	crew_label.text = crew_text
+
+	for key in power_order:
+		var sys: Dictionary = systems[key]
+		var max_hp := float(sys["max_hp"])
+		var hp := float(sys["hp"])
+		var hp_percent := int(round((hp / maxf(1.0, max_hp)) * 100.0))
+		power_labels[key].text = "%s  P %d/%d  HP %d%%" % [
+			sys["label"],
+			get_effective_power(key),
+			int(power_alloc[key]),
+			hp_percent
+		]
+
+	var controls := "Controls: WASD/left-click move/use | E interact | M map | Esc pause | Click bulkhead toggle"
+	if enemy_active:
+		controls += " | Click enemy to auto-fire"
+	task_label.text = controls
+	if current_task.is_empty():
+		ship_prompt_label.text = get_nearby_prompt()
+	else:
+		var pct := int((float(current_task["progress"]) / float(current_task["duration"])) * 100.0)
+		ship_prompt_label.text = current_task["label"] + " " + str(clampi(pct, 0, 100)) + "%"
+
+	if game_phase == "reward":
+		reward_label.text = "Enemy disabled. Choose one jump node. The prototype ends after the jump."
+		breach_test_button.visible = false
+		spawn_enemy_button.visible = false
+		spawn_heavy_enemy_button.visible = false
+		node_a_button.visible = true
+		node_b_button.visible = true
+	elif game_phase == "finished":
+		reward_label.text = "Prototype complete."
+		breach_test_button.visible = false
+		spawn_enemy_button.visible = false
+		spawn_heavy_enemy_button.visible = false
+		node_a_button.visible = false
+		node_b_button.visible = false
+	else:
+		reward_label.text = ""
+		breach_test_button.visible = game_phase != "lost"
+		breach_test_button.disabled = game_phase == "lost"
+		spawn_enemy_button.visible = game_phase == "standby"
+		spawn_enemy_button.disabled = game_phase != "standby"
+		spawn_heavy_enemy_button.visible = game_phase == "standby"
+		spawn_heavy_enemy_button.disabled = game_phase != "standby"
+		node_a_button.visible = false
+		node_b_button.visible = false
+
+	update_breach_panel()
+	update_pause_overlay_ui()
+	update_multiplayer_ui()
+
+
+func update_breach_panel() -> void:
+	if breach_panel == null:
+		return
+	var index := get_active_breach_index()
+	if index == -1:
+		if breach_popup_close_timer > 0.0:
+			breach_panel.visible = true
+			position_breach_popup()
+			breach_title_label.text = "Hull breach repaired"
+			breach_status_label.text = breach_popup_complete_message
+			isolate_room_button.disabled = true
+			align_patch_button.disabled = true
+			for button in clamp_buttons:
+				button.disabled = true
+			weld_button.disabled = true
+		else:
+			breach_panel.visible = false
+		return
+
+	var hazard: Dictionary = hazards[index]
+	breach_panel.visible = true
+	breach_popup_anchor_world = hazard_world_position(hazard)
+	has_breach_popup_anchor = true
+	position_breach_popup()
+	var room_name := String(hazard["room"])
+	var severity := String(hazard.get("severity", "hole")).capitalize()
+	var pressure := get_room_pressure(room_name)
+	var room_o2 := get_room_oxygen(room_name)
+	var leak := get_breach_leak_rate(hazard)
+	var stage := String(hazard.get("repair_stage", "align")).capitalize()
+	breach_title_label.text = severity + " breach - " + room_name
+	breach_status_label.text = "Stage %s | P %d%% | O2 %d%% | Leak %.1f/s | Align %d%% | Weld %d%%" % [
+		stage,
+		int(pressure),
+		int(room_o2),
+		leak,
+		int(hazard.get("align", 0.0)),
+		int(hazard.get("weld", 0.0))
+	]
+
+	var can_work := can_work_on_breach(hazard)
+	var room_isolated := is_room_isolated(room_name)
+	isolate_room_button.disabled = room_isolated
+	isolate_room_button.text = "Room Isolated" if room_isolated else "Isolate Room"
+	isolate_room_button.icon = make_atlas_icon(hull_breach_ui_texture, 0 if room_isolated else 1, 4)
+	align_patch_button.disabled = bool(hazard.get("patched", false)) or not can_work
+	align_patch_button.icon = make_atlas_icon(hull_breach_ui_texture, 0 if bool(hazard.get("patched", false)) else 1, 4)
+
+	var clamps: Array = hazard.get("clamps", [false, false, false, false])
+	for i in range(clamp_buttons.size()):
+		var button: Button = clamp_buttons[i]
+		var locked := i < clamps.size() and bool(clamps[i])
+		button.disabled = not bool(hazard.get("patched", false)) or locked or not can_work
+		var clamp_frame := 0
+		if bool(hazard.get("patched", false)):
+			clamp_frame = 1
+		if locked:
+			clamp_frame = 2
+		button.icon = make_atlas_icon(hull_breach_clamp_texture, clamp_frame, 4)
+		button.text = ("OK" if locked else "C" + str(i + 1))
+
+	weld_button.disabled = not all_breach_clamps_set(hazard) or not can_work
+	weld_button.icon = make_atlas_icon(hull_breach_ui_texture, 0 if float(hazard.get("weld", 0.0)) >= 100.0 else 3, 4)
+
+
+func position_breach_popup() -> void:
+	if breach_panel == null:
+		return
+	var view_rect := get_play_view_rect()
+	var anchor := view_rect.get_center()
+	if has_breach_popup_anchor:
+		anchor = world_to_screen(breach_popup_anchor_world)
+	var preferred := anchor + Vector2(54, -BREACH_POPUP_SIZE.y * 0.5)
+	var min_pos := view_rect.position + Vector2(8, 8)
+	var max_pos := view_rect.end - BREACH_POPUP_SIZE - Vector2(8, 8)
+	if max_pos.x < min_pos.x:
+		max_pos.x = min_pos.x
+	if max_pos.y < min_pos.y:
+		max_pos.y = min_pos.y
+	breach_panel.position = Vector2(
+		clampf(preferred.x, min_pos.x, max_pos.x),
+		clampf(preferred.y, min_pos.y, max_pos.y)
+	)
+	breach_panel.size = BREACH_POPUP_SIZE
+
+
+func get_nearby_prompt() -> String:
+	var hazard: Dictionary = find_nearest_hazard()
+	if not hazard.is_empty():
+		if hazard["type"] == "fire":
+			return "Nearby: fire - press E to extinguish"
+		if hazard["type"] == "breach":
+			if bool(hazard.get("patched", false)):
+				return "Nearby: patched breach - press E for clamps/weld"
+			return "Nearby: " + String(hazard.get("severity", "hole")) + " breach - press E to patch"
+
+	var bulkhead_index := find_nearest_bulkhead_index()
+	if bulkhead_index != -1:
+		var bulkhead: Dictionary = bulkheads[bulkhead_index]
+		return "Nearby: " + String(bulkhead["label"]) + (" sealed" if bool(bulkhead.get("closed", false)) else " open") + " bulkhead - press E"
+
+	var sys_key: String = find_nearest_system_key()
+	if sys_key == "":
+		return ""
+	var sys: Dictionary = systems[sys_key]
+	if float(sys["hp"]) < float(sys["max_hp"]):
+		return "Nearby: damaged " + String(sys["label"]) + " - press E to repair"
+	return "Nearby: " + String(sys["label"]) + " - press E to use"
+
+
+func _draw() -> void:
+	draw_rect(Rect2(Vector2.ZERO, get_viewport_rect().size), Color8(9, 12, 16))
+	draw_combat_layout_frames()
+	draw_ship()
+	draw_decorations()
+	draw_bulkheads()
+	draw_systems()
+	draw_status_bars()
+	draw_hazards()
+	draw_destination_marker()
+	draw_crew()
+	draw_remote_players()
+	draw_enemy()
+	draw_action_feedback()
+	draw_floating_events()
+	draw_toasts()
+
+
+func draw_ship() -> void:
+	for y in range(GRID_H):
+		for x in range(GRID_W):
+			var cell := Vector2i(x, y)
+			var rect := screen_rect_from_world(SHIP_OFFSET + Vector2(x * TILE_SIZE, y * TILE_SIZE), Vector2(TILE_SIZE, TILE_SIZE))
+			if ship_map[y][x] == "#":
+				var wall_frame := 1 if (x + y) % 3 != 0 else 4
+				if not draw_tile_frame(wall_frame, rect):
+					draw_rect(rect, Color8(88, 96, 105))
+					draw_rect(rect.grow(-screen_length(4.0)), Color8(51, 57, 66))
+					draw_rect(rect.grow(-screen_length(12.0)), Color8(38, 44, 52))
+			else:
+				var room_name := get_room_at_cell(cell)
+				var color: Color = room_colors.get(room_name, Color8(38, 44, 52))
+				draw_rect(rect, color)
+				if not draw_tile_frame(0, rect, Color(1.0, 1.0, 1.0, 0.72)):
+					if (x + y) % 2 == 0:
+						draw_rect(rect.grow(-screen_length(3.0)), color.lightened(0.05))
+					draw_circle(rect.position + screen_vector(Vector2(4, 4)), screen_length(1.4), Color8(18, 22, 27))
+					draw_rect(rect, Color8(23, 27, 33), false, screen_stroke(1.0))
+				if room_name != "":
+					var lowest_atmo: float = min(get_room_pressure(room_name), get_room_oxygen(room_name))
+					if lowest_atmo < 92.0:
+						var stress: float = clampf((92.0 - lowest_atmo) / 92.0, 0.0, 1.0)
+						draw_rect(rect, Color(0.95, 0.12, 0.10, stress * 0.32))
+
+	draw_rect(screen_rect_from_world(SHIP_OFFSET, Vector2(GRID_W * TILE_SIZE, GRID_H * TILE_SIZE)), Color8(155, 165, 178), false, screen_stroke(3.0))
+
+
+func draw_combat_layout_frames() -> void:
+	var ship_rect := screen_rect_from_world(SHIP_OFFSET, Vector2(GRID_W * TILE_SIZE, GRID_H * TILE_SIZE))
+	draw_rect(ship_rect.grow(screen_length(10.0)), Color8(18, 23, 29), false, screen_stroke(2.0))
+	draw_rect(ENEMY_RECT.grow(10), Color8(18, 23, 29), false, 2.0)
+	if shield_hit_flash > 0.0:
+		draw_rect(ship_rect.grow(screen_length(14.0 + shield_hit_flash * 18.0)), Color(0.35, 0.82, 1.0, shield_hit_flash * 0.7), false, screen_stroke(4.0))
+		var fx_frame := int(Time.get_ticks_msec() / 90) % 6
+		var fx_size := Vector2(64, 64) + Vector2.ONE * shield_hit_flash * 70.0
+		var fx_points := [
+			Vector2(ship_rect.position.x, ship_rect.get_center().y),
+			Vector2(ship_rect.end.x, ship_rect.get_center().y),
+			Vector2(ship_rect.get_center().x, ship_rect.position.y),
+			Vector2(ship_rect.get_center().x, ship_rect.end.y)
+		]
+		for point in fx_points:
+			draw_atlas_frame(weapon_shield_fx_texture, fx_frame, 16, Rect2(point - fx_size * 0.5, fx_size), Color(1.0, 1.0, 1.0, clampf(shield_hit_flash * 2.4, 0.0, 1.0)))
+	if hull_hit_flash > 0.0:
+		draw_rect(ship_rect.grow(screen_length(14.0 + hull_hit_flash * 10.0)), Color(1.0, 0.25, 0.18, hull_hit_flash * 0.75), false, screen_stroke(4.0))
+		draw_feedback_icon(EVENT_ICON_WARNING, ship_rect.get_center(), 34.0 + hull_hit_flash * 30.0, clampf(hull_hit_flash * 2.5, 0.0, 1.0))
+
+
+func draw_decorations() -> void:
+	draw_reactor_core(Vector2i(11, 7))
+	draw_med_bed(Vector2i(11, 12))
+	draw_console(Vector2i(11, 2), Color8(80, 190, 220))
+	draw_console(Vector2i(4, 4), Color8(230, 125, 80))
+	draw_console(Vector2i(19, 4), Color8(85, 175, 240))
+	draw_console(Vector2i(19, 9), Color8(110, 220, 170))
+	draw_console(Vector2i(19, 12), Color8(160, 170, 230))
+
+	draw_chair(Vector2i(10, 3), "up")
+	draw_chair(Vector2i(12, 3), "up")
+	draw_chair(Vector2i(3, 5), "right")
+	draw_chair(Vector2i(5, 5), "left")
+	draw_chair(Vector2i(18, 5), "right")
+	draw_chair(Vector2i(20, 5), "left")
+
+	draw_crate_stack(Vector2i(2, 11), Color8(116, 86, 54))
+	draw_crate_stack(Vector2i(5, 11), Color8(92, 104, 118))
+	draw_crate_stack(Vector2i(18, 11), Color8(72, 108, 95))
+	draw_crate_stack(Vector2i(21, 3), Color8(96, 86, 122))
+
+	draw_vent(Vector2i(2, 2))
+	draw_vent(Vector2i(5, 12))
+	draw_vent(Vector2i(14, 2))
+	draw_vent(Vector2i(18, 2))
+	draw_vent(Vector2i(21, 12))
+
+	draw_pipe_run(Vector2i(9, 8), Vector2i(14, 8), Color8(158, 116, 54))
+	draw_pipe_run(Vector2i(18, 8), Vector2i(21, 8), Color8(67, 145, 125))
+	draw_warning_stripes(Vector2i(9, 6), Vector2i(14, 6))
+
+
+func draw_bulkheads() -> void:
+	for bulkhead in bulkheads:
+		var closed := bool(bulkhead.get("closed", false))
+		var cells: Array = bulkhead["cells"]
+		for cell in cells:
+			var rect := cell_rect(cell, 8.0)
+			var frame := 6 if closed else 7
+			if not draw_atlas_frame(hull_breach_tile_texture, frame, 8, rect):
+				draw_rect(rect, Color8(88, 40, 42) if closed else Color8(42, 88, 58))
+				draw_rect(rect, Color8(230, 220, 160), false, screen_stroke(2.0))
+			var stripe_color := Color8(255, 84, 74) if closed else Color8(80, 230, 126)
+			draw_line(rect.position + screen_vector(Vector2(4, 4)), rect.end - screen_vector(Vector2(4, 4)), stripe_color, screen_stroke(2.0))
+			draw_line(Vector2(rect.position.x + screen_length(4.0), rect.end.y - screen_length(4.0)), Vector2(rect.end.x - screen_length(4.0), rect.position.y + screen_length(4.0)), stripe_color, screen_stroke(2.0))
+
+
+func cell_rect(cell: Vector2i, inset: float = 0.0) -> Rect2:
+	return screen_rect_from_world(SHIP_OFFSET + Vector2(cell.x * TILE_SIZE, cell.y * TILE_SIZE), Vector2(TILE_SIZE, TILE_SIZE)).grow(-screen_length(inset))
+
+
+func draw_cell_center(cell: Vector2i) -> Vector2:
+	return world_to_screen(cell_center(cell))
+
+
+func draw_console(cell: Vector2i, accent: Color) -> void:
+	var frame := 15
+	if accent.r > accent.b and accent.r > accent.g:
+		frame = 5
+	elif accent.b > accent.r:
+		frame = 6
+	if draw_tile_cell(frame, cell, 16.0):
+		return
+	var r := cell_rect(cell, 6.0)
+	draw_rect(r, Color8(48, 55, 62))
+	draw_rect(r, Color8(192, 204, 210), false, screen_stroke(2.0))
+	draw_rect(Rect2(r.position + screen_vector(Vector2(4, 4)), Vector2(r.size.x - screen_length(8.0), screen_length(8.0))), accent)
+	draw_rect(Rect2(r.position + screen_vector(Vector2(5, 15)), screen_vector(Vector2(5, 4))), Color8(230, 214, 93))
+	draw_rect(Rect2(r.position + screen_vector(Vector2(13, 15)), screen_vector(Vector2(5, 4))), Color8(90, 220, 120))
+
+
+func draw_reactor_core(cell: Vector2i) -> void:
+	if draw_tile_cell(13, cell, 14.0):
+		return
+	var c := draw_cell_center(cell)
+	draw_rect(cell_rect(cell, 4.0), Color8(63, 50, 39))
+	draw_circle(c, screen_length(11.0), Color8(239, 149, 55))
+	draw_circle(c, screen_length(6.0), Color8(255, 226, 110))
+	draw_line(c + screen_vector(Vector2(-12, 0)), c + screen_vector(Vector2(12, 0)), Color8(170, 108, 50), screen_stroke(3.0))
+	draw_line(c + screen_vector(Vector2(0, -12)), c + screen_vector(Vector2(0, 12)), Color8(170, 108, 50), screen_stroke(3.0))
+
+
+func draw_med_bed(cell: Vector2i) -> void:
+	if draw_tile_cell(12, cell, 14.0):
+		return
+	var r := cell_rect(cell, 5.0)
+	draw_rect(r, Color8(202, 216, 210))
+	draw_rect(Rect2(r.position + screen_vector(Vector2(3, 3)), Vector2(r.size.x - screen_length(6.0), screen_length(7.0))), Color8(94, 176, 146))
+	draw_rect(Rect2(r.position + screen_vector(Vector2(5, 14)), Vector2(r.size.x - screen_length(10.0), screen_length(5.0))), Color8(58, 75, 78))
+	draw_rect(r, Color8(235, 245, 242), false, screen_stroke(2.0))
+
+
+func draw_chair(cell: Vector2i, facing: String) -> void:
+	var r := cell_rect(cell, 8.0)
+	draw_rect(r, Color8(79, 64, 55))
+	draw_rect(r.grow(-screen_length(4.0)), Color8(116, 80, 64))
+	if facing == "up":
+		draw_rect(Rect2(r.position + screen_vector(Vector2(1, -4)), Vector2(r.size.x - screen_length(2.0), screen_length(4.0))), Color8(48, 42, 40))
+	elif facing == "left":
+		draw_rect(Rect2(r.position + screen_vector(Vector2(-4, 1)), Vector2(screen_length(4.0), r.size.y - screen_length(2.0))), Color8(48, 42, 40))
+	else:
+		draw_rect(Rect2(r.position + Vector2(r.size.x, screen_length(1.0)), Vector2(screen_length(4.0), r.size.y - screen_length(2.0))), Color8(48, 42, 40))
+
+
+func draw_crate_stack(cell: Vector2i, color: Color) -> void:
+	if draw_tile_cell(3, cell, 16.0, color.lightened(0.25)):
+		return
+	var r := cell_rect(cell, 6.0)
+	draw_rect(r, color)
+	draw_rect(r, color.darkened(0.5), false, screen_stroke(2.0))
+	draw_line(r.position + Vector2(screen_length(2.0), r.size.y * 0.5), r.position + Vector2(r.size.x - screen_length(2.0), r.size.y * 0.5), color.darkened(0.35), screen_stroke(2.0))
+	draw_line(r.position + Vector2(r.size.x * 0.5, screen_length(2.0)), r.position + Vector2(r.size.x * 0.5, r.size.y - screen_length(2.0)), color.darkened(0.35), screen_stroke(2.0))
+
+
+func draw_vent(cell: Vector2i) -> void:
+	if draw_tile_cell(2, cell, 14.0):
+		return
+	var r := cell_rect(cell, 7.0)
+	draw_rect(r, Color8(45, 52, 58))
+	draw_rect(r, Color8(120, 132, 140), false, screen_stroke(2.0))
+	for i in range(3):
+		var y := r.position.y + screen_length(6.0 + float(i) * 5.0)
+		draw_line(Vector2(r.position.x + screen_length(4.0), y), Vector2(r.position.x + r.size.x - screen_length(4.0), y), Color8(20, 24, 28), screen_stroke(2.0))
+
+
+func draw_pipe_run(start: Vector2i, end: Vector2i, color: Color) -> void:
+	for x in range(start.x, end.x + 1):
+		if not draw_tile_cell(11, Vector2i(x, start.y), 18.0, color.lightened(0.15)):
+			break
+	if tile_texture != null:
+		return
+	var a := draw_cell_center(start)
+	var b := draw_cell_center(end)
+	draw_line(a, b, color.darkened(0.45), screen_stroke(8.0))
+	draw_line(a, b, color, screen_stroke(4.0))
+	for x in range(start.x, end.x + 1):
+		draw_circle(draw_cell_center(Vector2i(x, start.y)), screen_length(3.0), color.lightened(0.2))
+
+
+func draw_warning_stripes(start: Vector2i, end: Vector2i) -> void:
+	for x in range(start.x, end.x + 1):
+		if draw_tile_cell(10, Vector2i(x, start.y), 10.0):
+			continue
+		var r := cell_rect(Vector2i(x, start.y), 8.0)
+		draw_rect(Rect2(r.position + Vector2(0, r.size.y - screen_length(5.0)), Vector2(r.size.x, screen_length(5.0))), Color8(175, 135, 42))
+		draw_line(r.position + Vector2(screen_length(2.0), r.size.y - screen_length(1.0)), r.position + Vector2(screen_length(10.0), r.size.y - screen_length(5.0)), Color8(28, 28, 24), screen_stroke(2.0))
+
+
+func draw_systems() -> void:
+	for key in system_order:
+		var sys: Dictionary = systems[key]
+		var center := draw_cell_center(sys["grid"])
+		var rect := cell_rect(sys["grid"], 18.0)
+		var color := Color8(88, 166, 196)
+		if sys["hp"] <= 0.0:
+			color = Color8(185, 48, 48)
+		elif sys["hp"] < sys["max_hp"]:
+			color = Color8(207, 146, 57)
+		elif power_alloc.has(key) and get_effective_power(key) <= 0:
+			color = Color8(78, 86, 98)
+		var modulate := Color.WHITE
+		if sys["hp"] <= 0.0:
+			modulate = Color(1.0, 0.36, 0.36)
+		elif power_alloc.has(key) and get_effective_power(key) <= 0:
+			modulate = Color(0.55, 0.58, 0.62)
+		if not draw_atlas_frame(system_texture, system_frame(key), 7, rect, modulate):
+			draw_rect(rect, color)
+			draw_rect(rect, Color8(235, 241, 246), false, screen_stroke(2.0))
+		if float(sys["hp"]) < float(sys["max_hp"]):
+			var damage_rect := rect.grow(-screen_length(7.0))
+			if not draw_atlas_frame(system_damage_texture, 0, 7, damage_rect, Color(1.0, 1.0, 1.0, 0.92)):
+				draw_atlas_frame(hazard_texture, 3, 4, damage_rect, Color(1.0, 1.0, 1.0, 0.88))
+			draw_feedback_icon(EVENT_ICON_DAMAGE, rect.position + Vector2(rect.size.x - screen_length(9.0), screen_length(9.0)), max(15.0, screen_length(18.0)), 0.95)
+		if system_flash_timers.has(key):
+			var flash_alpha := clampf(float(system_flash_timers[key]) / SYSTEM_FLASH_DURATION, 0.0, 1.0)
+			draw_rect(rect.grow(screen_length(5.0)), Color(1.0, 0.08, 0.04, 0.44 * flash_alpha), false, screen_stroke(6.0))
+			draw_rect(rect, Color(1.0, 0.12, 0.08, 0.20 * flash_alpha))
+		if key == "weapons":
+			draw_small_bar(center + screen_vector(Vector2(-16, 18)), weapon_charge / 100.0, Color8(246, 156, 64))
+		elif key == "shields":
+			draw_small_bar(center + screen_vector(Vector2(-16, 18)), shield_points / shield_max, Color8(88, 188, 255))
+
+	draw_player_weapon_muzzle()
+
+
+func get_player_weapon_muzzle() -> Vector2:
+	return world_to_screen(SHIP_OFFSET + Vector2(GRID_W * TILE_SIZE + 18, 5 * TILE_SIZE + TILE_SIZE * 0.5))
+
+
+func draw_player_weapon_muzzle() -> void:
+	var muzzle := get_player_weapon_muzzle()
+	var base := Rect2(muzzle + screen_vector(Vector2(-24, -10)), screen_vector(Vector2(24, 20)))
+	draw_rect(base, Color8(45, 51, 58))
+	draw_rect(base, Color8(156, 166, 174), false, screen_stroke(2.0))
+	draw_rect(Rect2(muzzle + screen_vector(Vector2(-6, -5)), screen_vector(Vector2(18, 10))), Color8(92, 108, 122))
+	draw_rect(Rect2(muzzle + screen_vector(Vector2(8, -3)), screen_vector(Vector2(10, 6))), Color8(246, 156, 64))
+
+
+func draw_status_bars() -> void:
+	var base := Vector2(SHIP_OFFSET.x, 24)
+	var meter_width := 330.0
+	var meter_gap := 28.0
+	draw_atlas_frame(hud_widget_texture, 0, 16, Rect2(base + Vector2(-2, -9), Vector2(24, 24)))
+	draw_atlas_frame(hud_widget_texture, 1, 16, Rect2(base + Vector2(meter_width + meter_gap - 2, -9), Vector2(24, 24)))
+	draw_atlas_frame(hud_widget_texture, 2, 16, Rect2(base + Vector2((meter_width + meter_gap) * 2.0 - 2, -9), Vector2(24, 24)))
+	draw_labeled_meter(Rect2(base, Vector2(meter_width, 14)), ship_hull / 100.0, Color8(220, 82, 70), "Hull")
+	draw_labeled_meter(Rect2(base + Vector2(meter_width + meter_gap, 0), Vector2(meter_width, 14)), shield_points / shield_max, Color8(82, 177, 255), "Shield")
+	draw_labeled_meter(Rect2(base + Vector2((meter_width + meter_gap) * 2.0, 0), Vector2(meter_width, 14)), weapon_charge / 100.0, Color8(246, 156, 64), "Weapon")
+
+
+func draw_labeled_meter(rect: Rect2, ratio: float, color: Color, _label: String) -> void:
+	draw_rect(rect.grow(3), Color8(20, 24, 29))
+	draw_rect(rect, Color8(47, 52, 60))
+	draw_rect(Rect2(rect.position, Vector2(rect.size.x * clampf(ratio, 0.0, 1.0), rect.size.y)), color)
+	draw_rect(rect, Color8(166, 176, 187), false, 1.5)
+
+
+func draw_small_bar(pos: Vector2, ratio: float, color: Color) -> void:
+	var r := Rect2(pos, screen_vector(Vector2(32, 4)))
+	draw_rect(r, Color8(31, 35, 40))
+	draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(ratio, 0.0, 1.0), r.size.y)), color)
+	draw_rect(r, Color8(180, 190, 198), false, screen_stroke(1.0))
+
+
+func draw_destination_marker() -> void:
+	if not has_destination:
+		return
+	var draw_pos := world_to_screen(selected_destination)
+	var target_rect := Rect2(draw_pos - screen_vector(Vector2(22, 22)), screen_vector(Vector2(44, 44)))
+	if draw_atlas_frame(hazard_texture, 2, 4, target_rect):
+		return
+	draw_arc(draw_pos, screen_length(12.0), 0.0, TAU, 24, Color8(255, 235, 125), screen_stroke(2.0))
+	draw_line(draw_pos + screen_vector(Vector2(-7, 0)), draw_pos + screen_vector(Vector2(7, 0)), Color8(255, 235, 125), screen_stroke(1.5))
+	draw_line(draw_pos + screen_vector(Vector2(0, -7)), draw_pos + screen_vector(Vector2(0, 7)), Color8(255, 235, 125), screen_stroke(1.5))
+
+
+func get_breach_draw_frame(hazard: Dictionary) -> int:
+	if float(hazard.get("weld", 0.0)) > 0.0:
+		return 4
+	if all_breach_clamps_set(hazard):
+		return 3
+	if bool(hazard.get("patched", false)):
+		return 2
+	if active_breach_id == int(hazard["id"]):
+		return 1
+	return 0
+
+
+func get_breach_tile_frame(hazard: Dictionary) -> int:
+	if bool(hazard.get("patched", false)):
+		return 4
+	var severity := String(hazard.get("severity", "hole"))
+	if severity == "crack":
+		return 1
+	if severity == "rupture":
+		return 3
+	return 2
+
+
+func draw_breach_clamps(hazard: Dictionary, center: Vector2) -> void:
+	var clamps: Array = hazard.get("clamps", [false, false, false, false])
+	var offsets := [Vector2(-31, -31), Vector2(31, -31), Vector2(-31, 31), Vector2(31, 31)]
+	for i in range(4):
+		var locked := i < clamps.size() and bool(clamps[i])
+		var frame := 0
+		if bool(hazard.get("patched", false)):
+			frame = 1
+		if locked:
+			frame = 2
+		var size := screen_vector(Vector2(28, 28))
+		var pos := center + screen_vector(offsets[i]) - size * 0.5
+		draw_atlas_frame(hull_breach_clamp_texture, frame, 4, Rect2(pos, size))
+		if locked:
+			draw_feedback_icon(EVENT_ICON_LOCK, pos + size * 0.5 + screen_vector(Vector2(14, -14)), max(14.0, screen_length(18.0)), 0.95)
+
+
+func get_room_screen_rect(room_name: String) -> Rect2:
+	for room in rooms:
+		if String(room["name"]) != room_name:
+			continue
+		var rect: Rect2i = room["rect"]
+		return screen_rect_from_world(
+			SHIP_OFFSET + Vector2(rect.position.x * TILE_SIZE, rect.position.y * TILE_SIZE),
+			Vector2(rect.size.x * TILE_SIZE, rect.size.y * TILE_SIZE)
+		)
+	return Rect2()
+
+
+func draw_room_alert_border(room_name: String, color: Color, pulse: float = 0.0) -> void:
+	var room_rect := get_room_screen_rect(room_name)
+	if room_rect.size == Vector2.ZERO:
+		return
+	var alpha := clampf(0.44 + pulse * 0.34, 0.18, 0.88)
+	var alert_frame := 1 if color.r > color.b else 0
+	draw_atlas_frame_sized(room_alert_texture, alert_frame, 4, room_rect, 64.0, Color(1.0, 1.0, 1.0, alpha * 0.45))
+	draw_rect(room_rect.grow(screen_length(4.0)), Color(color.r, color.g, color.b, alpha), false, screen_stroke(5.0))
+	draw_rect(room_rect.grow(screen_length(10.0)), Color(color.r, color.g, color.b, alpha * 0.28), false, screen_stroke(3.0))
+
+
+func draw_hazards() -> void:
+	for hazard in hazards:
+		var center := world_to_screen(hazard_world_position(hazard))
+		if hazard["type"] == "fire":
+			var pulse := 0.5 + sin(float(Time.get_ticks_msec()) / 110.0) * 0.5
+			draw_room_alert_border(String(hazard.get("room", "")), Color8(255, 94, 40), pulse)
+			var fire_rect := Rect2(center - screen_vector(Vector2(24, 24)), screen_vector(Vector2(48, 48)))
+			var fire_frame := int(Time.get_ticks_msec() / 110) % 12
+			if not draw_atlas_frame(fire_texture, fire_frame, 12, fire_rect):
+				draw_atlas_frame(hazard_texture, 0, 4, fire_rect)
+			var smoke_frame := 8 + int(Time.get_ticks_msec() / 180) % 4
+			var smoke_size := screen_vector(Vector2(58, 58))
+			draw_atlas_frame(fire_texture, smoke_frame, 12, Rect2(center + screen_vector(Vector2(4, -16)) - smoke_size * 0.5, smoke_size), Color(1.0, 1.0, 1.0, 0.5))
+			draw_circle(center, screen_length(13.0), Color8(255, 92, 32))
+			draw_circle(center + screen_vector(Vector2(3, -3)), screen_length(7.0), Color8(255, 204, 72))
+		elif hazard["type"] == "breach":
+			var blink := 0.5 + sin(float(Time.get_ticks_msec()) / 90.0) * 0.5
+			draw_room_alert_border(String(hazard.get("room", "")), Color8(255, 62, 52), blink)
+			var color := Color8(106, 208, 255) if not hazard["sealed"] else Color8(231, 209, 82)
+			var tile_size := screen_vector(Vector2(62, 62))
+			var tile_rect := Rect2(center - tile_size * 0.5, tile_size)
+			draw_atlas_frame(hull_breach_tile_texture, get_breach_tile_frame(hazard), 8, tile_rect)
+			var breach_size := screen_vector(Vector2(76, 76))
+			var breach_rect := Rect2(center - breach_size * 0.5, breach_size)
+			var breach_frame := get_breach_draw_frame(hazard)
+			if draw_atlas_frame_sized(hull_breach_state_texture, breach_frame, 6, breach_rect, HULL_BREACH_SOURCE_SIZE):
+				draw_breach_clamps(hazard, center)
+				if not bool(hazard["sealed"]):
+					var fx_size := screen_vector(Vector2(44, 44))
+					var fx_frame := int(Time.get_ticks_msec() / 160) % 2
+					draw_atlas_frame(hull_breach_fx_texture, fx_frame, 8, Rect2(center - fx_size * 0.5, fx_size), Color(1.0, 1.0, 1.0, 0.82))
+				if active_breach_id == int(hazard["id"]):
+					var spark_size := screen_vector(Vector2(36, 36))
+					var spark_frame := 4 + int(Time.get_ticks_msec() / 120) % 2
+					draw_atlas_frame(hull_breach_fx_texture, spark_frame, 8, Rect2(center + screen_vector(Vector2(12, 8)) - spark_size * 0.5, spark_size))
+				continue
+			draw_rect(Rect2(center - screen_vector(Vector2(13, 13)), screen_vector(Vector2(26, 26))), color, false, screen_stroke(4.0))
+			draw_line(center + screen_vector(Vector2(-10, 0)), center + screen_vector(Vector2(10, 0)), color, screen_stroke(2.0))
+			draw_line(center + screen_vector(Vector2(0, -10)), center + screen_vector(Vector2(0, 10)), color, screen_stroke(2.0))
+
+
+func draw_crew() -> void:
+	for i in range(crew.size()):
+		var member: Dictionary = crew[i]
+		var pos: Vector2 = world_to_screen(Vector2(member["pos"]))
+		draw_ss14_style_character(pos, member["down"])
+		if i == active_crew:
+			draw_arc(pos, screen_length(17.0), 0.0, TAU, 36, Color8(255, 255, 255), screen_stroke(2.5))
+		if member["down"]:
+			draw_line(pos + screen_vector(Vector2(-8, -8)), pos + screen_vector(Vector2(8, 8)), Color8(255, 80, 80), screen_stroke(2.0))
+			draw_line(pos + screen_vector(Vector2(-8, 8)), pos + screen_vector(Vector2(8, -8)), Color8(255, 80, 80), screen_stroke(2.0))
+
+
+func draw_remote_players() -> void:
+	for player_id in remote_players.keys():
+		var player: Dictionary = remote_players[player_id]
+		var pos := world_to_screen(Vector2(player["pos"]))
+		var size := screen_vector(Vector2(50, 50))
+		var rect := Rect2(pos - size * 0.5, size)
+		if not draw_atlas_frame(crew_texture, 0, 4, rect, Color(0.45, 0.82, 1.0, 0.82)):
+			draw_circle(pos, screen_length(13.0), Color(0.25, 0.65, 1.0, 0.82))
+		draw_arc(pos, screen_length(22.0), 0.0, TAU, 36, Color8(96, 202, 255), screen_stroke(2.5))
+		draw_feedback_text(String(player_id), pos + screen_vector(Vector2(0, -38)), 13, Color8(130, 218, 255), 80.0)
+
+
+func draw_ss14_style_character(pos: Vector2, down: bool) -> void:
+	if crew_texture != null:
+		var frame := 0
+		if not down and (not move_path.is_empty() or movement_input_active()):
+			frame = int(Time.get_ticks_msec() / 120) % 8
+		var size := screen_vector(Vector2(56, 56))
+		var rect := Rect2(pos - size * 0.5, size)
+		var modulate := Color(0.62, 0.62, 0.66) if down else Color.WHITE
+		draw_atlas_frame(crew_texture, frame, 4, rect, modulate)
+		return
+
+	var suit := Color8(226, 151, 62)
+	var dark := Color8(41, 46, 52)
+	var skin := Color8(231, 180, 138)
+	var hair := Color8(54, 38, 29)
+	if down:
+		suit = Color8(88, 88, 92)
+		skin = Color8(120, 115, 112)
+		hair = Color8(58, 58, 62)
+
+	draw_circle(pos + screen_vector(Vector2(0, 8)), screen_length(11.0), Color(0, 0, 0, 0.28))
+	draw_rect(Rect2(pos + screen_vector(Vector2(-7, 2)), screen_vector(Vector2(5, 10))), dark)
+	draw_rect(Rect2(pos + screen_vector(Vector2(2, 2)), screen_vector(Vector2(5, 10))), dark)
+	draw_rect(Rect2(pos + screen_vector(Vector2(-8, 10)), screen_vector(Vector2(7, 4))), Color8(26, 28, 31))
+	draw_rect(Rect2(pos + screen_vector(Vector2(1, 10)), screen_vector(Vector2(7, 4))), Color8(26, 28, 31))
+
+	draw_rect(Rect2(pos + screen_vector(Vector2(-8, -9)), screen_vector(Vector2(16, 16))), suit)
+	draw_rect(Rect2(pos + screen_vector(Vector2(-6, -7)), screen_vector(Vector2(12, 5))), Color8(244, 190, 88))
+	draw_rect(Rect2(pos + screen_vector(Vector2(-2, -8)), screen_vector(Vector2(4, 15))), Color8(52, 60, 68))
+	draw_rect(Rect2(pos + screen_vector(Vector2(-12, -7)), screen_vector(Vector2(4, 13))), Color8(198, 114, 52))
+	draw_rect(Rect2(pos + screen_vector(Vector2(8, -7)), screen_vector(Vector2(4, 13))), Color8(198, 114, 52))
+	draw_rect(Rect2(pos + screen_vector(Vector2(-13, 3)), screen_vector(Vector2(5, 4))), skin)
+	draw_rect(Rect2(pos + screen_vector(Vector2(8, 3)), screen_vector(Vector2(5, 4))), skin)
+
+	draw_circle(pos + screen_vector(Vector2(0, -15)), screen_length(8.0), skin)
+	draw_rect(Rect2(pos + screen_vector(Vector2(-7, -21)), screen_vector(Vector2(14, 7))), hair)
+	draw_rect(Rect2(pos + screen_vector(Vector2(-5, -17)), screen_vector(Vector2(3, 3))), Color8(18, 22, 25))
+	draw_rect(Rect2(pos + screen_vector(Vector2(3, -17)), screen_vector(Vector2(3, 3))), Color8(18, 22, 25))
+	draw_rect(Rect2(pos + screen_vector(Vector2(-2, -12)), screen_vector(Vector2(4, 2))), Color8(132, 72, 60))
+	draw_rect(Rect2(pos + screen_vector(Vector2(7, -4)), screen_vector(Vector2(4, 10))), Color8(78, 86, 94))
+
+
+func get_system_world_position(sys_key: String) -> Vector2:
+	if not systems.has(sys_key):
+		return get_ship_world_rect().get_center()
+	return cell_center(systems[sys_key]["grid"])
+
+
+func draw_action_feedback() -> void:
+	if reactor_boost_timer > 0.0 and systems.has("reactor"):
+		var reactor_center := draw_cell_center(systems["reactor"]["grid"])
+		var pulse := 0.5 + sin(float(Time.get_ticks_msec()) / 160.0) * 0.5
+		draw_circle(reactor_center, screen_length(36.0 + pulse * 12.0), Color(0.2, 0.92, 0.72, 0.16 + pulse * 0.16))
+		draw_circle(reactor_center, screen_length(24.0 + pulse * 8.0), Color(0.23, 0.58, 1.0, 0.13 + pulse * 0.16))
+		draw_feedback_icon(EVENT_ICON_REACTOR, reactor_center + screen_vector(Vector2(-34, -46)), max(22.0, screen_length(24.0)), 0.95)
+		draw_feedback_text("+1 ENERGY " + format_seconds(reactor_boost_timer), reactor_center + screen_vector(Vector2(18, -60)), 18, Color8(120, 242, 225), 190.0)
+
+	if not current_task.is_empty() and active_crew < crew.size():
+		var member: Dictionary = crew[active_crew]
+		var ratio := clampf(float(current_task["progress"]) / max(0.001, float(current_task["duration"])), 0.0, 1.0)
+		var actor_pos := world_to_screen(Vector2(member["pos"]))
+		var target_pos := world_to_screen(Vector2(current_task["target_pos"]))
+		var pct := str(int(ratio * 100.0)) + "%"
+		draw_feedback_text(String(current_task["label"]) + " " + pct, actor_pos + screen_vector(Vector2(0, -66)), 17, Color8(242, 248, 255), 230.0)
+		var progress_size := Vector2(max(54.0, screen_length(54.0)), max(54.0, screen_length(54.0)))
+		var progress_frame := clampi(int(round(ratio * 7.0)), 0, 7)
+		draw_atlas_frame_sized(action_progress_texture, progress_frame, 8, Rect2(target_pos - progress_size * 0.5, progress_size), 64.0, Color(1.0, 1.0, 1.0, 0.94))
+		draw_progress_bar(target_pos + screen_vector(Vector2(0, -52)), ratio, max(88.0, screen_length(82.0)), Color8(98, 215, 255))
+		draw_arc(target_pos, max(24.0, screen_length(24.0)), -PI * 0.5, -PI * 0.5 + TAU * ratio, 48, Color8(98, 215, 255), max(2.0, screen_stroke(3.0)))
+
+	if active_breach_id != -1:
+		var hazard := get_active_breach()
+		if not hazard.is_empty():
+			var center := world_to_screen(hazard_world_position(hazard))
+			var stage := String(hazard.get("repair_stage", "align"))
+			var label := ""
+			var ratio := 0.0
+			if stage == "align":
+				ratio = clampf(float(hazard.get("align", 0.0)) / 100.0, 0.0, 1.0)
+				label = "PATCH " + str(int(ratio * 100.0)) + "%"
+			elif stage == "clamps":
+				var locked := 0
+				var clamps: Array = hazard.get("clamps", [])
+				for clamp_set in clamps:
+					if bool(clamp_set):
+						locked += 1
+				ratio = float(locked) / 4.0
+				label = "CLAMPS " + str(locked) + "/4"
+			else:
+				ratio = clampf(float(hazard.get("weld", 0.0)) / 100.0, 0.0, 1.0)
+				label = "WELDING " + str(int(ratio * 100.0)) + "%"
+			if all_breach_clamps_set(hazard) and float(hazard.get("weld", 0.0)) <= 0.0:
+				label = "READY TO WELD"
+			var breach_progress_size := Vector2(max(58.0, screen_length(58.0)), max(58.0, screen_length(58.0)))
+			var breach_progress_frame := clampi(int(round(ratio * 7.0)), 0, 7)
+			draw_atlas_frame_sized(action_progress_texture, breach_progress_frame, 8, Rect2(center - breach_progress_size * 0.5, breach_progress_size), 64.0, Color(1.0, 1.0, 1.0, 0.9))
+			draw_feedback_text(label, center + screen_vector(Vector2(0, -74)), 17, Color8(255, 231, 142), 210.0)
+			draw_progress_bar(center + screen_vector(Vector2(0, -52)), ratio, max(92.0, screen_length(92.0)), Color8(255, 204, 82))
+
+
+func draw_floating_events() -> void:
+	for event in floating_events:
+		var timer: float = float(event["timer"])
+		var duration: float = maxf(0.001, float(event["duration"]))
+		var age: float = duration - timer
+		var alpha: float = clampf(minf(timer / 0.42, 1.0), 0.0, 1.0)
+		var pos := Vector2(event["pos"])
+		if bool(event.get("world", false)):
+			pos = world_to_screen(pos)
+		pos += Vector2(0.0, -24.0 - age * 34.0)
+		var color: Color = event["color"]
+		color.a *= alpha
+		var icon_frame := int(event.get("icon", -1))
+		if icon_frame >= 0:
+			draw_feedback_icon(icon_frame, pos + Vector2(-54.0, -3.0), 25.0, alpha)
+		draw_feedback_text(String(event["text"]), pos, 18, color, 230.0)
+
+
+func get_toast_frame(icon_frame: int) -> int:
+	if icon_frame == EVENT_ICON_WARNING or icon_frame == EVENT_ICON_DAMAGE or icon_frame == EVENT_ICON_ENEMY:
+		return 1
+	if icon_frame == EVENT_ICON_CHECK:
+		return 2
+	if icon_frame == EVENT_ICON_SHIELD or icon_frame == EVENT_ICON_REACTOR:
+		return 3
+	return 0
+
+
+func draw_toasts() -> void:
+	if toast_events.is_empty():
+		return
+	var view_rect := get_play_view_rect()
+	var toast_width: float = minf(420.0, view_rect.size.x - 48.0)
+	for i in range(toast_events.size()):
+		var event: Dictionary = toast_events[i]
+		var timer: float = float(event["timer"])
+		var alpha: float = clampf(minf(timer / 0.38, 1.0), 0.0, 1.0)
+		var icon_frame := int(event.get("icon", -1))
+		var rect := Rect2(
+			Vector2(view_rect.get_center().x - toast_width * 0.5, view_rect.position.y + 16.0 + float(i) * 46.0),
+			Vector2(toast_width, 40.0)
+		)
+		if not draw_toast_panel(get_toast_frame(icon_frame), rect, alpha):
+			draw_rect(rect, Color(0.06, 0.07, 0.09, 0.82 * alpha))
+			draw_rect(rect, Color(0.55, 0.65, 0.72, alpha), false, 1.0)
+		if icon_frame >= 0:
+			draw_feedback_icon(icon_frame, rect.position + Vector2(26, 20), 24.0, alpha)
+		var color: Color = event["color"]
+		color.a *= alpha
+		draw_feedback_text(String(event["text"]), rect.get_center() + Vector2(10, -7), 18, color, toast_width - 78.0)
+
+
+func get_enemy_sprite_rect() -> Rect2:
+	var bounds: Rect2 = Rect2(ENEMY_RECT.position + Vector2(30, 44), Vector2(ENEMY_RECT.size.x - 60, ENEMY_RECT.size.y - 92))
+	var source_size := Vector2(256.0, 160.0)
+	var scale: float = min(bounds.size.x / source_size.x, bounds.size.y / source_size.y)
+	var size: Vector2 = source_size * scale
+	return Rect2(bounds.position + (bounds.size - size) * 0.5, size)
+
+
+func draw_enemy() -> void:
+	var r := ENEMY_RECT
+	draw_rect(r, Color8(24, 27, 34))
+	draw_rect(r, Color8(114, 124, 138), false, 2.0)
+	for i in range(18):
+		var sx: float = r.position.x + 26.0 + float((i * 73) % int(r.size.x - 52.0))
+		var sy: float = r.position.y + 26.0 + float((i * 41) % int(r.size.y - 90.0))
+		draw_circle(Vector2(sx, sy), 1.2, Color8(58, 70, 88))
+
+	if not enemy_active and game_phase != "reward":
+		var scan_y := r.position.y + 72.0 + float(Time.get_ticks_msec() % 1800) / 1800.0 * (r.size.y - 140.0)
+		draw_line(Vector2(r.position.x + 38.0, scan_y), Vector2(r.end.x - 38.0, scan_y), Color8(70, 138, 170), 2.0)
+		draw_rect(Rect2(r.position + Vector2(76, 82), Vector2(r.size.x - 152, r.size.y - 154)), Color8(35, 42, 52), false, 1.0)
+		draw_circle(r.get_center(), 28.0, Color8(46, 72, 88))
+		draw_arc(r.get_center(), 46.0, 0.0, TAU, 48, Color8(65, 113, 135), 2.0)
+		draw_line(r.get_center() + Vector2(-54, 0), r.get_center() + Vector2(54, 0), Color8(65, 113, 135), 1.0)
+		draw_line(r.get_center() + Vector2(0, -54), r.get_center() + Vector2(0, 54), Color8(65, 113, 135), 1.0)
+		return
+
+	var sprite_rect := get_enemy_sprite_rect()
+	if enemy_texture != null:
+		var modulate := Color.WHITE
+		if game_phase == "reward":
+			modulate = Color(0.55, 0.55, 0.58)
+		if weapon_fire_flash > 0.0:
+			modulate = Color(1.0, 0.72, 0.68)
+		draw_texture_rect(enemy_texture, sprite_rect, false, modulate)
+	else:
+		var body := Rect2(r.position + Vector2(r.size.x * 0.17, r.size.y * 0.35), Vector2(r.size.x * 0.54, r.size.y * 0.22))
+		draw_rect(body, Color8(142, 78, 68) if weapon_fire_flash > 0.0 else Color8(95, 64, 62))
+		draw_rect(body.grow(-10), Color8(111, 73, 68))
+		draw_polygon(
+			PackedVector2Array([
+				body.position + Vector2(body.size.x, -body.size.y * 0.12),
+				body.position + Vector2(body.size.x + r.size.x * 0.18, body.size.y * 0.5),
+				body.position + Vector2(body.size.x, body.size.y * 1.12)
+			]),
+			PackedColorArray([Color8(126, 78, 70), Color8(126, 78, 70), Color8(126, 78, 70)])
+		)
+	if weapon_fire_flash > 0.0:
+		var hit_point := sprite_rect.position + Vector2(sprite_rect.size.x * 0.72, sprite_rect.size.y * 0.52)
+		draw_line(get_player_weapon_muzzle(), hit_point, Color(1.0, 0.66, 0.28, weapon_fire_flash * 3.0), 4.0)
+		draw_circle(hit_point, 18.0 + weapon_fire_flash * 24.0, Color(1.0, 0.45, 0.25, weapon_fire_flash))
+
+	var bar_bg := Rect2(r.position + Vector2(28, r.size.y - 34), Vector2(r.size.x - 56, 14))
+	draw_rect(bar_bg, Color8(42, 45, 52))
+	var ratio := enemy_hull / enemy_hull_max
+	draw_rect(Rect2(bar_bg.position, Vector2(bar_bg.size.x * ratio, bar_bg.size.y)), Color8(218, 84, 74))
+	draw_rect(bar_bg, Color8(150, 160, 170), false, 1.0)
+
+
+func run_smoke_checks() -> Dictionary:
+	var old_audio_enabled := audio_enabled
+	audio_enabled = false
+	var failures := []
+	var texture_checks := {
+		"tiles_ship_32.png": tile_texture,
+		"systems_ship_32.png": system_texture,
+		"hazards_32.png": hazard_texture,
+		"hull_breach_states_64.png": hull_breach_state_texture,
+		"hull_breach_fx_32.png": hull_breach_fx_texture,
+		"hull_breach_tiles_32.png": hull_breach_tile_texture,
+		"hull_breach_clamps_32.png": hull_breach_clamp_texture,
+		"hull_breach_ui_32.png": hull_breach_ui_texture,
+		"crew_engineer_32.png": crew_texture,
+		"enemy_raider_256x160.png": enemy_texture,
+		"event_feedback_icons_32.png": event_feedback_texture,
+		"toast_panels_160x40.png": toast_panel_texture,
+		"hud_widgets_32.png": hud_widget_texture,
+		"action_progress_ui.png": action_progress_texture,
+		"debug_log_ui.png": debug_log_texture,
+		"weapon_shield_fx_32.png": weapon_shield_fx_texture,
+		"fire_set_32.png": fire_texture,
+		"system_damage_32.png": system_damage_texture,
+		"room_alert_overlays_64.png": room_alert_texture
+	}
+	for texture_name in texture_checks.keys():
+		if texture_checks[texture_name] == null:
+			failures.append("Missing graphic texture: " + String(texture_name))
+	for music_key in ["peace", "battle", "win"]:
+		if not music_tracks.has(music_key):
+			failures.append("Missing music track: " + music_key)
+		else:
+			var track: AudioStreamWAV = music_tracks[music_key]
+			if track.loop_end <= 0:
+				failures.append("Music track has no loop end: " + music_key)
+	for sound_key in SFX_PATHS.keys():
+		if not sound_players.has(sound_key):
+			failures.append("Missing SFX player: " + String(sound_key))
+	if music_player == null or music_player.stream == null:
+		failures.append("Music player did not start.")
+	elif current_music_key != "peace":
+		failures.append("Standby should start peace music, not " + current_music_key + ".")
+	if music_volume_percent != 10:
+		failures.append("Music should default to 10%.")
+	if sfx_volume_percent != 10:
+		failures.append("SFX should default to 10%.")
+	if sfx_volume_slider == null or sfx_volume_label == null or sfx_mute_button == null:
+		failures.append("SFX volume controls are missing.")
+	elif not String(sfx_volume_label.text).contains("10%"):
+		failures.append("SFX volume label does not show the 10% default.")
+	if not sound_players.is_empty():
+		var expected_sfx_db := linear_to_db(0.1)
+		var first_sfx: AudioStreamPlayer = sound_players.values()[0]
+		if absf(first_sfx.volume_db - expected_sfx_db) > 0.01:
+			failures.append("SFX player volume is not set to the 10% default.")
+	if multiplayer_socket != null or multiplayer_enabled or multiplayer_connected:
+		failures.append("Multiplayer should start disconnected.")
+	if multiplayer_url != MULTIPLAYER_DEFAULT_URL:
+		failures.append("Multiplayer URL does not use the local default.")
+	if multiplayer_url_edit == null or multiplayer_connect_button == null or multiplayer_status_label == null:
+		failures.append("Multiplayer controls are missing.")
+	else:
+		if multiplayer_url_edit.text != MULTIPLAYER_DEFAULT_URL:
+			failures.append("Multiplayer URL field does not show the local WebSocket default.")
+		if multiplayer_connect_button.text != "Connect":
+			failures.append("Multiplayer button should start as Connect.")
+	handle_multiplayer_message({
+		"type": "welcome",
+		"id": "local_test",
+		"players": [{"id": "peer_test", "x": 320.0, "y": 420.0}]
+	})
+	if multiplayer_client_id != "local_test" or not remote_players.has("peer_test"):
+		failures.append("Multiplayer welcome did not create a remote player.")
+	handle_multiplayer_message({"type": "position", "id": "peer_test", "x": 360.0, "y": 460.0})
+	var remote_peer: Dictionary = remote_players.get("peer_test", {})
+	if remote_peer.is_empty() or Vector2(remote_peer["pos"]).distance_to(Vector2(360.0, 460.0)) > 0.01:
+		failures.append("Multiplayer position update did not move the remote player.")
+	handle_multiplayer_message({"type": "player_left", "id": "peer_test"})
+	if remote_players.has("peer_test"):
+		failures.append("Multiplayer player_left did not remove the remote player.")
+	multiplayer_client_id = ""
+	multiplayer_status = "MP offline"
+	remote_players.clear()
+	update_multiplayer_ui()
+	if game_paused or pause_overlay.visible or log_label.visible:
+		failures.append("Pause debug log should start hidden.")
+	toggle_pause()
+	if not game_paused or not pause_overlay.visible or not log_label.visible:
+		failures.append("Pause overlay did not show the debug log.")
+	var paused_timer_before: float = enemy_fire_timer
+	_process(1.0)
+	if absf(enemy_fire_timer - paused_timer_before) > 0.001:
+		failures.append("Game timers advanced while paused.")
+	toggle_pause()
+	if game_paused or pause_overlay.visible or log_label.visible:
+		failures.append("Pause overlay did not hide after resume.")
+	show_world_event("TEST", cell_center(Vector2i(4, 4)), Color.WHITE, EVENT_ICON_CHECK, 0.2)
+	show_toast("TEST TOAST", Color.WHITE, EVENT_ICON_WARNING, 0.2)
+	flash_system("weapons", 0.2)
+	if floating_events.is_empty() or toast_events.is_empty() or not system_flash_timers.has("weapons"):
+		failures.append("Feedback queues did not capture events.")
+	update_feedback_timers(0.3)
+	if not floating_events.is_empty() or not toast_events.is_empty() or system_flash_timers.has("weapons"):
+		failures.append("Feedback queues did not expire.")
+	if TILE_SIZE != 100:
+		failures.append("Tile size is not 100.")
+	if game_phase != "standby":
+		failures.append("Prototype should start in standby, not immediate combat.")
+	if enemy_active:
+		failures.append("Enemy should not be active on startup.")
+	toggle_map_view()
+	var map_scale := get_view_scale()
+	var view_rect := get_play_view_rect()
+	var ship_screen_rect := screen_rect_from_world(SHIP_OFFSET, Vector2(GRID_W * TILE_SIZE, GRID_H * TILE_SIZE))
+	if not map_view_active:
+		failures.append("Map view did not activate.")
+	if map_scale >= 1.0:
+		failures.append("Map view is not zoomed out.")
+	if ship_screen_rect.position.x < view_rect.position.x - 0.1 or ship_screen_rect.position.y < view_rect.position.y - 0.1:
+		failures.append("Map view places ship outside the visible top-left bounds.")
+	if ship_screen_rect.end.x > view_rect.end.x + 0.1 or ship_screen_rect.end.y > view_rect.end.y + 0.1:
+		failures.append("Map view does not fit the whole ship.")
+	for i in range(room_world_labels.size()):
+		var room_label: Label = room_world_labels[i]
+		var room_name := String(rooms[i]["name"]).to_upper()
+		if not String(room_label.text).begins_with(room_name):
+			failures.append("Map room label does not start with uppercase room name: " + room_name)
+		if room_label.horizontal_alignment != HORIZONTAL_ALIGNMENT_CENTER:
+			failures.append("Map room label is not centered: " + room_name)
+		if not String(room_label.text).contains("P") or not String(room_label.text).contains("O"):
+			failures.append("Map room label does not show atmosphere: " + room_name)
+	queued_action.clear()
+	move_path.clear()
+	has_destination = false
+	handle_left_click(world_to_screen(cell_center(Vector2i(4, 4))))
+	if not queued_action.is_empty() or not move_path.is_empty() or has_destination:
+		failures.append("Map view accepted a click interaction.")
+	toggle_map_view()
+	if rooms.size() != 5:
+		failures.append("Expected 5 rooms.")
+	if crew.size() != 1:
+		failures.append("Expected 1 crew member.")
+	for key in ["reactor", "weapons", "shields", "life_support", "engines", "medbay", "pilot"]:
+		if not systems.has(key):
+			failures.append("Missing system: " + key)
+		elif not is_walkable_cell(systems[key]["grid"]):
+			failures.append("System is not on walkable floor: " + key)
+
+	if room_states.size() != rooms.size():
+		failures.append("Room atmosphere state count does not match rooms.")
+	if bulkheads.size() != 4:
+		failures.append("Expected 4 bulkheads.")
+
+	for room_name in room_states.keys():
+		set_room_atmosphere(String(room_name), 10.0, 10.0)
+	set_room_atmosphere("Pilot", 100.0, 100.0)
+	set_bulkhead_closed("pilot_reactor", true)
+	equalize_open_bulkheads(1.0)
+	if absf(get_room_pressure("Pilot") - 100.0) > 0.01 or absf(get_room_pressure("Reactor") - 10.0) > 0.01:
+		failures.append("Closed bulkhead allowed pressure equalization.")
+	var blocked_path: Array[Vector2] = build_grid_path(Vector2i(11, 2), Vector2i(11, 7))
+	if not blocked_path.is_empty():
+		failures.append("Closed bulkhead did not block pathfinding.")
+	set_bulkhead_closed("pilot_reactor", false)
+	equalize_open_bulkheads(1.0)
+	if get_room_pressure("Pilot") >= 100.0 or get_room_pressure("Reactor") <= 10.0:
+		failures.append("Open bulkhead did not equalize pressure.")
+	for room_name in room_states.keys():
+		set_room_atmosphere(String(room_name), 100.0, 100.0)
+
+	var random_breach_id := create_random_hull_breach()
+	var random_breach_index := get_hazard_index(random_breach_id)
+	if random_breach_index == -1:
+		failures.append("Random hull breach button did not create a breach.")
+	else:
+		var random_breach: Dictionary = hazards[random_breach_index]
+		if random_breach["type"] != "breach":
+			failures.append("Random hull breach button created the wrong hazard type.")
+		if not BREACH_SEVERITIES.has(String(random_breach.get("severity", ""))):
+			failures.append("Random hull breach has no valid severity.")
+		var random_room := String(random_breach["room"])
+		update_hud()
+		if hull_breach_alert_timer <= 0.0 or not hull_breach_alert_label.visible:
+			failures.append("Hull breach alert did not appear.")
+		if not String(hull_breach_alert_label.text).contains(random_room.to_upper()):
+			failures.append("Hull breach alert does not name the affected room.")
+		var alert_color := hull_breach_alert_label.get_theme_color("font_color")
+		if alert_color.r < 0.8 or alert_color.g > 0.35:
+			failures.append("Hull breach alert is not red.")
+		update_timers(HULL_BREACH_ALERT_DURATION + 0.1)
+		update_hud()
+		if hull_breach_alert_label.visible:
+			failures.append("Hull breach alert did not auto-hide.")
+		set_room_atmosphere(random_room, 100.0, 100.0)
+		update_environment(1.0)
+		if get_room_pressure(random_room) >= 100.0:
+			failures.append("Hull breach did not reduce local room pressure.")
+		remove_hazard_by_id(random_breach_id)
+
+	var minigame_breach_id: int = create_hazard_at(Vector2i(10, 10), "breach", "Medbay", "rupture")
+	var minigame_index := get_hazard_index(minigame_breach_id)
+	if minigame_index == -1:
+		failures.append("Could not create minigame breach.")
+	else:
+		active_crew = 0
+		var test_member: Dictionary = crew[active_crew]
+		test_member["pos"] = hazard_world_position(hazards[minigame_index])
+		crew[active_crew] = test_member
+		close_room_bulkheads("Medbay")
+		open_breach_minigame(minigame_breach_id)
+		update_hud()
+		if breach_panel.get_parent() != hud_layer:
+			failures.append("Breach minigame popup is not attached to the playfield canvas layer.")
+		if not breach_panel.visible:
+			failures.append("Breach minigame popup did not become visible.")
+		if HUD_RECT.has_point(breach_panel.position):
+			failures.append("Breach minigame popup is still positioned inside the right HUD.")
+		if close_breach_panel_button.text != "X":
+			failures.append("Breach minigame popup does not expose an X close button.")
+		if not isolate_room_button.disabled or isolate_room_button.text != "Room Isolated":
+			failures.append("Breach popup does not show already-isolated rooms as complete.")
+		var leak_before := get_breach_leak_rate(hazards[minigame_index])
+		for i in range(6):
+			work_on_breach_align()
+		minigame_index = get_hazard_index(minigame_breach_id)
+		if minigame_index == -1 or not bool(hazards[minigame_index].get("patched", false)):
+			failures.append("Emergency patch did not apply through minigame.")
+		else:
+			var leak_after := get_breach_leak_rate(hazards[minigame_index])
+			if leak_after >= leak_before:
+				failures.append("Emergency patch did not reduce leak rate.")
+			for clamp_index in range(4):
+				toggle_active_breach_clamp(clamp_index)
+			for i in range(4):
+				weld_active_breach()
+			if get_hazard_index(minigame_breach_id) != -1:
+				failures.append("Final weld did not remove breach.")
+			update_hud()
+			if breach_popup_close_timer <= 0.0 or not breach_panel.visible:
+				failures.append("Breach popup did not remain briefly visible after final repair.")
+			update_timers(1.1)
+			update_hud()
+			if breach_panel.visible:
+				failures.append("Breach popup did not auto-close after final repair.")
+
+	var enemy_before := enemy_hull
+	weapon_charge = 100.0
+	fire_player_weapon()
+	if enemy_hull != enemy_before:
+		failures.append("Weapon fired before an enemy was spawned.")
+
+	start_enemy_encounter()
+	if game_phase != "combat" or not enemy_active:
+		failures.append("Spawn enemy did not start combat.")
+	enemy_before = enemy_hull
+	weapon_charge = 100.0
+	fire_player_weapon()
+	if enemy_hull >= enemy_before:
+		failures.append("Weapon smoke check did not damage enemy.")
+
+	var breach_id: int = create_hazard_at(Vector2i(10, 10), "breach", "Medbay")
+	active_crew = 0
+	complete_breach_repair(breach_id)
+	if get_hazard_index(breach_id) != -1:
+		failures.append("Engineer did not fully repair breach.")
+
+	var old_reactor_boost_timer := reactor_boost_timer
+	reactor_boost_timer = 0.0
+	var reactor_output_before := get_reactor_output()
+	current_task = {"type": "boost_reactor", "target": "reactor"}
+	complete_task()
+	current_task.clear()
+	if absf(reactor_boost_timer - REACTOR_BOOST_DURATION) > 0.01:
+		failures.append("Boost Reactor did not set a 120s timer.")
+	if get_reactor_output() != reactor_output_before + 1:
+		failures.append("Boost Reactor did not add exactly 1 reactor output.")
+	reactor_boost_timer = old_reactor_boost_timer
+
+	var path_to_weapons: Array[Vector2] = build_grid_path(Vector2i(11, 7), Vector2i(4, 4))
+	if path_to_weapons.is_empty():
+		failures.append("Click movement path to weapons is empty.")
+
+	handle_left_click(ENEMY_RECT.get_center())
+	if queued_action.is_empty() or String(queued_action.get("type", "")) != "enemy":
+		failures.append("Enemy click did not queue weapon action.")
+
+	var breach_count_before_enemy := 0
+	for hazard in hazards:
+		if hazard["type"] == "breach":
+			breach_count_before_enemy += 1
+	ship_hull = 999.0
+	shield_points = 0.0
+	for i in range(8):
+		enemy_attack()
+	var breach_count_after_enemy := 0
+	for hazard in hazards:
+		if hazard["type"] == "breach":
+			breach_count_after_enemy += 1
+	if breach_count_after_enemy != breach_count_before_enemy:
+		failures.append("Enemy attacks created hull breaches.")
+
+	game_phase = "standby"
+	enemy_active = false
+	enemy_variant = "standard"
+	for i in range(hazards.size() - 1, -1, -1):
+		if hazards[i]["type"] == "breach":
+			hazards.remove_at(i)
+	var shield_sys: Dictionary = systems["shields"]
+	shield_sys["hp"] = shield_sys["max_hp"]
+	systems["shields"] = shield_sys
+	shield_points = 32.0
+	ship_hull = 8.0
+	start_heavy_enemy_encounter()
+	if game_phase != "combat" or not enemy_active or enemy_variant != "heavy":
+		failures.append("Heavy enemy did not start combat.")
+	var heavy_shield_before: float = shield_points
+	for i in range(12):
+		enemy_attack()
+		if shield_points < heavy_shield_before:
+			break
+	if shield_points >= heavy_shield_before:
+		failures.append("Heavy enemy did not damage shields.")
+	if ship_hull < 1.0 or game_phase == "lost":
+		failures.append("Heavy enemy can still destroy the player ship.")
+	var heavy_breach_count := 0
+	for hazard in hazards:
+		if hazard["type"] == "breach":
+			heavy_breach_count += 1
+	if heavy_breach_count > 1:
+		failures.append("Heavy enemy attacks created more than one active hull breach.")
+	for i in range(hazards.size() - 1, -1, -1):
+		if hazards[i]["type"] == "breach":
+			hazards.remove_at(i)
+	var heavy_breach_first: bool = create_heavy_enemy_breach_near_system("shields")
+	var heavy_breach_second: bool = create_heavy_enemy_breach_near_system("weapons")
+	heavy_breach_count = 0
+	for hazard in hazards:
+		if hazard["type"] == "breach":
+			heavy_breach_count += 1
+	if not heavy_breach_first or heavy_breach_second or heavy_breach_count != 1:
+		failures.append("Heavy enemy did not enforce exactly one active hull breach.")
+
+	audio_enabled = old_audio_enabled
+	return {"ok": failures.is_empty(), "failures": failures}
