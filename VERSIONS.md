@@ -2,17 +2,19 @@
 
 Diese Datei ist die zentrale Aenderungshistorie fuer Build-Versionen. Neue Eintraege kommen oben dazu.
 
-## Unreleased / naechste Version `0.1005`
+## `0.1005` - Gameplay SFX Hooks
 
-Aktueller Arbeitsstand nach `0.1004`, noch nicht als Build-Version gesetzt:
+Commit: noch nicht erstellt
+Datum: `2026-06-12`
 
-- Crew-Injury-Sound bei Health-Schwellen und Down-State vorbereitet.
-- Weapon-ready-Sound beim vollen Waffencharge vorbereitet.
-- Jump-Select-Sound fuer Node-Auswahl vorbereitet.
-
-Betroffene uncommitted Datei laut aktuellem Arbeitsbaum:
-
-- `scripts/main.gd`
+- Power-Click-Sound bei erfolgreicher Energieaenderung angebunden.
+- Error-Buzz-Sound bei direkt sichtbaren Fehleraktionen angebunden.
+- Crew-Healed-Sound nach Medbay-Behandlung angebunden.
+- Crew-Injury-Sound bei Health-Schwellen und Down-State angebunden.
+- Jump-Select- und Jump-Execute-Sounds fuer Jump-Auswahl und Sprungabschluss angebunden.
+- Weapon-Charged- und Weapon-Ready-Sounds bei vollem Waffencharge angebunden.
+- Shield-Recharge-Complete-Sound bei vollstaendig regenerierten Schilden angebunden.
+- Godot-Build-Version auf `0.1005`.
 
 ## `0.1004` - Pilot Console Power Controls
 

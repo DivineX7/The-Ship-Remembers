@@ -1,6 +1,6 @@
 extends Node2D
 
-const BUILD_VERSION := "0.1004"
+const BUILD_VERSION := "0.1005"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
@@ -432,8 +432,12 @@ const SFX_PATHS := {
 	"fire_start": "res://assets/audio/sfx/fire_start.wav",
 	"fire_out": "res://assets/audio/sfx/fire_out.wav",
 	"crew_injured": "res://assets/audio/sfx/crew_injured.wav",
+	"crew_healed": "res://assets/audio/sfx/crew_healed.wav",
 	"weapon_ready": "res://assets/audio/sfx/weapon_ready.wav",
-	"jump_select": "res://assets/audio/sfx/jump_select.wav"
+	"jump_select": "res://assets/audio/sfx/jump_select.wav",
+	"jump_execute": "res://assets/audio/sfx/jump_execute.wav",
+	"power_click": "res://assets/audio/sfx/power_click.wav",
+	"error_buzz": "res://assets/audio/sfx/error_buzz.wav"
 }
 
 
@@ -1202,6 +1206,7 @@ func connect_multiplayer() -> void:
 		multiplayer_enabled = false
 		multiplayer_connected = false
 		multiplayer_status = "MP connect failed"
+		play_sound("error_buzz")
 		add_log("Multiplayer connect failed: " + multiplayer_url)
 		update_multiplayer_ui()
 		return
@@ -1367,6 +1372,7 @@ func handle_multiplayer_message(message: Dictionary) -> void:
 			apply_multiplayer_bulkhead_updated(message.get("bulkhead", {}))
 		"error":
 			multiplayer_status = "MP error"
+			play_sound("error_buzz")
 
 
 func make_remote_player_defaults(player_id: String, pos: Vector2) -> Dictionary:
@@ -2864,6 +2870,7 @@ func use_system(sys_key: String) -> void:
 		"medbay":
 			var target_index := find_injured_crew_index()
 			if target_index == -1:
+				play_sound("error_buzz")
 				add_log("No injured crew to treat.")
 			else:
 				start_task("heal_crew", "Treat injured crew", target_index, cell_center(sys["grid"]), 3.0)
@@ -2944,8 +2951,11 @@ func complete_task() -> void:
 			show_toast("Boost Reactor +%d energy" % reactor_boost_bonus, Color8(145, 244, 230), EVENT_ICON_REACTOR)
 			add_log("Boost Reactor active: +" + str(reactor_boost_bonus) + " energy for 120s.")
 		"tune_shields":
+			var previous_shield_points := shield_points
 			shield_tune_timer = 8.0
 			shield_points = min(shield_max, shield_points + 12.0)
+			if previous_shield_points < shield_max and shield_points >= shield_max:
+				play_sound("shield_recharge_complete")
 			show_world_event("SHIELDS +", get_system_world_position("shields"), Color8(100, 198, 255), EVENT_ICON_SHIELD)
 			add_log("Shield harmonics improved.")
 		"heal_crew":
@@ -2979,6 +2989,7 @@ func get_combat_reward_scrap() -> int:
 func open_breach_minigame(hazard_id: int) -> void:
 	var index := get_hazard_index(hazard_id)
 	if index == -1:
+		play_sound("error_buzz")
 		add_log("Breach already gone.")
 		active_breach_id = -1
 		return
@@ -3036,9 +3047,11 @@ func work_on_breach_align() -> void:
 		return
 	var hazard: Dictionary = hazards[index]
 	if not can_work_on_breach(hazard):
+		play_sound("error_buzz")
 		add_log("Move closer to align the patch.")
 		return
 	if bool(hazard.get("patched", false)):
+		play_sound("error_buzz")
 		add_log("Emergency patch is already aligned.")
 		return
 	if multiplayer_world_sync_enabled():
@@ -3064,9 +3077,11 @@ func toggle_active_breach_clamp(clamp_index: int) -> void:
 		return
 	var hazard: Dictionary = hazards[index]
 	if not can_work_on_breach(hazard):
+		play_sound("error_buzz")
 		add_log("Move closer to set clamps.")
 		return
 	if not bool(hazard.get("patched", false)):
+		play_sound("error_buzz")
 		add_log("Align the emergency patch first.")
 		return
 
@@ -3094,9 +3109,11 @@ func weld_active_breach() -> void:
 		return
 	var hazard: Dictionary = hazards[index]
 	if not can_work_on_breach(hazard):
+		play_sound("error_buzz")
 		add_log("Move closer to weld the breach.")
 		return
 	if not all_breach_clamps_set(hazard):
+		play_sound("error_buzz")
 		add_log("All clamps must be locked before welding.")
 		return
 
@@ -3196,6 +3213,7 @@ func complete_heal(target_index: int) -> void:
 	patient["health"] = min(100.0, patient["health"] + amount)
 	patient["down"] = patient["health"] <= 0.0
 	crew[target_index] = patient
+	play_sound("crew_healed")
 	show_world_event("HEALED", Vector2(patient["pos"]), Color8(124, 244, 166), EVENT_ICON_CHECK)
 	add_log(patient["name"] + " treated in medbay.")
 
@@ -3205,16 +3223,20 @@ func update_combat(delta: float) -> void:
 		return
 
 	var previous_weapon_charge := weapon_charge
+	var previous_shield_points := shield_points
 	if system_is_online("weapons") and get_effective_power("weapons") > 0:
 		var weapon_power := float(get_effective_power("weapons"))
 		weapon_charge = min(100.0, weapon_charge + delta * (7.0 + weapon_power * 7.5) * get_station_bonus("weapons"))
 		if previous_weapon_charge < 100.0 and weapon_charge >= 100.0:
+			play_sound("weapon_charged")
 			play_sound("weapon_ready")
 
 	if system_is_online("shields") and get_effective_power("shields") > 0:
 		var shield_power := float(get_effective_power("shields"))
 		var tune_bonus := 1.8 if shield_tune_timer > 0.0 else 1.0
 		shield_points = min(shield_max, shield_points + delta * (2.2 + shield_power * 3.0) * tune_bonus)
+		if previous_shield_points < shield_max and shield_points >= shield_max:
+			play_sound("shield_recharge_complete")
 
 	enemy_fire_timer -= delta
 	if enemy_fire_timer <= 0.0:
@@ -3224,15 +3246,19 @@ func update_combat(delta: float) -> void:
 
 func fire_player_weapon() -> void:
 	if game_phase != "combat":
+		play_sound("error_buzz")
 		add_log("No active target.")
 		return
 	if not system_is_online("weapons"):
+		play_sound("error_buzz")
 		add_log("Weapons are offline.")
 		return
 	if get_effective_power("weapons") <= 0:
+		play_sound("error_buzz")
 		add_log("Weapons have no power.")
 		return
 	if weapon_charge < 100.0:
+		play_sound("error_buzz")
 		add_log("Weapons charging: " + str(int(weapon_charge)) + "%.")
 		return
 
@@ -3635,6 +3661,7 @@ func start_enemy_encounter_with_variant(variant: String) -> void:
 
 
 func finish_run(node_name: String) -> void:
+	play_sound("jump_execute")
 	game_phase = "finished"
 	enemy_active = false
 	enemy_variant = "standard"
@@ -3771,13 +3798,17 @@ func find_nearest_bulkhead_index() -> int:
 func adjust_power(sys_key: String, delta: int) -> void:
 	if not power_alloc.has(sys_key):
 		return
-	var next_value: int = int(power_alloc[sys_key]) + delta
-	next_value = clampi(next_value, 0, get_power_allocation_limit(sys_key))
+	var previous_value: int = int(power_alloc[sys_key])
+	var next_value: int = clampi(previous_value + delta, 0, get_power_allocation_limit(sys_key))
+	if next_value == previous_value:
+		return
 	if delta > 0 and get_total_allocated_power() >= get_reactor_output():
+		play_sound("error_buzz")
 		show_toast("Not enough reactor output", Color8(255, 210, 96), EVENT_ICON_POWER)
 		add_log("Not enough reactor output.")
 		return
 	power_alloc[sys_key] = next_value
+	play_sound("power_click")
 
 
 func get_power_allocation_limit(sys_key: String) -> int:
