@@ -18,11 +18,15 @@ const FLOATING_EVENT_DURATION := 1.8
 const TOAST_DURATION := 2.0
 const SYSTEM_FLASH_DURATION := 0.65
 const MULTIPLAYER_DEFAULT_URL := "ws://localhost:8080/ws"
+const MULTIPLAYER_PROTOCOL_VERSION := 2
 const MULTIPLAYER_SEND_INTERVAL := 0.033
 const MULTIPLAYER_REMOTE_TIMEOUT := 8.0
 const MULTIPLAYER_REMOTE_SMOOTHING := 18.0
-const MULTIPLAYER_REMOTE_EXTRAPOLATE_SECONDS := 0.08
-const MULTIPLAYER_REMOTE_SNAP_DISTANCE := 180.0
+const MULTIPLAYER_REMOTE_INTERPOLATION_DELAY := 0.075
+const MULTIPLAYER_REMOTE_EXTRAPOLATE_SECONDS := 0.12
+const MULTIPLAYER_REMOTE_SNAP_DISTANCE := 220.0
+const MULTIPLAYER_REMOTE_SAMPLE_LIMIT := 8
+const WEB_HUD_REFRESH_INTERVAL := 0.1
 
 const EVENT_ICON_REACTOR := 1
 const EVENT_ICON_LOCK := 3
@@ -85,6 +89,7 @@ var multiplayer_status := "MP offline"
 var multiplayer_url := MULTIPLAYER_DEFAULT_URL
 var multiplayer_send_timer := 0.0
 var remote_players: Dictionary = {}
+var hud_refresh_timer := 0.0
 var move_path: Array[Vector2] = []
 var queued_action: Dictionary = {}
 var selected_destination := Vector2.ZERO
@@ -194,6 +199,8 @@ const SFX_PATHS := {
 
 func _ready() -> void:
 	randomize()
+	if OS.has_feature("web"):
+		Engine.max_fps = 60
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	multiplayer_url = get_default_multiplayer_url()
 	load_graphics()
@@ -231,7 +238,7 @@ func _process(delta: float) -> void:
 	update_music_state()
 	update_multiplayer(delta)
 	update_remote_player_motion(delta)
-	update_hud()
+	refresh_hud(delta)
 	queue_redraw()
 
 
@@ -280,6 +287,10 @@ func load_graphics() -> void:
 
 
 func load_png_texture(path: String) -> Texture2D:
+	var resource := ResourceLoader.load(path)
+	if resource is Texture2D:
+		return resource
+
 	var image := Image.new()
 	var error := image.load(path)
 	if error != OK:
@@ -440,7 +451,17 @@ func setup_systems() -> void:
 
 func setup_crew() -> void:
 	crew = [
-		{"name": "Mara", "role": "Engineer", "pos": cell_center(Vector2i(11, 7)), "health": 100.0, "color": Color8(255, 183, 88), "down": false}
+		{
+			"name": "Mara",
+			"role": "Engineer",
+			"crew_index": 0,
+			"pos": cell_center(Vector2i(11, 7)),
+			"health": 100.0,
+			"color": Color8(255, 183, 88),
+			"down": false,
+			"moving": false,
+			"facing": Vector2.DOWN
+		}
 	]
 
 
@@ -814,6 +835,42 @@ func get_default_multiplayer_url() -> String:
 	return MULTIPLAYER_DEFAULT_URL
 
 
+func get_member_color(member: Dictionary) -> Color:
+	var value = member.get("color", Color.WHITE)
+	if typeof(value) == TYPE_COLOR:
+		return value
+	return Color.WHITE
+
+
+func get_member_facing(member: Dictionary) -> Vector2:
+	var value = member.get("facing", Vector2.DOWN)
+	if typeof(value) == TYPE_VECTOR2:
+		var facing := Vector2(value)
+		if facing.length() > 0.01:
+			return facing.normalized()
+	return Vector2.DOWN
+
+
+func get_member_network_state(member: Dictionary) -> String:
+	if bool(member.get("down", false)):
+		return "down"
+	if not current_task.is_empty():
+		return "task"
+	if bool(member.get("moving", false)):
+		return "move"
+	return "idle"
+
+
+func get_character_animation_frame(state: String, moving: bool) -> int:
+	if state == "down":
+		return 0
+	if state == "task":
+		return 4 + int(Time.get_ticks_msec() / 140) % 4
+	if moving or state == "move":
+		return int(Time.get_ticks_msec() / 120) % 8
+	return 0
+
+
 func update_multiplayer(delta: float) -> void:
 	if multiplayer_socket == null:
 		return
@@ -862,46 +919,115 @@ func handle_multiplayer_message(message: Dictionary) -> void:
 			if typeof(players) == TYPE_ARRAY:
 				for player in players:
 					if typeof(player) == TYPE_DICTIONARY:
-						set_remote_player_position(String(player.get("id", "")), float(player.get("x", 0.0)), float(player.get("y", 0.0)))
+						set_remote_player_state(String(player.get("id", "")), player)
 			multiplayer_status = "MP " + multiplayer_client_id
 		"position":
-			set_remote_player_position(String(message.get("id", "")), float(message.get("x", 0.0)), float(message.get("y", 0.0)))
+			set_remote_player_state(String(message.get("id", "")), message)
 		"player_left":
 			remote_players.erase(String(message.get("id", "")))
 		"player_joined":
 			var joined_id := String(message.get("id", ""))
 			if joined_id != "" and joined_id != multiplayer_client_id and not remote_players.has(joined_id):
 				var spawn_pos := get_ship_world_rect().get_center()
-				remote_players[joined_id] = {
-					"pos": spawn_pos,
-					"draw_pos": spawn_pos,
-					"velocity": Vector2.ZERO,
-					"last_seen": get_multiplayer_time()
-				}
+				remote_players[joined_id] = make_remote_player_defaults(joined_id, spawn_pos)
 		"error":
 			multiplayer_status = "MP error"
 
 
-func set_remote_player_position(player_id: String, x: float, y: float) -> void:
+func make_remote_player_defaults(player_id: String, pos: Vector2) -> Dictionary:
+	var now := get_multiplayer_time()
+	return {
+		"pos": pos,
+		"draw_pos": pos,
+		"velocity": Vector2.ZERO,
+		"facing": Vector2.DOWN,
+		"last_seen": now,
+		"samples": [{"time": now, "pos": pos}],
+		"name": player_id,
+		"role": "Engineer",
+		"crew_index": 0,
+		"state": "idle",
+		"moving": false,
+		"down": false,
+		"color": get_default_remote_color(player_id)
+	}
+
+
+func get_default_remote_color(player_id: String) -> Color:
+	var palette := [
+		Color8(96, 202, 255),
+		Color8(255, 196, 92),
+		Color8(133, 232, 146),
+		Color8(246, 125, 175),
+		Color8(178, 145, 255),
+		Color8(255, 138, 102)
+	]
+	var sum := 0
+	for i in range(player_id.length()):
+		sum += player_id.unicode_at(i)
+	return palette[sum % palette.size()]
+
+
+func get_player_color_from_state(state: Dictionary, fallback: Color) -> Color:
+	if state.has("color_r") or state.has("color_g") or state.has("color_b"):
+		return Color(
+			clampf(float(state.get("color_r", fallback.r)), 0.0, 1.0),
+			clampf(float(state.get("color_g", fallback.g)), 0.0, 1.0),
+			clampf(float(state.get("color_b", fallback.b)), 0.0, 1.0),
+			1.0
+		)
+	return fallback
+
+
+func get_player_facing_from_state(state: Dictionary, fallback: Vector2) -> Vector2:
+	var facing := Vector2(
+		float(state.get("facing_x", fallback.x)),
+		float(state.get("facing_y", fallback.y))
+	)
+	if facing.length() > 0.01:
+		return facing.normalized()
+	return fallback
+
+
+func set_remote_player_state(player_id: String, state: Dictionary) -> void:
 	if player_id == "" or player_id == multiplayer_client_id:
 		return
 	var now := get_multiplayer_time()
-	var new_pos := Vector2(x, y)
+	var new_pos := Vector2(float(state.get("x", 0.0)), float(state.get("y", 0.0)))
 	var draw_pos := new_pos
 	var velocity := Vector2.ZERO
+	var previous_player := make_remote_player_defaults(player_id, new_pos)
 	if remote_players.has(player_id):
-		var previous_player: Dictionary = remote_players[player_id]
+		previous_player = remote_players[player_id]
 		var previous_pos := Vector2(previous_player.get("pos", new_pos))
 		draw_pos = Vector2(previous_player.get("draw_pos", previous_pos))
 		var elapsed := maxf(now - float(previous_player.get("last_seen", now)), 0.001)
 		velocity = (new_pos - previous_pos) / elapsed
 		if draw_pos.distance_to(new_pos) > MULTIPLAYER_REMOTE_SNAP_DISTANCE:
 			draw_pos = new_pos
+	var samples: Array = previous_player.get("samples", [])
+	samples.append({"time": now, "pos": new_pos})
+	while samples.size() > MULTIPLAYER_REMOTE_SAMPLE_LIMIT:
+		samples.pop_front()
+	var remote_state := String(state.get("state", previous_player.get("state", "idle")))
+	var moving := bool(state.get("moving", previous_player.get("moving", false)))
+	if velocity.length() > 10.0:
+		moving = true
 	remote_players[player_id] = {
 		"pos": new_pos,
 		"draw_pos": draw_pos,
 		"velocity": velocity,
-		"last_seen": now
+		"facing": get_player_facing_from_state(state, Vector2(previous_player.get("facing", Vector2.DOWN))),
+		"last_seen": now,
+		"samples": samples,
+		"name": String(state.get("name", previous_player.get("name", player_id))).left(32),
+		"role": String(state.get("role", previous_player.get("role", "Engineer"))).left(32),
+		"crew_index": int(state.get("crew_index", previous_player.get("crew_index", 0))),
+		"state": remote_state.left(16),
+		"moving": moving,
+		"down": bool(state.get("down", previous_player.get("down", false))),
+		"frame": int(state.get("frame", get_character_animation_frame(remote_state, moving))),
+		"color": get_player_color_from_state(state, Color(previous_player.get("color", get_default_remote_color(player_id))))
 	}
 
 
@@ -912,10 +1038,27 @@ func send_multiplayer_position() -> void:
 		return
 	var member: Dictionary = crew[active_crew]
 	var pos := Vector2(member["pos"])
+	var facing := get_member_facing(member)
+	var color := get_member_color(member)
+	var state := get_member_network_state(member)
+	var moving := bool(member.get("moving", false))
 	var payload := {
 		"type": "position",
+		"v": MULTIPLAYER_PROTOCOL_VERSION,
 		"x": pos.x,
-		"y": pos.y
+		"y": pos.y,
+		"name": String(member.get("name", "Crew")),
+		"role": String(member.get("role", "Engineer")),
+		"crew_index": int(member.get("crew_index", active_crew)),
+		"state": state,
+		"moving": moving,
+		"down": bool(member.get("down", false)),
+		"facing_x": facing.x,
+		"facing_y": facing.y,
+		"frame": get_character_animation_frame(state, moving),
+		"color_r": color.r,
+		"color_g": color.g,
+		"color_b": color.b
 	}
 	multiplayer_socket.send_text(JSON.stringify(payload))
 
@@ -936,16 +1079,43 @@ func update_remote_player_motion(delta: float) -> void:
 		var player: Dictionary = remote_players[player_id]
 		var target_pos := Vector2(player.get("pos", Vector2.ZERO))
 		var draw_pos := Vector2(player.get("draw_pos", target_pos))
-		var velocity := Vector2(player.get("velocity", Vector2.ZERO))
-		var age := clampf(now - float(player.get("last_seen", now)), 0.0, MULTIPLAYER_REMOTE_EXTRAPOLATE_SECONDS)
-		var predicted_pos := target_pos + velocity * age
-		if draw_pos.distance_to(predicted_pos) > MULTIPLAYER_REMOTE_SNAP_DISTANCE:
-			draw_pos = predicted_pos
+		var desired_pos := get_remote_render_position(player, now)
+		if draw_pos.distance_to(desired_pos) > MULTIPLAYER_REMOTE_SNAP_DISTANCE:
+			draw_pos = desired_pos
 		else:
 			var weight := clampf(delta * MULTIPLAYER_REMOTE_SMOOTHING, 0.0, 1.0)
-			draw_pos = draw_pos.lerp(predicted_pos, weight)
+			draw_pos = draw_pos.lerp(desired_pos, weight)
 		player["draw_pos"] = draw_pos
 		remote_players[player_id] = player
+
+
+func get_remote_render_position(player: Dictionary, now: float) -> Vector2:
+	var samples: Array = player.get("samples", [])
+	if samples.size() < 2:
+		var target_pos := Vector2(player.get("pos", Vector2.ZERO))
+		var velocity := Vector2(player.get("velocity", Vector2.ZERO))
+		var age := clampf(now - float(player.get("last_seen", now)), 0.0, MULTIPLAYER_REMOTE_EXTRAPOLATE_SECONDS)
+		return target_pos + velocity * age
+
+	var render_time := now - MULTIPLAYER_REMOTE_INTERPOLATION_DELAY
+	var previous: Dictionary = samples[0]
+	for i in range(1, samples.size()):
+		var next_sample: Dictionary = samples[i]
+		var previous_time := float(previous.get("time", now))
+		var next_time := float(next_sample.get("time", now))
+		if render_time <= next_time:
+			var from_pos := Vector2(previous.get("pos", Vector2.ZERO))
+			var to_pos := Vector2(next_sample.get("pos", from_pos))
+			var duration := maxf(next_time - previous_time, 0.001)
+			var t := clampf((render_time - previous_time) / duration, 0.0, 1.0)
+			return from_pos.lerp(to_pos, t)
+		previous = next_sample
+
+	var last_sample: Dictionary = samples[samples.size() - 1]
+	var last_pos := Vector2(last_sample.get("pos", player.get("pos", Vector2.ZERO)))
+	var velocity := Vector2(player.get("velocity", Vector2.ZERO))
+	var age := clampf(render_time - float(last_sample.get("time", now)), 0.0, MULTIPLAYER_REMOTE_EXTRAPOLATE_SECONDS)
+	return last_pos + velocity * age
 
 
 func get_multiplayer_time() -> float:
@@ -954,12 +1124,16 @@ func get_multiplayer_time() -> float:
 
 func update_multiplayer_ui() -> void:
 	if multiplayer_connect_button:
-		multiplayer_connect_button.text = "Disconnect" if multiplayer_socket != null else "Connect"
+		var next_button_text := "Disconnect" if multiplayer_socket != null else "Connect"
+		if multiplayer_connect_button.text != next_button_text:
+			multiplayer_connect_button.text = next_button_text
 	if multiplayer_status_label:
 		var suffix := ""
 		if multiplayer_connected:
 			suffix = " (" + str(remote_players.size()) + ")"
-		multiplayer_status_label.text = multiplayer_status + suffix
+		var next_status_text := multiplayer_status + suffix
+		if multiplayer_status_label.text != next_status_text:
+			multiplayer_status_label.text = next_status_text
 
 
 func cleanup_for_test() -> void:
@@ -1391,6 +1565,7 @@ func handle_movement(delta: float) -> void:
 		return
 	var actor: Dictionary = crew[active_crew]
 	if actor["down"]:
+		stop_active_crew_motion()
 		return
 
 	var input := Vector2.ZERO
@@ -1413,6 +1588,7 @@ func handle_movement(delta: float) -> void:
 		return
 
 	if move_path.is_empty():
+		stop_active_crew_motion()
 		return
 
 	var target: Vector2 = move_path[0]
@@ -1421,6 +1597,7 @@ func handle_movement(delta: float) -> void:
 		move_path.pop_front()
 		if move_path.is_empty():
 			has_destination = false
+			stop_active_crew_motion()
 		return
 	move_actor_by(to_target.normalized() * min(speed * delta, to_target.length()))
 
@@ -1431,7 +1608,8 @@ func movement_input_active() -> bool:
 
 func move_actor_by(delta_pos: Vector2) -> void:
 	var actor: Dictionary = crew[active_crew]
-	var pos: Vector2 = actor["pos"]
+	var start_pos: Vector2 = actor["pos"]
+	var pos := start_pos
 
 	var next_x := Vector2(pos.x + delta_pos.x, pos.y)
 	if can_stand_at(next_x):
@@ -1439,7 +1617,21 @@ func move_actor_by(delta_pos: Vector2) -> void:
 	var next_y := Vector2(pos.x, pos.y + delta_pos.y)
 	if can_stand_at(next_y):
 		pos.y = next_y.y
+	var actual_delta := pos - start_pos
 	actor["pos"] = pos
+	if actual_delta.length() > 0.05:
+		actor["moving"] = true
+		actor["facing"] = actual_delta.normalized()
+	else:
+		actor["moving"] = false
+	crew[active_crew] = actor
+
+
+func stop_active_crew_motion() -> void:
+	if crew.is_empty() or active_crew < 0 or active_crew >= crew.size():
+		return
+	var actor: Dictionary = crew[active_crew]
+	actor["moving"] = false
 	crew[active_crew] = actor
 
 
@@ -3173,6 +3365,16 @@ func update_world_labels() -> void:
 			enemy_name_label.text = "No enemy contact"
 
 
+func refresh_hud(delta: float) -> void:
+	if not OS.has_feature("web"):
+		update_hud()
+		return
+	hud_refresh_timer -= delta
+	if hud_refresh_timer <= 0.0:
+		hud_refresh_timer = WEB_HUD_REFRESH_INTERVAL
+		update_hud()
+
+
 func update_hud() -> void:
 	if not ship_label:
 		return
@@ -3783,7 +3985,8 @@ func draw_crew() -> void:
 	for i in range(crew.size()):
 		var member: Dictionary = crew[i]
 		var pos: Vector2 = world_to_screen(Vector2(member["pos"]))
-		draw_ss14_style_character(pos, member["down"])
+		var moving := i == active_crew and bool(member.get("moving", false))
+		draw_ss14_style_character(pos, bool(member["down"]), moving)
 		if i == active_crew:
 			draw_arc(pos, screen_length(17.0), 0.0, TAU, 36, Color8(255, 255, 255), screen_stroke(2.5))
 		if member["down"]:
@@ -3795,23 +3998,43 @@ func draw_remote_players() -> void:
 	for player_id in remote_players.keys():
 		var player: Dictionary = remote_players[player_id]
 		var pos := world_to_screen(Vector2(player.get("draw_pos", player["pos"])))
-		var size := screen_vector(Vector2(50, 50))
-		var rect := Rect2(pos - size * 0.5, size)
-		if not draw_atlas_frame(crew_texture, 0, 4, rect, Color(0.45, 0.82, 1.0, 0.82)):
-			draw_circle(pos, screen_length(13.0), Color(0.25, 0.65, 1.0, 0.82))
-		draw_arc(pos, screen_length(22.0), 0.0, TAU, 36, Color8(96, 202, 255), screen_stroke(2.5))
-		draw_feedback_text(String(player_id), pos + screen_vector(Vector2(0, -38)), 13, Color8(130, 218, 255), 80.0)
+		var state := String(player.get("state", "idle"))
+		var down := bool(player.get("down", false)) or state == "down"
+		var moving := bool(player.get("moving", false)) or state == "move"
+		var color := get_remote_player_draw_color(player)
+		var frame := int(player.get("frame", get_character_animation_frame(state, moving)))
+		draw_ss14_style_character(pos, down, moving, frame, Color(1.0, 1.0, 1.0, 0.95))
+		draw_arc(pos, screen_length(20.0), 0.0, TAU, 36, color, screen_stroke(2.5))
+		var facing := Vector2(player.get("facing", Vector2.DOWN))
+		if facing.length() > 0.01 and not down:
+			var start := pos + screen_vector(facing.normalized() * 14.0)
+			var end := pos + screen_vector(facing.normalized() * 23.0)
+			draw_line(start, end, color, screen_stroke(2.5))
+		if down:
+			draw_line(pos + screen_vector(Vector2(-8, -8)), pos + screen_vector(Vector2(8, 8)), Color8(255, 80, 80), screen_stroke(2.0))
+			draw_line(pos + screen_vector(Vector2(-8, 8)), pos + screen_vector(Vector2(8, -8)), Color8(255, 80, 80), screen_stroke(2.0))
+		var label := String(player_id)
+		var player_name := String(player.get("name", ""))
+		if player_name != "" and player_name != player_id:
+			label += " " + player_name
+		draw_feedback_text(label, pos + screen_vector(Vector2(0, -38)), 13, color, 96.0)
 
 
-func draw_ss14_style_character(pos: Vector2, down: bool) -> void:
+func get_remote_player_draw_color(player: Dictionary) -> Color:
+	var value = player.get("color", Color8(96, 202, 255))
+	if typeof(value) == TYPE_COLOR:
+		return Color(value)
+	return Color8(96, 202, 255)
+
+
+func draw_ss14_style_character(pos: Vector2, down: bool, moving: bool = false, frame_override: int = -1, modulate: Color = Color.WHITE) -> void:
 	if crew_texture != null:
-		var frame := 0
-		if not down and (not move_path.is_empty() or movement_input_active()):
-			frame = int(Time.get_ticks_msec() / 120) % 8
+		var state := "down" if down else ("move" if moving else "idle")
+		var frame := frame_override if frame_override >= 0 else get_character_animation_frame(state, moving)
 		var size := screen_vector(Vector2(56, 56))
 		var rect := Rect2(pos - size * 0.5, size)
-		var modulate := Color(0.62, 0.62, 0.66) if down else Color.WHITE
-		draw_atlas_frame(crew_texture, frame, 4, rect, modulate)
+		var final_modulate := Color(0.62, 0.62, 0.66, modulate.a) if down else modulate
+		draw_atlas_frame(crew_texture, frame, 4, rect, final_modulate)
 		return
 
 	var suit := Color8(226, 151, 62)
@@ -4083,14 +4306,51 @@ func run_smoke_checks() -> Dictionary:
 	handle_multiplayer_message({
 		"type": "welcome",
 		"id": "local_test",
-		"players": [{"id": "peer_test", "x": 320.0, "y": 420.0}]
+		"players": [{
+			"id": "peer_test",
+			"x": 320.0,
+			"y": 420.0,
+			"name": "Remote Mara",
+			"role": "Engineer",
+			"crew_index": 0,
+			"state": "move",
+			"moving": true,
+			"down": false,
+			"facing_x": 1.0,
+			"facing_y": 0.0,
+			"frame": 2,
+			"color_r": 0.4,
+			"color_g": 0.8,
+			"color_b": 1.0
+		}]
 	})
 	if multiplayer_client_id != "local_test" or not remote_players.has("peer_test"):
 		failures.append("Multiplayer welcome did not create a remote player.")
-	handle_multiplayer_message({"type": "position", "id": "peer_test", "x": 360.0, "y": 460.0})
+	handle_multiplayer_message({
+		"type": "position",
+		"id": "peer_test",
+		"x": 360.0,
+		"y": 460.0,
+		"name": "Remote Mara",
+		"role": "Engineer",
+		"crew_index": 0,
+		"state": "move",
+		"moving": true,
+		"down": false,
+		"facing_x": 0.0,
+		"facing_y": 1.0,
+		"frame": 3,
+		"color_r": 0.4,
+		"color_g": 0.8,
+		"color_b": 1.0
+	})
 	var remote_peer: Dictionary = remote_players.get("peer_test", {})
 	if remote_peer.is_empty() or Vector2(remote_peer["pos"]).distance_to(Vector2(360.0, 460.0)) > 0.01:
 		failures.append("Multiplayer position update did not move the remote player.")
+	if String(remote_peer.get("name", "")) != "Remote Mara" or String(remote_peer.get("state", "")) != "move":
+		failures.append("Multiplayer position update did not preserve remote player metadata.")
+	if Vector2(remote_peer.get("facing", Vector2.ZERO)).distance_to(Vector2.DOWN) > 0.01:
+		failures.append("Multiplayer position update did not preserve remote facing.")
 	handle_multiplayer_message({"type": "player_left", "id": "peer_test"})
 	if remote_players.has("peer_test"):
 		failures.append("Multiplayer player_left did not remove the remote player.")

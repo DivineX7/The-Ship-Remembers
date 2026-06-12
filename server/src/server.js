@@ -3,6 +3,7 @@ import { WebSocketServer } from "ws";
 
 const PORT = Number.parseInt(process.env.PORT ?? "8080", 10);
 const HOST = process.env.HOST ?? "0.0.0.0";
+const MAX_TEXT_LENGTH = 32;
 
 let nextClientId = 1;
 const clients = new Map();
@@ -48,13 +49,64 @@ function broadcast(payload, exceptId = null) {
   }
 }
 
+function clampNumber(value, fallback, min, max) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, number));
+}
+
+function stringField(value, fallback, maxLength = MAX_TEXT_LENGTH) {
+  if (typeof value !== "string") {
+    return fallback;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return fallback;
+  }
+  return trimmed.slice(0, maxLength);
+}
+
+function boolField(value, fallback = false) {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  return fallback;
+}
+
+function playerStateFromMessage(message) {
+  const x = Number(message.x);
+  const y = Number(message.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    return null;
+  }
+
+  return {
+    x,
+    y,
+    name: stringField(message.name, "Crew"),
+    role: stringField(message.role, "Engineer"),
+    crew_index: Math.trunc(clampNumber(message.crew_index, 0, 0, 8)),
+    state: stringField(message.state, "idle", 16),
+    moving: boolField(message.moving),
+    down: boolField(message.down),
+    facing_x: clampNumber(message.facing_x, 0, -1, 1),
+    facing_y: clampNumber(message.facing_y, 1, -1, 1),
+    frame: Math.trunc(clampNumber(message.frame, 0, 0, 63)),
+    color_r: clampNumber(message.color_r, 0.38, 0, 1),
+    color_g: clampNumber(message.color_g, 0.79, 0, 1),
+    color_b: clampNumber(message.color_b, 1.0, 0, 1)
+  };
+}
+
 function snapshotFor(clientId) {
   const players = [];
   for (const [otherId, client] of clients) {
-    if (otherId === clientId || client.position == null) {
+    if (otherId === clientId || client.state == null) {
       continue;
     }
-    players.push({ id: otherId, x: client.position.x, y: client.position.y });
+    players.push({ id: otherId, ...client.state });
   }
   return players;
 }
@@ -64,7 +116,7 @@ wss.on("connection", (ws) => {
   clients.set(clientId, {
     id: clientId,
     ws,
-    position: null,
+    state: null,
     alive: true
   });
 
@@ -84,9 +136,8 @@ wss.on("connection", (ws) => {
       return;
     }
 
-    const x = Number(message.x);
-    const y = Number(message.y);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    const playerState = playerStateFromMessage(message);
+    if (playerState == null) {
       send(ws, { type: "error", error: "invalid_position" });
       return;
     }
@@ -95,8 +146,8 @@ wss.on("connection", (ws) => {
     if (!client) {
       return;
     }
-    client.position = { x, y };
-    broadcast({ type: "position", id: clientId, x, y }, clientId);
+    client.state = playerState;
+    broadcast({ type: "position", id: clientId, ...playerState }, clientId);
   });
 
   ws.on("pong", () => {
