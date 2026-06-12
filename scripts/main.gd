@@ -27,6 +27,9 @@ const MULTIPLAYER_REMOTE_EXTRAPOLATE_SECONDS := 0.12
 const MULTIPLAYER_REMOTE_SNAP_DISTANCE := 220.0
 const MULTIPLAYER_REMOTE_SAMPLE_LIMIT := 8
 const WEB_HUD_REFRESH_INTERVAL := 0.1
+const GAME_MODE_MENU := "menu"
+const GAME_MODE_SINGLEPLAYER := "singleplayer"
+const GAME_MODE_MULTIPLAYER := "multiplayer"
 
 const EVENT_ICON_REACTOR := 1
 const EVENT_ICON_LOCK := 3
@@ -90,6 +93,7 @@ var multiplayer_url := MULTIPLAYER_DEFAULT_URL
 var multiplayer_send_timer := 0.0
 var remote_players: Dictionary = {}
 var hud_refresh_timer := 0.0
+var game_mode := GAME_MODE_MENU
 var move_path: Array[Vector2] = []
 var queued_action: Dictionary = {}
 var selected_destination := Vector2.ZERO
@@ -138,9 +142,16 @@ var music_mute_button: Button
 var sfx_volume_label: Label
 var sfx_volume_slider: HSlider
 var sfx_mute_button: Button
+var multiplayer_row: HBoxContainer
 var multiplayer_url_edit: LineEdit
 var multiplayer_connect_button: Button
 var multiplayer_status_label: Label
+var start_overlay: Control
+var start_backdrop: ColorRect
+var start_panel: PanelContainer
+var start_title_label: Label
+var start_singleplayer_button: Button
+var start_multiplayer_button: Button
 var power_labels: Dictionary = {}
 var room_world_labels: Array = []
 var system_world_labels: Dictionary = {}
@@ -221,6 +232,11 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if game_mode == GAME_MODE_MENU:
+		update_music_state()
+		update_hud()
+		queue_redraw()
+		return
 	if game_paused:
 		update_multiplayer(0.0)
 		update_hud()
@@ -243,6 +259,8 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if game_mode == GAME_MODE_MENU:
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
 			toggle_pause()
@@ -778,13 +796,44 @@ func update_sfx_volume_ui() -> void:
 
 
 func toggle_multiplayer_connection() -> void:
+	if game_mode != GAME_MODE_MULTIPLAYER:
+		select_multiplayer_mode()
+		return
 	if multiplayer_socket != null:
 		disconnect_multiplayer("MP offline")
 	else:
 		connect_multiplayer()
 
 
+func select_singleplayer_mode() -> void:
+	set_game_mode(GAME_MODE_SINGLEPLAYER)
+
+
+func select_multiplayer_mode() -> void:
+	set_game_mode(GAME_MODE_MULTIPLAYER)
+	connect_multiplayer()
+
+
+func set_game_mode(mode: String) -> void:
+	game_mode = mode
+	if start_overlay:
+		start_overlay.visible = game_mode == GAME_MODE_MENU
+	if mode == GAME_MODE_SINGLEPLAYER:
+		disconnect_multiplayer("SP local")
+		remote_players.clear()
+	elif mode == GAME_MODE_MULTIPLAYER:
+		multiplayer_url = get_default_multiplayer_url()
+		multiplayer_status = "MP ready"
+		if multiplayer_url_edit:
+			multiplayer_url_edit.text = multiplayer_url
+	update_multiplayer_ui()
+	update_hud()
+	queue_redraw()
+
+
 func connect_multiplayer() -> void:
+	if game_mode != GAME_MODE_MULTIPLAYER:
+		return
 	if multiplayer_socket != null:
 		disconnect_multiplayer("MP reconnecting")
 	multiplayer_url = get_default_multiplayer_url()
@@ -872,6 +921,10 @@ func get_character_animation_frame(state: String, moving: bool) -> int:
 
 
 func update_multiplayer(delta: float) -> void:
+	if game_mode != GAME_MODE_MULTIPLAYER:
+		if multiplayer_socket != null:
+			disconnect_multiplayer("SP local")
+		return
 	if multiplayer_socket == null:
 		return
 	multiplayer_socket.poll()
@@ -1032,6 +1085,8 @@ func set_remote_player_state(player_id: String, state: Dictionary) -> void:
 
 
 func send_multiplayer_position() -> void:
+	if game_mode != GAME_MODE_MULTIPLAYER:
+		return
 	if multiplayer_socket == null or multiplayer_socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		return
 	if crew.is_empty() or active_crew < 0 or active_crew >= crew.size():
@@ -1123,6 +1178,8 @@ func get_multiplayer_time() -> float:
 
 
 func update_multiplayer_ui() -> void:
+	if multiplayer_row:
+		multiplayer_row.visible = game_mode == GAME_MODE_MULTIPLAYER
 	if multiplayer_connect_button:
 		var next_button_text := "Disconnect" if multiplayer_socket != null else "Connect"
 		if multiplayer_connect_button.text != next_button_text:
@@ -1222,7 +1279,7 @@ func build_hud() -> void:
 	pause_button.pressed.connect(toggle_pause)
 	root.add_child(pause_button)
 
-	var multiplayer_row := HBoxContainer.new()
+	multiplayer_row = HBoxContainer.new()
 	multiplayer_row.add_theme_constant_override("separation", 6)
 	root.add_child(multiplayer_row)
 
@@ -1405,6 +1462,7 @@ func build_hud() -> void:
 
 	build_breach_popup()
 	build_pause_overlay()
+	build_start_overlay()
 	connect_button_sounds(hud_layer)
 	update_hud()
 
@@ -1476,6 +1534,60 @@ func build_pause_overlay() -> void:
 	root.add_child(log_label)
 
 	update_pause_overlay_layout()
+
+
+func build_start_overlay() -> void:
+	start_overlay = Control.new()
+	start_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	hud_layer.add_child(start_overlay)
+
+	start_backdrop = ColorRect.new()
+	start_backdrop.color = Color(0.02, 0.025, 0.035, 0.84)
+	start_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	start_overlay.add_child(start_backdrop)
+
+	start_panel = PanelContainer.new()
+	start_panel.custom_minimum_size = Vector2(520, 220)
+	start_overlay.add_child(start_panel)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 24)
+	margin.add_theme_constant_override("margin_top", 22)
+	margin.add_theme_constant_override("margin_right", 24)
+	margin.add_theme_constant_override("margin_bottom", 22)
+	start_panel.add_child(margin)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 18)
+	margin.add_child(box)
+
+	start_title_label = Label.new()
+	start_title_label.text = "SpaceShipCrewSimulator"
+	start_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	start_title_label.add_theme_font_size_override("font_size", 28)
+	start_title_label.add_theme_color_override("font_color", Color8(238, 244, 250))
+	box.add_child(start_title_label)
+
+	var button_row := HBoxContainer.new()
+	button_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	button_row.add_theme_constant_override("separation", 14)
+	box.add_child(button_row)
+
+	start_singleplayer_button = Button.new()
+	start_singleplayer_button.text = "Singleplayer"
+	start_singleplayer_button.custom_minimum_size = Vector2(190, 54)
+	start_singleplayer_button.icon = make_atlas_icon(crew_texture, 0, 4)
+	start_singleplayer_button.pressed.connect(select_singleplayer_mode)
+	button_row.add_child(start_singleplayer_button)
+
+	start_multiplayer_button = Button.new()
+	start_multiplayer_button.text = "Multiplayer"
+	start_multiplayer_button.custom_minimum_size = Vector2(190, 54)
+	start_multiplayer_button.icon = make_atlas_icon(hud_widget_texture, 2, 16)
+	start_multiplayer_button.pressed.connect(select_multiplayer_mode)
+	button_row.add_child(start_multiplayer_button)
+
+	update_start_overlay_layout()
 
 
 func build_breach_popup() -> void:
@@ -3194,6 +3306,22 @@ func update_pause_overlay_layout() -> void:
 		pause_panel.position = (viewport_size - panel_size) * 0.5
 
 
+func update_start_overlay_layout() -> void:
+	if start_overlay == null:
+		return
+	var viewport_size := get_viewport_rect().size
+	start_overlay.position = Vector2.ZERO
+	start_overlay.size = viewport_size
+	if start_backdrop:
+		start_backdrop.position = Vector2.ZERO
+		start_backdrop.size = viewport_size
+	if start_panel:
+		var panel_size := Vector2(minf(520.0, maxf(320.0, viewport_size.x - 36.0)), 220.0)
+		start_panel.custom_minimum_size = panel_size
+		start_panel.size = panel_size
+		start_panel.position = (viewport_size - panel_size) * 0.5
+
+
 func build_debug_log_text() -> String:
 	var log_text := ""
 	for line in event_log:
@@ -3381,10 +3509,16 @@ func update_hud() -> void:
 
 	update_ship_prompt_layout()
 	update_hull_breach_alert_layout()
+	update_start_overlay_layout()
 	if hull_breach_alert_label:
 		hull_breach_alert_label.visible = hull_breach_alert_timer > 0.0
 
-	phase_label.text = "Phase: " + game_phase.capitalize()
+	var mode_label := "Select mode"
+	if game_mode == GAME_MODE_SINGLEPLAYER:
+		mode_label = "Singleplayer"
+	elif game_mode == GAME_MODE_MULTIPLAYER:
+		mode_label = "Multiplayer"
+	phase_label.text = mode_label + " | Phase: " + game_phase.capitalize()
 	var reactor_boost_text := " | Boost +1 " + format_seconds(reactor_boost_timer) if reactor_boost_timer > 0.0 else ""
 	ship_label.text = "Hull %s %d%% | Shield %s %d/%d\nO2 %s %d%% | P %s %d%% | Scrap %d\nReactor %s %d/%d%s" % [
 		format_status_bar(ship_hull, 100.0),
@@ -3432,6 +3566,7 @@ func update_hud() -> void:
 	else:
 		var pct := int((float(current_task["progress"]) / float(current_task["duration"])) * 100.0)
 		ship_prompt_label.text = current_task["label"] + " " + str(clampi(pct, 0, 100)) + "%"
+	ship_prompt_label.visible = game_mode != GAME_MODE_MENU
 
 	if game_phase == "reward":
 		reward_label.text = "Enemy disabled. Choose one jump node. The prototype ends after the jump."
@@ -3995,6 +4130,8 @@ func draw_crew() -> void:
 
 
 func draw_remote_players() -> void:
+	if game_mode != GAME_MODE_MULTIPLAYER:
+		return
 	for player_id in remote_players.keys():
 		var player: Dictionary = remote_players[player_id]
 		var pos := world_to_screen(Vector2(player.get("draw_pos", player["pos"])))
@@ -4292,6 +4429,14 @@ func run_smoke_checks() -> Dictionary:
 		var first_sfx: AudioStreamPlayer = sound_players.values()[0]
 		if absf(first_sfx.volume_db - expected_sfx_db) > 0.01:
 			failures.append("SFX player volume is not set to the 10% default.")
+	if game_mode != GAME_MODE_MENU:
+		failures.append("Game should boot into the mode selection screen.")
+	if start_overlay == null or not start_overlay.visible:
+		failures.append("Start mode screen should be visible at boot.")
+	if start_singleplayer_button == null or start_multiplayer_button == null:
+		failures.append("Start mode buttons are missing.")
+	if multiplayer_row != null and multiplayer_row.visible:
+		failures.append("Multiplayer UI should be hidden on the mode selection screen.")
 	if multiplayer_socket != null or multiplayer_enabled or multiplayer_connected:
 		failures.append("Multiplayer should start disconnected.")
 	if multiplayer_url != MULTIPLAYER_DEFAULT_URL:
@@ -4303,6 +4448,22 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Multiplayer URL field does not show the local WebSocket default.")
 		if multiplayer_connect_button.text != "Connect":
 			failures.append("Multiplayer button should start as Connect.")
+	select_singleplayer_mode()
+	if game_mode != GAME_MODE_SINGLEPLAYER:
+		failures.append("Singleplayer button did not enter singleplayer mode.")
+	if start_overlay != null and start_overlay.visible:
+		failures.append("Start mode screen should hide after choosing singleplayer.")
+	if multiplayer_socket != null or multiplayer_enabled or multiplayer_connected:
+		failures.append("Singleplayer should not open a WebSocket.")
+	if multiplayer_row != null and multiplayer_row.visible:
+		failures.append("Singleplayer should not show the multiplayer UI.")
+	if not remote_players.is_empty():
+		failures.append("Singleplayer should not keep remote players.")
+	set_game_mode(GAME_MODE_MULTIPLAYER)
+	if multiplayer_row == null or not multiplayer_row.visible:
+		failures.append("Multiplayer mode should show the multiplayer UI.")
+	if multiplayer_url != get_default_multiplayer_url():
+		failures.append("Multiplayer mode did not apply the default WebSocket URL.")
 	handle_multiplayer_message({
 		"type": "welcome",
 		"id": "local_test",
@@ -4354,10 +4515,9 @@ func run_smoke_checks() -> Dictionary:
 	handle_multiplayer_message({"type": "player_left", "id": "peer_test"})
 	if remote_players.has("peer_test"):
 		failures.append("Multiplayer player_left did not remove the remote player.")
-	multiplayer_client_id = ""
-	multiplayer_status = "MP offline"
-	remote_players.clear()
-	update_multiplayer_ui()
+	set_game_mode(GAME_MODE_SINGLEPLAYER)
+	if not remote_players.is_empty():
+		failures.append("Returning to singleplayer did not clear remote players.")
 	if game_paused or pause_overlay.visible or log_label.visible:
 		failures.append("Pause debug log should start hidden.")
 	toggle_pause()
