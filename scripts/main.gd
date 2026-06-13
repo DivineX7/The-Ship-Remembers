@@ -1,6 +1,6 @@
 extends Node2D
 
-const BUILD_VERSION := "0.1012"
+const BUILD_VERSION := "0.1014"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
@@ -398,6 +398,10 @@ var scrap_processor_resource_label: Label
 var scrap_processor_bonus_label: Label
 var scrap_processor_progress_bar: ProgressBar
 var scrap_processor_button: Button
+var scrap_processor_inventory_slots: Dictionary = {}
+var scrap_processor_inventory_labels: Dictionary = {}
+var scrap_processor_inventory_icons: Dictionary = {}
+var scrap_processor_inventory_backgrounds: Dictionary = {}
 var crafting_table_menu: PanelContainer
 var crafting_table_resource_label: Label
 var crafting_table_recipe_label: Label
@@ -767,8 +771,20 @@ func make_system_panel_icon(sys_key: String) -> Texture2D:
 
 func setup_item_definitions() -> void:
 	item_definitions = {
-		"scrap": {"id": "scrap", "name": "Scrap", "max_stack": 99, "icon_frame": 0},
-		"metal": {"id": "metal", "name": "Metal", "max_stack": 99, "icon_frame": 1}
+		"scrap": {
+			"id": "scrap",
+			"name": "Scrap",
+			"max_stack": 99,
+			"icon_frame": 0,
+			"description": "Raw salvage from fights and events. Drag it to Recycler Scrap, then process it into Metal."
+		},
+		"metal": {
+			"id": "metal",
+			"name": "Metal",
+			"max_stack": 99,
+			"icon_frame": 1,
+			"description": "Processed crafting material. Drag it to Upgrade Metal to craft ship upgrades."
+		}
 	}
 	ship_storage["scrap"] = int(ship_storage.get("scrap", 0))
 	ship_storage["metal"] = int(ship_storage.get("metal", 0))
@@ -789,6 +805,16 @@ func get_item_icon(item_id: String) -> Texture2D:
 	if definition.is_empty():
 		return null
 	return make_atlas_icon(inventory_items_texture, int(definition.get("icon_frame", 0)), INVENTORY_ITEM_COLUMNS)
+
+
+func get_item_tooltip(item_id: String, amount: int = 0) -> String:
+	var definition := get_item_definition(item_id)
+	if definition.is_empty():
+		return ""
+	var item_name := String(definition.get("name", item_id))
+	var amount_text := " x" + str(amount) if amount > 0 else ""
+	var description := String(definition.get("description", ""))
+	return item_name + amount_text + "\n" + description
 
 
 func inventory_create_empty() -> Array:
@@ -1116,6 +1142,8 @@ func inventory_remove_from_source(source: Dictionary, item_id: String, amount: i
 func inventory_add_to_target(target: Dictionary, item_id: String, amount: int) -> bool:
 	var target_type := String(target.get("type", ""))
 	match target_type:
+		"character_auto":
+			return inventory_add_item(item_id, amount)
 		"character":
 			return inventory_add_to_slot(int(target.get("index", -1)), item_id, amount)
 		"ship_storage":
@@ -1151,6 +1179,11 @@ func inventory_transfer_stack(source: Dictionary, target: Dictionary) -> bool:
 	inventory_drag_payload.clear()
 	update_resource_menus()
 	return true
+
+
+func inventory_source_is_recycler_slot(source: Dictionary) -> bool:
+	var source_type := String(source.get("type", ""))
+	return source_type == DEVICE_SCRAP_PROCESSOR_INPUT or source_type == DEVICE_SCRAP_PROCESSOR_OUTPUT
 
 
 func update_resource_menus() -> void:
@@ -2792,7 +2825,7 @@ func build_scrap_processor_menu() -> void:
 	scrap_processor_menu = PanelContainer.new()
 	scrap_processor_menu.visible = false
 	scrap_processor_menu.mouse_filter = Control.MOUSE_FILTER_STOP
-	scrap_processor_menu.custom_minimum_size = Vector2(360, 240)
+	scrap_processor_menu.custom_minimum_size = Vector2(390, 330)
 	hud_layer.add_child(scrap_processor_menu)
 
 	var margin := MarginContainer.new()
@@ -2834,6 +2867,62 @@ func build_scrap_processor_menu() -> void:
 	scrap_processor_resource_label = Label.new()
 	scrap_processor_resource_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root.add_child(scrap_processor_resource_label)
+
+	var recycler_inventory_label := Label.new()
+	recycler_inventory_label.text = "Recycler Inventory"
+	recycler_inventory_label.add_theme_color_override("font_color", Color8(178, 196, 210))
+	root.add_child(recycler_inventory_label)
+
+	var recycler_inventory_row := HBoxContainer.new()
+	recycler_inventory_row.add_theme_constant_override("separation", 10)
+	root.add_child(recycler_inventory_row)
+
+	scrap_processor_inventory_slots.clear()
+	scrap_processor_inventory_labels.clear()
+	scrap_processor_inventory_icons.clear()
+	scrap_processor_inventory_backgrounds.clear()
+	var recycler_slot_configs := [
+		{"key": DEVICE_SCRAP_PROCESSOR_INPUT, "label": "Input Scrap", "item_id": "scrap"},
+		{"key": DEVICE_SCRAP_PROCESSOR_OUTPUT, "label": "Output Metal", "item_id": "metal"}
+	]
+	for config in recycler_slot_configs:
+		var device_key := String(config["key"])
+		var device_item_id := String(config["item_id"])
+		var recycler_slot := Control.new()
+		recycler_slot.mouse_filter = Control.MOUSE_FILTER_STOP
+		recycler_slot.custom_minimum_size = Vector2(150, 58)
+		recycler_slot.gui_input.connect(_on_inventory_source_gui_input.bind({"type": device_key, "item_id": device_item_id}))
+		recycler_inventory_row.add_child(recycler_slot)
+		scrap_processor_inventory_slots[device_key] = recycler_slot
+
+		var slot_background := TextureRect.new()
+		slot_background.texture = make_inventory_ui_texture(INVENTORY_UI_FRAME_STORAGE)
+		slot_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		slot_background.stretch_mode = TextureRect.STRETCH_SCALE
+		slot_background.position = Vector2(0, 9)
+		slot_background.size = Vector2(40, 40)
+		recycler_slot.add_child(slot_background)
+		scrap_processor_inventory_backgrounds[device_key] = slot_background
+
+		var slot_icon := TextureRect.new()
+		slot_icon.texture = get_item_icon(device_item_id)
+		slot_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		slot_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		slot_icon.position = Vector2(4, 13)
+		slot_icon.size = Vector2(32, 32)
+		recycler_slot.add_child(slot_icon)
+		scrap_processor_inventory_icons[device_key] = slot_icon
+
+		var slot_label := Label.new()
+		slot_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		slot_label.position = Vector2(48, 7)
+		slot_label.size = Vector2(96, 44)
+		slot_label.clip_text = true
+		slot_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		slot_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		slot_label.add_theme_font_size_override("font_size", 13)
+		recycler_slot.add_child(slot_label)
+		scrap_processor_inventory_labels[device_key] = slot_label
 
 	scrap_processor_status_label = Label.new()
 	scrap_processor_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -5376,7 +5465,7 @@ func update_scrap_processor_menu_layout() -> void:
 		return
 	var view_rect := get_play_view_rect()
 	var viewport_size := get_viewport_rect().size
-	var panel_size := Vector2(min(390.0, max(300.0, view_rect.size.x - 32.0)), 246.0)
+	var panel_size := Vector2(min(410.0, max(320.0, view_rect.size.x - 32.0)), 330.0)
 	scrap_processor_menu.custom_minimum_size = panel_size
 	scrap_processor_menu.size = panel_size
 	var anchor := world_to_screen(get_system_world_position("scrap_processor")) + Vector2(34, -120)
@@ -5627,6 +5716,18 @@ func update_scrap_processor_menu_ui() -> void:
 	var progress_ratio := clampf(scrap_processing_progress / maxf(0.1, scrap_processing_duration), 0.0, 1.0)
 	if scrap_processor_resource_label:
 		scrap_processor_resource_label.text = "Input Scrap %d | Output Metal %d" % [device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap"), device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal")]
+	for device_key in scrap_processor_inventory_labels.keys():
+		var device_item_id := inventory_device_item_id(String(device_key))
+		var device_amount: int = device_storage_count(String(device_key), device_item_id)
+		var recycler_label := "Input Scrap" if String(device_key) == DEVICE_SCRAP_PROCESSOR_INPUT else "Output Metal"
+		var slot_label: Label = scrap_processor_inventory_labels[device_key]
+		slot_label.text = recycler_label + "\n" + str(device_amount)
+		if scrap_processor_inventory_slots.has(device_key):
+			var slot_control: Control = scrap_processor_inventory_slots[device_key]
+			slot_control.tooltip_text = inventory_device_label(String(device_key)) + "\n" + get_item_tooltip(device_item_id, device_amount)
+		if scrap_processor_inventory_icons.has(device_key):
+			var slot_icon: TextureRect = scrap_processor_inventory_icons[device_key]
+			slot_icon.texture = get_item_icon(device_item_id)
 	if scrap_processor_status_label:
 		if scrap_processing_active:
 			scrap_processor_status_label.text = "Processing 1 Scrap - %d%%" % int(round(progress_ratio * 100.0))
@@ -5868,8 +5969,11 @@ func complete_inventory_drag(global_pos: Vector2) -> void:
 		return
 	var target := get_inventory_drop_target(global_pos)
 	if target.is_empty():
-		inventory_drag_payload.clear()
-		return
+		if inventory_source_is_recycler_slot(inventory_drag_payload):
+			target = {"type": "character_auto"}
+		else:
+			inventory_drag_payload.clear()
+			return
 	inventory_transfer_stack(inventory_drag_payload, target)
 	inventory_drag_payload.clear()
 	update_inventory_menu_ui()
@@ -5887,6 +5991,10 @@ func get_inventory_drop_target(global_pos: Vector2) -> Dictionary:
 		var device_slot: Control = inventory_device_slots[device_key]
 		if device_slot.get_global_rect().has_point(global_pos):
 			return {"type": String(device_key), "item_id": inventory_device_item_id(String(device_key))}
+	for recycler_device_key in scrap_processor_inventory_slots.keys():
+		var recycler_slot: Control = scrap_processor_inventory_slots[recycler_device_key]
+		if recycler_slot.get_global_rect().has_point(global_pos):
+			return {"type": String(recycler_device_key), "item_id": inventory_device_item_id(String(recycler_device_key))}
 	return {}
 
 
@@ -5938,6 +6046,8 @@ func update_inventory_menu_ui() -> void:
 		var amount: int = max(0, int(slot.get("amount", 0)))
 		var occupied: bool = is_valid_item(item_id) and amount > 0
 		var selected: bool = occupied and i == inventory_selected_slot
+		if inventory_slot_buttons[i]:
+			inventory_slot_buttons[i].tooltip_text = get_item_tooltip(item_id, amount) if occupied else ""
 		if inventory_slot_backgrounds[i]:
 			inventory_slot_backgrounds[i].texture = make_inventory_ui_texture(INVENTORY_UI_FRAME_SELECTED if selected else INVENTORY_UI_FRAME_EMPTY)
 		if inventory_slot_item_icons[i]:
@@ -5948,7 +6058,11 @@ func update_inventory_menu_ui() -> void:
 		var label: Label = inventory_storage_labels[item_id]
 		var definition: Dictionary = get_item_definition(String(item_id))
 		var item_name := String(definition.get("name", item_id))
-		label.text = item_name + " " + str(ship_storage_count(String(item_id)))
+		var storage_amount: int = ship_storage_count(String(item_id))
+		label.text = item_name + " " + str(storage_amount)
+		if inventory_storage_slots.has(item_id):
+			var storage_slot: Control = inventory_storage_slots[item_id]
+			storage_slot.tooltip_text = get_item_tooltip(String(item_id), storage_amount)
 		if inventory_storage_icons.has(item_id):
 			var icon: TextureRect = inventory_storage_icons[item_id]
 			icon.texture = get_item_icon(String(item_id))
@@ -5957,6 +6071,9 @@ func update_inventory_menu_ui() -> void:
 		var device_amount: int = device_storage_count(String(device_key), device_item_id)
 		var device_label: Label = inventory_device_labels[device_key]
 		device_label.text = inventory_device_label(String(device_key)) + "\n" + str(device_amount)
+		if inventory_device_slots.has(device_key):
+			var device_slot: Control = inventory_device_slots[device_key]
+			device_slot.tooltip_text = inventory_device_label(String(device_key)) + "\n" + get_item_tooltip(device_item_id, device_amount)
 		if inventory_device_icons.has(device_key):
 			var device_icon: TextureRect = inventory_device_icons[device_key]
 			device_icon.texture = get_item_icon(device_item_id)
@@ -7464,6 +7581,9 @@ func run_smoke_checks() -> Dictionary:
 		if inventory_selected_slot != -1:
 			failures.append("Empty inventory slot should not remain selected.")
 		inventory_add_item("metal", 1)
+		update_inventory_menu_ui()
+		if not String(inventory_slot_buttons[0].tooltip_text).contains("Processed crafting material"):
+			failures.append("Occupied inventory slot does not expose the item tooltip text.")
 		_on_inventory_slot_pressed(0)
 		if inventory_selected_slot != 0:
 			failures.append("Clicking an occupied inventory slot did not select it.")
@@ -7499,6 +7619,8 @@ func run_smoke_checks() -> Dictionary:
 		use_system("scrap_processor")
 		if not scrap_processor_menu_is_open():
 			failures.append("Scrap Processor interaction did not open the popup.")
+		if scrap_processor_inventory_slots.size() != 2 or not scrap_processor_inventory_slots.has(DEVICE_SCRAP_PROCESSOR_INPUT) or not scrap_processor_inventory_slots.has(DEVICE_SCRAP_PROCESSOR_OUTPUT):
+			failures.append("Scrap Processor popup should expose exactly 2 inventory slots.")
 		ship_storage = {"scrap": 0, "metal": 0}
 		scrap_processor_input = {"scrap": 2}
 		scrap_processor_output = {"metal": 0}
@@ -7516,6 +7638,11 @@ func run_smoke_checks() -> Dictionary:
 		update_scrap_processing(scrap_processing_duration + 0.1)
 		if scrap_processing_active or scrap_processing_progress != 0.0 or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") != 1 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 1:
 			failures.append("Scrap Processor did not finish one scrap into one metal while popup was closed.")
+		var metal_before_pull: int = inventory_count_item("metal")
+		inventory_drag_payload = {"type": DEVICE_SCRAP_PROCESSOR_OUTPUT, "item_id": "metal"}
+		complete_inventory_drag(Vector2(-9999.0, -9999.0))
+		if inventory_count_item("metal") != metal_before_pull + 1 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 0:
+			failures.append("Scrap Processor output slot could not be pulled into character inventory.")
 		var qm_actor: Dictionary = make_crew_member_from_character(CHARACTER_QUARTERMASTER, get_system_world_position("scrap_processor"))
 		crew[active_crew] = qm_actor
 		ship_storage = {"scrap": 0, "metal": 0}

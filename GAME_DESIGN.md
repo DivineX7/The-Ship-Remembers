@@ -40,6 +40,20 @@ Das Spiel nutzt eine 2D-Top-down-Perspektive wie `Space Station 13/14`.
 - Lesbarkeit vor Detailfülle.
 - Räume bekommen starke Funktionsidentität: Brücke, Maschinenraum, Medbay, Waffenraum, Fracht, Quartiere.
 
+### Asset-Lesbarkeit
+
+Alle Item-, Ressourcen- und UI-Grafiken müssen auf den ersten Blick erkennbar machen, was sie darstellen. Ein Sprite ist erst gut genug, wenn der Spieler ohne Tooltip oder Text sofort versteht, ob es sich zum Beispiel um `Scrap`, `Metal`, ein Upgrade-Teil, einen Container oder ein System-Icon handelt.
+
+Besonders `Scrap` muss klar als roher Schrott lesbar sein:
+
+- unregelmäßiger Haufen statt sauberer Blockform
+- mehrere unterschiedliche Teile wie Metallplatten, Rohre, Schrauben, Kabel und kleine Bruchstücke
+- rostige/orange Akzente und dunkle gebrauchte Metallfarben
+- chaotische Silhouette mit Kanten und Überlappungen
+- deutlicher Unterschied zu `Metal`, das sauberer, heller, geordneter und eher wie Barren oder Platte aussehen soll
+
+Für kleine `32x32`-Sprites gilt: starke Silhouette zuerst, Details danach. Farbige Statuslichter oder Akzente dürfen helfen, dürfen aber die Grundform nicht ersetzen. Wenn ein Icon nur wie ein abstrakter Fleck, eine generische Kiste oder ein unklarer grauer Block wirkt, muss es überarbeitet werden.
+
 ### Kamera
 
 - Standard: Schiff von oben, leicht herausgezoomt.
@@ -201,14 +215,15 @@ Das Basic Inventory ist in zwei Ebenen getrennt:
 - Character Inventory: Jeder lokale Charakter hat `12` persönliche Slots für Items wie `Scrap` oder `Metal`.
 - Ship Storage: Schiffweite Ressourcen wie `Scrap` und `Metal`, getrennt vom Character Inventory.
 - Device Slots: Maschinen wie `Scrap Processor` und `Crafting Table` haben einfache Eingabe-/Ausgabe-Slots.
+- Der `Scrap Processor` zeigt sein eigenes kleines Inventar direkt im Processor-Popup. Es hat genau `2` Slots: `Input Scrap` und `Output Metal`.
 
 Das Inventory wird mit `Tab` geöffnet und pausiert das Spiel nicht. Der erste Charakter startet mit `3 Scrap` im Character Inventory.
 
 Erste Interaktion:
 
 - `Scrap` kann aus dem Character Inventory per Drag-and-drop in den `Scrap Processor` gelegt werden.
-- Im `Scrap Processor`-Popup wird per Linksklick ein Scrap zu Metal verarbeitet.
-- Das fertige `Metal` liegt im Output des `Scrap Processor`.
+- Im `Scrap Processor`-Popup wird per Linksklick ein Scrap aus `Input Scrap` zu Metal verarbeitet.
+- Das fertige `Metal` liegt in `Output Metal` und kann wieder ins Character Inventory gezogen werden.
 - `Metal` kann per Drag-and-drop in den `Crafting Table` gelegt werden.
 - Der `Crafting Table` nutzt sein geladenes Metal, um `Fire-Retardant Insulation` zu bauen.
 

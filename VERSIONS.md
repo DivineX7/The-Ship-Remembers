@@ -2,6 +2,28 @@
 
 Diese Datei ist die zentrale Aenderungshistorie fuer Build-Versionen. Neue Eintraege kommen oben dazu.
 
+## `0.1014` - Scrap Processor Inventory Slots
+
+Commit: noch nicht erstellt
+Datum: `2026-06-13`
+
+- `Scrap Processor`-Popup zeigt jetzt ein eigenes 2-Slot-Inventar.
+- Die zwei Slots sind `Input Scrap` und `Output Metal` und nutzen dieselben Device-Daten wie das Tab-Inventory.
+- Der Processor zieht Scrap beim Verarbeiten automatisch aus `Input Scrap`.
+- Output-Metal kann aus dem Processor-Slot wieder ins Character Inventory gezogen werden.
+- Smoke-Test prueft die 2 Slots und den Output-Transfer ins Character Inventory.
+- Godot-Build-Version auf `0.1014`.
+
+## `0.1013` - Inventory Item Tooltips
+
+Commit: noch nicht erstellt
+Datum: `2026-06-13`
+
+- Inventory-Items haben jetzt kurze Hover-Beschreibungen.
+- Character-Inventory-Slots, Ship-Storage-Slots und Device-Slots zeigen passende Tooltips fuer `Scrap` und `Metal`.
+- Smoke-Test prueft, dass belegte Inventory-Slots Tooltip-Text anzeigen.
+- Godot-Build-Version auf `0.1013`.
+
 ## `0.1012` - Inventory Device Transfer and Audio
 
 Commit: noch nicht erstellt
