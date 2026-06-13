@@ -24,6 +24,10 @@ Wichtig ist nicht maximale Simulation, sondern lesbare Komplexität:
 - Jede Aktion soll schnell verständlich sein.
 - Katastrophen dürfen eskalieren, aber nicht durch versteckte Detailregeln.
 
+## Sprache und Text
+
+Die Ingame-Sprache ist Englisch. UI-Texte, Systemnamen, Upgrades, Tooltips, Toasts, Logs und Spielerfeedback sollen im Spiel einheitlich auf Englisch formuliert sein.
+
 ## Perspektive und Grafikstil
 
 Das Spiel nutzt eine 2D-Top-down-Perspektive wie `Space Station 13/14`.
@@ -143,6 +147,53 @@ Heilt Crewmitglieder, stabilisiert schwere Verletzungen und reduziert langfristi
 
 Erzeugt oder verbessert Reparaturaktionen, Drohnen, Ersatzteile oder temporäre System-Buffs.
 
+### Schrottverarbeiter / Metallpresse
+
+Der Schrottverarbeiter ist eine Maschine, in die Scrap eingelegt wird. Die Maschine verarbeitet Scrap langsam zu Metall.
+
+Interaktion:
+
+- Der Spieler geht zur Maschine und drückt `E`.
+- Es öffnet sich ein Popup-Menü direkt zur Maschine.
+- Im Popup sieht man:
+  - wie viel Scrap im Schiff verfügbar ist
+  - ob gerade ein Scrap verarbeitet wird
+  - einen Ladebalken für den aktuellen Verarbeitungsvorgang
+  - wie viel Metall bereits hergestellt wurde
+- Die Maschine verarbeitet immer nur `1` Scrap gleichzeitig.
+- Nach Abschluss wird `1` Metall erzeugt und der nächste Scrap kann verarbeitet werden.
+
+Designziel:
+
+- Scrap ist die rohe Beute nach Kämpfen oder Events.
+- Metall ist die verarbeitete Bau- und Crafting-Ressource.
+- Der Spieler muss entscheiden, ob Crewzeit in Kampf/Reparatur oder Ressourcenverarbeitung investiert wird.
+- Der Quartermaster verarbeitet Scrap effizienter, schneller oder mit weniger Verlust.
+
+### Crafting Table / Upgrade-Werkbank
+
+Der Crafting Table ist ein Gerät, an dem aus Metall Upgrades hergestellt werden können.
+
+Interaktion:
+
+- Der Spieler geht zum Crafting Table und drückt `E`.
+- Es öffnet sich ein Crafting-Popup.
+- Das Popup zeigt:
+  - verfügbare Crafting-Rezepte
+  - Metallkosten
+  - ob das Upgrade bereits gebaut wurde
+  - eine kurze Wirkung des Upgrades
+
+Erstes Crafting-Upgrade:
+
+#### Fire-Retardant Insulation
+
+- Kosten: `3` Metall
+- Effekt: Die Wahrscheinlichkeit, dass durch Treffer oder Systemschäden ein Feuer entsteht, wird um `50%` reduziert.
+- Designzweck: Das Upgrade ist defensiv und macht das Schiff stabiler, ohne Schaden oder Waffen direkt zu erhöhen.
+
+Der Crafting Table soll anfangs nur wenige Upgrades enthalten. Er ist kein großes Inventarsystem, sondern ein klarer Ort, an dem Ressourcen in dauerhafte Schiffsverbesserungen umgewandelt werden.
+
 ## Crew
 
 Crewmitglieder haben wenige, aber spürbare Eigenschaften:
@@ -170,6 +221,14 @@ Ist stark gegen Eindringlinge. Kann Kameras und Sicherheitssysteme besser nutzen
 #### Quartermaster
 
 Kann Ressourcen effizienter verwalten, Gegenstände herstellen, Forschung betreiben und Blaupausen oder Module freischalten.
+
+Für den ersten Ressourcenloop ist der Quartermaster besonders stark an Schrottverarbeiter und Crafting Table:
+
+- verarbeitet Scrap schneller zu Metall
+- kann Crafting-Rezepte effizienter nutzen
+- reduziert eventuell Metallkosten oder Crafting-Zeit
+- erkennt in späteren Events bessere Loot-Optionen
+- ist die beste Rolle, um aus Beute langfristige Schiffsvorteile zu machen
 
 #### Engineer
 

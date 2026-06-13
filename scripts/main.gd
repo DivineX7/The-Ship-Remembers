@@ -1,6 +1,6 @@
 extends Node2D
 
-const BUILD_VERSION := "0.1005"
+const BUILD_VERSION := "0.1010"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
@@ -15,6 +15,7 @@ const HUD_MIN_HEIGHT := 220.0
 const SPRITE_SOURCE_SIZE := 32.0
 const HULL_BREACH_SOURCE_SIZE := 64.0
 const REACTOR_BOOST_DURATION := 120.0
+const FIRE_INSULATION_METAL_COST := 3
 const BREACH_SEVERITIES := ["crack", "hole", "rupture"]
 const BREACH_POPUP_SIZE := Vector2(520, 244)
 const HULL_BREACH_ALERT_DURATION := 2.6
@@ -267,6 +268,11 @@ var reactor_boost_timer := 0.0
 var reactor_boost_bonus := 0
 var pilot_evasive_active := false
 var scrap := 0
+var metal := 0
+var scrap_processing_active := false
+var scrap_processing_progress := 0.0
+var scrap_processing_duration := 6.0
+var fire_insulation_built := false
 var game_phase := "standby"
 var game_paused := false
 var enemy_active := false
@@ -372,6 +378,18 @@ var pilot_evasive_button: Button
 var pilot_power_labels: Dictionary = {}
 var pilot_power_minus_buttons: Dictionary = {}
 var pilot_power_plus_buttons: Dictionary = {}
+var scrap_processor_menu: PanelContainer
+var scrap_processor_status_label: Label
+var scrap_processor_resource_label: Label
+var scrap_processor_bonus_label: Label
+var scrap_processor_progress_bar: ProgressBar
+var scrap_processor_button: Button
+var crafting_table_menu: PanelContainer
+var crafting_table_resource_label: Label
+var crafting_table_recipe_label: Label
+var crafting_table_status_label: Label
+var crafting_table_effect_label: Label
+var crafting_table_button: Button
 var room_world_labels: Array = []
 var system_world_labels: Dictionary = {}
 var crew_world_labels: Array = []
@@ -411,6 +429,8 @@ var system_damage_texture: Texture2D
 var room_alert_texture: Texture2D
 var room_prop_texture_64: Texture2D
 var room_prop_texture_96: Texture2D
+var workshop_machine_texture: Texture2D
+var resource_crafting_icon_texture: Texture2D
 
 const SOUND_RATE := 22050
 const MUSIC_PATHS := {
@@ -478,10 +498,13 @@ func _process(delta: float) -> void:
 	handle_movement(delta)
 	update_queued_action()
 	update_task(delta)
+	update_scrap_processing(delta)
 	update_combat(delta)
 	update_environment(delta)
 	update_alert_sounds()
 	update_timers(delta)
+	update_crafting_table_menu_state()
+	update_scrap_processor_menu_state()
 	update_pilot_power_menu_state()
 	update_camera(delta)
 	update_world_labels()
@@ -498,6 +521,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		ensure_audio_from_user_action()
 		if event.keycode == KEY_ESCAPE:
+			if close_crafting_table_menu():
+				get_viewport().set_input_as_handled()
+				return
+			if close_scrap_processor_menu():
+				get_viewport().set_input_as_handled()
+				return
 			if close_pilot_power_menu():
 				get_viewport().set_input_as_handled()
 				return
@@ -545,12 +574,15 @@ func load_graphics() -> void:
 	room_alert_texture = load_png_texture("res://assets/graphics/room_alert_overlays_64.png")
 	room_prop_texture_64 = load_png_texture("res://assets/graphics/room_props_64.png")
 	room_prop_texture_96 = load_png_texture("res://assets/graphics/room_props_96.png")
+	workshop_machine_texture = load_png_texture("res://assets/graphics/workshop_machines_64.png")
+	resource_crafting_icon_texture = load_png_texture("res://assets/graphics/resource_crafting_icons_32.png")
 
 
 func load_png_texture(path: String) -> Texture2D:
-	var resource := ResourceLoader.load(path)
-	if resource is Texture2D:
-		return resource
+	if ResourceLoader.exists(path):
+		var resource := ResourceLoader.load(path)
+		if resource is Texture2D:
+			return resource
 
 	var image := Image.new()
 	var error := image.load(path)
@@ -621,6 +653,10 @@ func system_frame(sys_key: String) -> int:
 			return 5
 		"medbay":
 			return 6
+		"scrap_processor":
+			return 1
+		"crafting_table":
+			return 1
 		_:
 			return 1
 
@@ -639,11 +675,23 @@ func room_prop_frame_for_system(sys_key: String) -> int:
 			return 4
 		"engines":
 			return 5
+		"scrap_processor":
+			return -1
+		"crafting_table":
+			return -1
 		_:
 			return -1
 
 
 func make_system_panel_icon(sys_key: String) -> Texture2D:
+	if sys_key == "scrap_processor":
+		var processor_icon := make_atlas_icon(workshop_machine_texture, 1, 6, 64.0)
+		if processor_icon != null:
+			return processor_icon
+	if sys_key == "crafting_table":
+		var crafting_icon := make_atlas_icon(workshop_machine_texture, 3, 6, 64.0)
+		if crafting_icon != null:
+			return crafting_icon
 	var prop_frame := room_prop_frame_for_system(sys_key)
 	if prop_frame >= 0:
 		var prop_icon := make_atlas_icon(room_prop_texture_96, prop_frame, 6, 96.0)
@@ -717,10 +765,12 @@ func setup_bulkheads() -> void:
 
 
 func setup_systems() -> void:
-	system_order = ["reactor", "pilot", "weapons", "shields", "life_support", "engines", "medbay"]
+	system_order = ["reactor", "scrap_processor", "crafting_table", "pilot", "weapons", "shields", "life_support", "engines", "medbay"]
 	power_order = ["life_support", "shields", "engines", "weapons", "medbay"]
 	systems = {
 		"reactor": {"label": "Reactor", "short": "R", "grid": Vector2i(18, 11), "room": "Tech", "hp": 100.0, "max_hp": 100.0, "specialist": "Engineer", "power_max": 0},
+		"scrap_processor": {"label": "Scrap Processor", "short": "M+", "grid": Vector2i(19, 7), "room": "Tech", "hp": 100.0, "max_hp": 100.0, "specialist": "Quartermaster", "power_max": 0},
+		"crafting_table": {"label": "Crafting Table", "short": "CT", "grid": Vector2i(18, 8), "room": "Tech", "hp": 100.0, "max_hp": 100.0, "specialist": "Quartermaster", "power_max": 0},
 		"pilot": {"label": "Pilot Console", "short": "P", "grid": Vector2i(11, 2), "room": "Pilot", "hp": 100.0, "max_hp": 100.0, "specialist": "Pilot", "power_max": 0},
 		"weapons": {"label": "Weapons", "short": "W", "grid": Vector2i(4, 4), "room": "Weapons", "hp": 100.0, "max_hp": 100.0, "specialist": "Engineer", "power_max": 2},
 		"shields": {"label": "Shields", "short": "S", "grid": Vector2i(19, 4), "room": "Tech", "hp": 100.0, "max_hp": 100.0, "specialist": "Engineer", "power_max": 2},
@@ -1162,6 +1212,8 @@ func select_multiplayer_mode() -> void:
 
 func set_game_mode(mode: String) -> void:
 	close_pilot_power_menu()
+	close_scrap_processor_menu()
+	close_crafting_table_menu()
 	apply_selected_character_to_local_crew()
 	game_mode = mode
 	if start_overlay:
@@ -2140,6 +2192,8 @@ func build_hud() -> void:
 
 	build_breach_popup()
 	build_pilot_power_menu()
+	build_scrap_processor_menu()
+	build_crafting_table_menu()
 	build_pause_overlay()
 	build_start_overlay()
 	connect_button_sounds(hud_layer)
@@ -2244,6 +2298,162 @@ func build_pilot_power_menu() -> void:
 
 	update_pilot_power_menu_layout()
 	update_pilot_power_menu_ui()
+
+
+func build_scrap_processor_menu() -> void:
+	scrap_processor_menu = PanelContainer.new()
+	scrap_processor_menu.visible = false
+	scrap_processor_menu.mouse_filter = Control.MOUSE_FILTER_STOP
+	scrap_processor_menu.custom_minimum_size = Vector2(360, 240)
+	hud_layer.add_child(scrap_processor_menu)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_bottom", 12)
+	scrap_processor_menu.add_child(margin)
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 8)
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	margin.add_child(root)
+
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 8)
+	root.add_child(title_row)
+
+	var icon := TextureRect.new()
+	icon.texture = make_system_panel_icon("scrap_processor")
+	icon.custom_minimum_size = Vector2(38, 38)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	title_row.add_child(icon)
+
+	var title := Label.new()
+	title.text = "Scrap Processor"
+	title.add_theme_font_size_override("font_size", 22)
+	title.add_theme_color_override("font_color", Color8(238, 246, 255))
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(title)
+
+	var close_button := Button.new()
+	close_button.text = "Close"
+	close_button.custom_minimum_size = Vector2(76, 28)
+	close_button.pressed.connect(func() -> void: close_scrap_processor_menu())
+	title_row.add_child(close_button)
+
+	scrap_processor_resource_label = Label.new()
+	scrap_processor_resource_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root.add_child(scrap_processor_resource_label)
+
+	scrap_processor_status_label = Label.new()
+	scrap_processor_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root.add_child(scrap_processor_status_label)
+
+	scrap_processor_progress_bar = ProgressBar.new()
+	scrap_processor_progress_bar.min_value = 0.0
+	scrap_processor_progress_bar.max_value = 100.0
+	scrap_processor_progress_bar.show_percentage = false
+	scrap_processor_progress_bar.custom_minimum_size = Vector2(0, 20)
+	scrap_processor_progress_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root.add_child(scrap_processor_progress_bar)
+
+	scrap_processor_bonus_label = Label.new()
+	scrap_processor_bonus_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	scrap_processor_bonus_label.add_theme_color_override("font_color", Color8(126, 222, 210))
+	root.add_child(scrap_processor_bonus_label)
+
+	scrap_processor_button = Button.new()
+	scrap_processor_button.text = "Process Scrap"
+	scrap_processor_button.custom_minimum_size = Vector2(0, 34)
+	scrap_processor_button.pressed.connect(start_scrap_processing)
+	root.add_child(scrap_processor_button)
+
+	update_scrap_processor_menu_layout()
+	update_scrap_processor_menu_ui()
+
+
+func build_crafting_table_menu() -> void:
+	crafting_table_menu = PanelContainer.new()
+	crafting_table_menu.visible = false
+	crafting_table_menu.mouse_filter = Control.MOUSE_FILTER_STOP
+	crafting_table_menu.custom_minimum_size = Vector2(420, 260)
+	hud_layer.add_child(crafting_table_menu)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_bottom", 12)
+	crafting_table_menu.add_child(margin)
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 8)
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	margin.add_child(root)
+
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 8)
+	root.add_child(title_row)
+
+	var icon := TextureRect.new()
+	icon.texture = make_system_panel_icon("crafting_table")
+	icon.custom_minimum_size = Vector2(38, 38)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	title_row.add_child(icon)
+
+	var title := Label.new()
+	title.text = "Crafting Table"
+	title.add_theme_font_size_override("font_size", 22)
+	title.add_theme_color_override("font_color", Color8(238, 246, 255))
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(title)
+
+	var close_button := Button.new()
+	close_button.text = "Close"
+	close_button.custom_minimum_size = Vector2(76, 28)
+	close_button.pressed.connect(func() -> void: close_crafting_table_menu())
+	title_row.add_child(close_button)
+
+	crafting_table_resource_label = Label.new()
+	crafting_table_resource_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root.add_child(crafting_table_resource_label)
+
+	var recipe_row := HBoxContainer.new()
+	recipe_row.add_theme_constant_override("separation", 8)
+	root.add_child(recipe_row)
+
+	var recipe_icon := TextureRect.new()
+	recipe_icon.texture = make_atlas_icon(resource_crafting_icon_texture, 5, 8)
+	recipe_icon.custom_minimum_size = Vector2(34, 34)
+	recipe_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	recipe_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	recipe_row.add_child(recipe_icon)
+
+	crafting_table_recipe_label = Label.new()
+	crafting_table_recipe_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	crafting_table_recipe_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	recipe_row.add_child(crafting_table_recipe_label)
+
+	crafting_table_status_label = Label.new()
+	crafting_table_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root.add_child(crafting_table_status_label)
+
+	crafting_table_effect_label = Label.new()
+	crafting_table_effect_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	crafting_table_effect_label.add_theme_color_override("font_color", Color8(255, 206, 120))
+	root.add_child(crafting_table_effect_label)
+
+	crafting_table_button = Button.new()
+	crafting_table_button.text = "Craft Fire-Retardant Insulation"
+	crafting_table_button.custom_minimum_size = Vector2(0, 34)
+	crafting_table_button.pressed.connect(craft_fire_insulation)
+	root.add_child(crafting_table_button)
+
+	update_crafting_table_menu_layout()
+	update_crafting_table_menu_ui()
 
 
 func make_button_style(bg_color: Color, border_color: Color) -> StyleBoxFlat:
@@ -2865,6 +3075,10 @@ func use_system(sys_key: String) -> void:
 				start_task("operate_pilot", "Plot evasive course", sys_key, cell_center(sys["grid"]), 1.5)
 		"reactor":
 			start_task("boost_reactor", "Boost Reactor", sys_key, cell_center(sys["grid"]), 2.4)
+		"scrap_processor":
+			open_scrap_processor_menu()
+		"crafting_table":
+			open_crafting_table_menu()
 		"shields":
 			start_task("tune_shields", "Tune shield harmonics", sys_key, cell_center(sys["grid"]), 2.0)
 		"medbay":
@@ -3306,9 +3520,9 @@ func enemy_attack() -> void:
 	show_toast("Hull impact", Color8(255, 116, 92), EVENT_ICON_WARNING)
 
 	if heavy_enemy and randf() < 0.85:
-		if not queue_heavy_enemy_breach_warning(target_key) and randf() < 0.45:
+		if not queue_heavy_enemy_breach_warning(target_key) and roll_fire_spawn(0.45):
 			create_hazard_near_system(target_key, "fire")
-	elif randf() < (0.70 if heavy_enemy else 0.55):
+	elif roll_fire_spawn(0.70 if heavy_enemy else 0.55):
 		create_hazard_near_system(target_key, "fire")
 
 	add_log("Enemy shot hit " + systems[target_key]["label"] + ".")
@@ -3316,6 +3530,17 @@ func enemy_attack() -> void:
 		game_phase = "lost"
 		show_toast("Ship destroyed", Color8(255, 82, 74), EVENT_ICON_WARNING, 2.6)
 		add_log("Ship destroyed. Prototype run failed.")
+
+
+func get_fire_spawn_chance(base_chance: float) -> float:
+	var chance := clampf(base_chance, 0.0, 1.0)
+	if fire_insulation_built:
+		chance *= 0.5
+	return chance
+
+
+func roll_fire_spawn(base_chance: float) -> bool:
+	return randf() < get_fire_spawn_chance(base_chance)
 
 
 func update_environment(delta: float) -> void:
@@ -3371,7 +3596,7 @@ func update_environment(delta: float) -> void:
 		fire_damage_timer = 2.0
 		for hazard in hazards:
 			if hazard["type"] == "fire":
-				damage_random_system_in_room(hazard["room"], 4.0)
+				damage_system_near_fire(hazard, 4.0)
 
 	if all_crew_down() and game_phase != "lost" and enemy_variant != "heavy":
 		game_phase = "lost"
@@ -3857,6 +4082,8 @@ func get_effective_power(sys_key: String) -> int:
 
 
 func get_evasion() -> float:
+	if not system_is_online("engines"):
+		return 0.0
 	var engine_power := get_effective_power("engines")
 	if engine_power <= 0:
 		return 0.0
@@ -3913,6 +4140,33 @@ func damage_random_system_in_room(room_name: String, amount: float) -> void:
 	if candidates.is_empty():
 		return
 	damage_system(candidates[randi() % candidates.size()], amount)
+
+
+func get_systems_next_to_fire(hazard: Dictionary) -> Array:
+	var candidates := []
+	if not hazard.has("grid"):
+		return candidates
+	var fire_cell: Vector2i = hazard["grid"]
+	var fire_room := String(hazard.get("room", ""))
+	for key in system_order:
+		if not systems.has(key):
+			continue
+		var sys: Dictionary = systems[key]
+		if fire_room != "" and String(sys.get("room", "")) != fire_room:
+			continue
+		var sys_cell: Vector2i = sys["grid"]
+		var dx := absi(sys_cell.x - fire_cell.x)
+		var dy := absi(sys_cell.y - fire_cell.y)
+		if dx <= 1 and dy <= 1:
+			candidates.append(key)
+	return candidates
+
+
+func damage_system_near_fire(hazard: Dictionary, amount: float) -> void:
+	var candidates := get_systems_next_to_fire(hazard)
+	if candidates.is_empty():
+		return
+	damage_system(String(candidates[randi() % candidates.size()]), amount)
 
 
 func get_random_damage_target() -> String:
@@ -4421,6 +4675,48 @@ func update_pilot_power_menu_layout() -> void:
 	)
 
 
+func update_scrap_processor_menu_layout() -> void:
+	if not scrap_processor_menu:
+		return
+	var view_rect := get_play_view_rect()
+	var viewport_size := get_viewport_rect().size
+	var panel_size := Vector2(min(390.0, max(300.0, view_rect.size.x - 32.0)), 246.0)
+	scrap_processor_menu.custom_minimum_size = panel_size
+	scrap_processor_menu.size = panel_size
+	var anchor := world_to_screen(get_system_world_position("scrap_processor")) + Vector2(34, -120)
+	var min_pos := Vector2(view_rect.position.x + 12.0, 16.0)
+	var max_pos := Vector2(view_rect.end.x - panel_size.x - 12.0, viewport_size.y - panel_size.y - 16.0)
+	if max_pos.x < min_pos.x:
+		max_pos.x = min_pos.x
+	if max_pos.y < min_pos.y:
+		max_pos.y = min_pos.y
+	scrap_processor_menu.position = Vector2(
+		clampf(anchor.x, min_pos.x, max_pos.x),
+		clampf(anchor.y, min_pos.y, max_pos.y)
+	)
+
+
+func update_crafting_table_menu_layout() -> void:
+	if not crafting_table_menu:
+		return
+	var view_rect := get_play_view_rect()
+	var viewport_size := get_viewport_rect().size
+	var panel_size := Vector2(min(440.0, max(320.0, view_rect.size.x - 32.0)), 276.0)
+	crafting_table_menu.custom_minimum_size = panel_size
+	crafting_table_menu.size = panel_size
+	var anchor := world_to_screen(get_system_world_position("crafting_table")) + Vector2(34, -130)
+	var min_pos := Vector2(view_rect.position.x + 12.0, 16.0)
+	var max_pos := Vector2(view_rect.end.x - panel_size.x - 12.0, viewport_size.y - panel_size.y - 16.0)
+	if max_pos.x < min_pos.x:
+		max_pos.x = min_pos.x
+	if max_pos.y < min_pos.y:
+		max_pos.y = min_pos.y
+	crafting_table_menu.position = Vector2(
+		clampf(anchor.x, min_pos.x, max_pos.x),
+		clampf(anchor.y, min_pos.y, max_pos.y)
+	)
+
+
 func update_hull_breach_alert_layout() -> void:
 	if not hull_breach_alert_label:
 		return
@@ -4450,6 +4746,8 @@ func set_active_crew(index: int) -> void:
 	if index < 0 or index >= crew.size():
 		return
 	close_pilot_power_menu()
+	close_scrap_processor_menu()
+	close_crafting_table_menu()
 	active_crew = index
 	current_task.clear()
 	play_sound("crew_selected")
@@ -4557,6 +4855,199 @@ func close_pilot_power_menu() -> bool:
 	return true
 
 
+func scrap_processor_menu_is_open() -> bool:
+	return scrap_processor_menu != null and scrap_processor_menu.visible
+
+
+func is_quartermaster_scrap_bonus_active() -> bool:
+	return not crew.is_empty() and active_crew >= 0 and active_crew < crew.size() and get_active_role() == "Quartermaster"
+
+
+func get_scrap_processing_speed_multiplier() -> float:
+	return 1.5 if is_quartermaster_scrap_bonus_active() else 1.0
+
+
+func can_use_scrap_processor_menu() -> bool:
+	if game_mode == GAME_MODE_MENU or game_paused or game_phase == "finished" or game_phase == "lost":
+		return false
+	if not systems.has("scrap_processor"):
+		return false
+	var processor_sys: Dictionary = systems["scrap_processor"]
+	if float(processor_sys["hp"]) < float(processor_sys["max_hp"]):
+		return false
+	return active_crew_near_system("scrap_processor")
+
+
+func open_scrap_processor_menu() -> bool:
+	if not can_use_scrap_processor_menu():
+		return false
+	if scrap_processor_menu:
+		scrap_processor_menu.visible = true
+		update_scrap_processor_menu_layout()
+		update_scrap_processor_menu_ui()
+		queue_redraw()
+		return true
+	return false
+
+
+func close_scrap_processor_menu() -> bool:
+	if not scrap_processor_menu_is_open():
+		return false
+	scrap_processor_menu.visible = false
+	update_scrap_processor_menu_ui()
+	queue_redraw()
+	return true
+
+
+func update_scrap_processor_menu_state() -> void:
+	if not scrap_processor_menu_is_open():
+		return
+	if not can_use_scrap_processor_menu():
+		close_scrap_processor_menu()
+		return
+	update_scrap_processor_menu_layout()
+	update_scrap_processor_menu_ui()
+
+
+func update_scrap_processor_menu_ui() -> void:
+	if scrap_processor_menu == null:
+		return
+	var progress_ratio := clampf(scrap_processing_progress / maxf(0.1, scrap_processing_duration), 0.0, 1.0)
+	if scrap_processor_resource_label:
+		scrap_processor_resource_label.text = "Scrap available %d | Metal available %d" % [scrap, metal]
+	if scrap_processor_status_label:
+		if scrap_processing_active:
+			scrap_processor_status_label.text = "Processing 1 Scrap - %d%%" % int(round(progress_ratio * 100.0))
+		else:
+			scrap_processor_status_label.text = "Machine idle"
+	if scrap_processor_progress_bar:
+		scrap_processor_progress_bar.value = progress_ratio * 100.0
+	if scrap_processor_bonus_label:
+		scrap_processor_bonus_label.text = "Quartermaster bonus active" if is_quartermaster_scrap_bonus_active() else ""
+	if scrap_processor_button:
+		scrap_processor_button.disabled = not scrap_processor_menu_is_open() or scrap_processing_active or scrap <= 0 or not can_use_scrap_processor_menu()
+		scrap_processor_button.text = "Processing..." if scrap_processing_active else "Process Scrap"
+
+
+func start_scrap_processing() -> void:
+	if not can_use_scrap_processor_menu():
+		play_sound("error_buzz")
+		return
+	if scrap_processing_active:
+		play_sound("error_buzz")
+		add_log("Scrap Processor is already running.")
+		return
+	if scrap <= 0:
+		play_sound("error_buzz")
+		add_log("No scrap available.")
+		return
+	scrap -= 1
+	scrap_processing_progress = 0.0
+	scrap_processing_active = true
+	show_world_event("PROCESSING", get_system_world_position("scrap_processor"), Color8(245, 198, 88), EVENT_ICON_POWER)
+	add_log("Scrap Processor started.")
+	update_scrap_processor_menu_ui()
+
+
+func update_scrap_processing(delta: float) -> void:
+	if not scrap_processing_active:
+		return
+	scrap_processing_progress += delta * get_scrap_processing_speed_multiplier()
+	if scrap_processing_progress < scrap_processing_duration:
+		update_scrap_processor_menu_ui()
+		return
+	metal += 1
+	scrap_processing_active = false
+	scrap_processing_progress = 0.0
+	show_world_event("+1 METAL", get_system_world_position("scrap_processor"), Color8(188, 220, 230), EVENT_ICON_CHECK)
+	add_log("Scrap processed into metal.")
+	update_scrap_processor_menu_ui()
+
+
+func crafting_table_menu_is_open() -> bool:
+	return crafting_table_menu != null and crafting_table_menu.visible
+
+
+func can_use_crafting_table_menu() -> bool:
+	if game_mode == GAME_MODE_MENU or game_paused or game_phase == "finished" or game_phase == "lost":
+		return false
+	if not systems.has("crafting_table"):
+		return false
+	var table_sys: Dictionary = systems["crafting_table"]
+	if float(table_sys["hp"]) < float(table_sys["max_hp"]):
+		return false
+	return active_crew_near_system("crafting_table")
+
+
+func open_crafting_table_menu() -> bool:
+	if not can_use_crafting_table_menu():
+		return false
+	if crafting_table_menu:
+		crafting_table_menu.visible = true
+		update_crafting_table_menu_layout()
+		update_crafting_table_menu_ui()
+		queue_redraw()
+		return true
+	return false
+
+
+func close_crafting_table_menu() -> bool:
+	if not crafting_table_menu_is_open():
+		return false
+	crafting_table_menu.visible = false
+	update_crafting_table_menu_ui()
+	queue_redraw()
+	return true
+
+
+func update_crafting_table_menu_state() -> void:
+	if not crafting_table_menu_is_open():
+		return
+	if not can_use_crafting_table_menu():
+		close_crafting_table_menu()
+		return
+	update_crafting_table_menu_layout()
+	update_crafting_table_menu_ui()
+
+
+func update_crafting_table_menu_ui() -> void:
+	if crafting_table_menu == null:
+		return
+	if crafting_table_resource_label:
+		crafting_table_resource_label.text = "Metal available %d" % metal
+	if crafting_table_recipe_label:
+		crafting_table_recipe_label.text = "Fire-Retardant Insulation - Cost %d Metal" % FIRE_INSULATION_METAL_COST
+	if crafting_table_status_label:
+		crafting_table_status_label.text = "Status: built" if fire_insulation_built else "Status: not built"
+	if crafting_table_effect_label:
+		crafting_table_effect_label.text = "Effect: Fire chance from hits/system damage -50%"
+	if crafting_table_button:
+		crafting_table_button.disabled = not crafting_table_menu_is_open() or fire_insulation_built or metal < FIRE_INSULATION_METAL_COST or not can_use_crafting_table_menu()
+		crafting_table_button.text = "Built" if fire_insulation_built else "Craft Fire-Retardant Insulation"
+
+
+func craft_fire_insulation() -> void:
+	if not can_use_crafting_table_menu():
+		play_sound("error_buzz")
+		return
+	if fire_insulation_built:
+		play_sound("error_buzz")
+		add_log("Fire-Retardant Insulation already built.")
+		update_crafting_table_menu_ui()
+		return
+	if metal < FIRE_INSULATION_METAL_COST:
+		play_sound("error_buzz")
+		add_log("Not enough metal.")
+		update_crafting_table_menu_ui()
+		return
+	metal -= FIRE_INSULATION_METAL_COST
+	fire_insulation_built = true
+	show_world_event("FIRE CHANCE -50%", get_system_world_position("crafting_table"), Color8(255, 206, 120), EVENT_ICON_CHECK, 2.4)
+	show_toast("Fire-Retardant Insulation built", Color8(255, 206, 120), EVENT_ICON_CHECK, 2.0)
+	add_log("Fire-Retardant Insulation built. Fire chance reduced by 50%.")
+	update_crafting_table_menu_ui()
+
+
 func update_pilot_power_menu_state() -> void:
 	if not pilot_power_menu_is_open():
 		return
@@ -4600,11 +5091,11 @@ func update_pilot_power_menu_ui() -> void:
 			pilot_evasive_button.text = "Evasive manoeuvres active"
 		elif task_running:
 			pilot_evasive_button.text = "Starting evasive manoeuvres..."
-		elif get_effective_power("engines") <= 0:
+		elif not system_is_online("engines") or get_effective_power("engines") <= 0:
 			pilot_evasive_button.text = "Engines need power"
 		else:
 			pilot_evasive_button.text = "Start evasive manoeuvres"
-		pilot_evasive_button.disabled = not pilot_power_menu_is_open() or pilot_evasive_active or task_running or not current_task.is_empty() or get_effective_power("engines") <= 0
+		pilot_evasive_button.disabled = not pilot_power_menu_is_open() or pilot_evasive_active or task_running or not current_task.is_empty() or not system_is_online("engines") or get_effective_power("engines") <= 0
 
 
 func adjust_power_from_pilot_menu(sys_key: String, delta: int) -> void:
@@ -4617,7 +5108,7 @@ func adjust_power_from_pilot_menu(sys_key: String, delta: int) -> void:
 func start_pilot_evasive_from_menu() -> void:
 	if not can_use_pilot_power_menu():
 		return
-	if get_effective_power("engines") <= 0:
+	if not system_is_online("engines") or get_effective_power("engines") <= 0:
 		show_toast("Engines need power", Color8(255, 210, 96), EVENT_ICON_POWER)
 		return
 	if not current_task.is_empty():
@@ -4638,6 +5129,8 @@ func toggle_pause() -> void:
 func set_game_paused(paused: bool) -> void:
 	if paused:
 		close_pilot_power_menu()
+		close_scrap_processor_menu()
+		close_crafting_table_menu()
 	game_paused = paused
 	if pause_button:
 		pause_button.text = "Resume / Esc" if game_paused else "Pause / Esc"
@@ -4874,6 +5367,8 @@ func update_hud() -> void:
 	update_hull_breach_alert_layout()
 	update_hud_panel_layout()
 	update_pilot_power_menu_layout()
+	update_scrap_processor_menu_layout()
+	update_crafting_table_menu_layout()
 	update_start_overlay_layout()
 	if hull_breach_alert_label:
 		hull_breach_alert_label.visible = hull_breach_alert_timer > 0.0
@@ -5356,7 +5851,13 @@ func draw_systems() -> void:
 			modulate = Color(1.0, 0.36, 0.36)
 		elif power_alloc.has(key) and get_effective_power(key) <= 0:
 			modulate = Color(0.55, 0.58, 0.62)
-		if not draw_atlas_frame(system_texture, system_frame(key), 7, rect, modulate):
+		var system_sprite_drawn := false
+		if key == "scrap_processor":
+			var processor_frame := 1 if scrap_processing_active else 0
+			system_sprite_drawn = draw_atlas_frame_sized(workshop_machine_texture, processor_frame, 6, rect, 64.0, modulate)
+		elif key == "crafting_table":
+			system_sprite_drawn = draw_atlas_frame_sized(workshop_machine_texture, 3, 6, rect, 64.0, modulate)
+		if not system_sprite_drawn and not draw_atlas_frame(system_texture, system_frame(key), 7, rect, modulate):
 			draw_rect(rect, color)
 			draw_rect(rect, Color8(235, 241, 246), false, screen_stroke(2.0))
 		if float(sys["hp"]) < float(sys["max_hp"]):
@@ -5372,6 +5873,8 @@ func draw_systems() -> void:
 			draw_small_bar(center + screen_vector(Vector2(-16, 18)), weapon_charge / 100.0, Color8(246, 156, 64))
 		elif key == "shields":
 			draw_small_bar(center + screen_vector(Vector2(-16, 18)), shield_points / shield_max, Color8(88, 188, 255))
+		elif key == "scrap_processor" and scrap_processing_active:
+			draw_small_bar(center + screen_vector(Vector2(-16, 18)), scrap_processing_progress / maxf(0.1, scrap_processing_duration), Color8(216, 190, 118))
 
 	draw_player_weapon_muzzle()
 
@@ -5850,7 +6353,9 @@ func run_smoke_checks() -> Dictionary:
 		"system_damage_32.png": system_damage_texture,
 		"room_alert_overlays_64.png": room_alert_texture,
 		"room_props_64.png": room_prop_texture_64,
-		"room_props_96.png": room_prop_texture_96
+		"room_props_96.png": room_prop_texture_96,
+		"workshop_machines_64.png": workshop_machine_texture,
+		"resource_crafting_icons_32.png": resource_crafting_icon_texture
 	}
 	for texture_name in texture_checks.keys():
 		if texture_checks[texture_name] == null:
@@ -5947,6 +6452,101 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("Singleplayer should not show the multiplayer UI.")
 	if not remote_players.is_empty():
 		failures.append("Singleplayer should not keep remote players.")
+	if not systems.has("scrap_processor"):
+		failures.append("Scrap Processor system is missing.")
+	elif String(systems["scrap_processor"].get("room", "")) != "Tech":
+		failures.append("Scrap Processor should be placed in the Tech room.")
+	if scrap_processor_menu == null or scrap_processor_button == null or scrap_processor_progress_bar == null:
+		failures.append("Scrap Processor popup UI was not created.")
+	else:
+		var scrap_saved_actor: Dictionary = crew[active_crew].duplicate(true)
+		var scrap_saved_scrap := scrap
+		var scrap_saved_metal := metal
+		var scrap_saved_processing_active := scrap_processing_active
+		var scrap_saved_processing_progress := scrap_processing_progress
+		var scrap_saved_task: Dictionary = current_task.duplicate(true)
+		var scrap_test_actor: Dictionary = crew[active_crew].duplicate(true)
+		scrap_test_actor["pos"] = get_system_world_position("scrap_processor")
+		crew[active_crew] = scrap_test_actor
+		use_system("scrap_processor")
+		if not scrap_processor_menu_is_open():
+			failures.append("Scrap Processor interaction did not open the popup.")
+		scrap = 2
+		metal = 0
+		scrap_processing_active = false
+		scrap_processing_progress = 0.0
+		start_scrap_processing()
+		if not scrap_processing_active or scrap != 1 or metal != 0:
+			failures.append("Scrap Processor did not consume exactly one scrap when starting.")
+		var scrap_after_first_start := scrap
+		start_scrap_processing()
+		if scrap != scrap_after_first_start:
+			failures.append("Scrap Processor allowed parallel processing.")
+		close_scrap_processor_menu()
+		update_scrap_processing(scrap_processing_duration + 0.1)
+		if scrap_processing_active or scrap_processing_progress != 0.0 or scrap != 1 or metal != 1:
+			failures.append("Scrap Processor did not finish one scrap into one metal while popup was closed.")
+		var qm_actor: Dictionary = make_crew_member_from_character(CHARACTER_QUARTERMASTER, get_system_world_position("scrap_processor"))
+		crew[active_crew] = qm_actor
+		scrap = 1
+		metal = 0
+		scrap_processing_active = false
+		scrap_processing_progress = 0.0
+		open_scrap_processor_menu()
+		if not is_quartermaster_scrap_bonus_active() or get_scrap_processing_speed_multiplier() <= 1.0:
+			failures.append("Quartermaster scrap processing bonus is not active.")
+		if scrap_processor_bonus_label == null or not String(scrap_processor_bonus_label.text).contains("Quartermaster"):
+			failures.append("Scrap Processor popup does not show the Quartermaster bonus.")
+		start_scrap_processing()
+		update_scrap_processing((scrap_processing_duration / get_scrap_processing_speed_multiplier()) + 0.05)
+		if scrap_processing_active or metal != 1:
+			failures.append("Quartermaster bonus did not shorten scrap processing.")
+		close_scrap_processor_menu()
+		crew[active_crew] = scrap_saved_actor
+		scrap = scrap_saved_scrap
+		metal = scrap_saved_metal
+		scrap_processing_active = scrap_saved_processing_active
+		scrap_processing_progress = scrap_saved_processing_progress
+		current_task = scrap_saved_task
+	if not systems.has("crafting_table"):
+		failures.append("Crafting Table system is missing.")
+	elif String(systems["crafting_table"].get("room", "")) != "Tech":
+		failures.append("Crafting Table should be placed in the Tech room.")
+	if crafting_table_menu == null or crafting_table_button == null or crafting_table_recipe_label == null:
+		failures.append("Crafting Table popup UI was not created.")
+	else:
+		var craft_saved_actor: Dictionary = crew[active_crew].duplicate(true)
+		var craft_saved_metal := metal
+		var craft_saved_fire_insulation := fire_insulation_built
+		var craft_saved_task: Dictionary = current_task.duplicate(true)
+		var craft_test_actor: Dictionary = crew[active_crew].duplicate(true)
+		craft_test_actor["pos"] = get_system_world_position("crafting_table")
+		crew[active_crew] = craft_test_actor
+		use_system("crafting_table")
+		if not crafting_table_menu_is_open():
+			failures.append("Crafting Table interaction did not open the popup.")
+		if not String(crafting_table_recipe_label.text).contains("Fire-Retardant Insulation"):
+			failures.append("Crafting Table popup does not show the fire insulation recipe.")
+		metal = FIRE_INSULATION_METAL_COST
+		fire_insulation_built = false
+		update_crafting_table_menu_ui()
+		if crafting_table_button.disabled:
+			failures.append("Crafting Table button should be enabled with enough metal.")
+		var base_fire_chance := get_fire_spawn_chance(0.55)
+		craft_fire_insulation()
+		if not fire_insulation_built or metal != 0:
+			failures.append("Crafting fire insulation did not spend metal and mark the upgrade built.")
+		if absf(get_fire_spawn_chance(0.55) - base_fire_chance * 0.5) > 0.001:
+			failures.append("Fire insulation did not reduce fire chance by 50%.")
+		var metal_after_craft := metal
+		craft_fire_insulation()
+		if metal != metal_after_craft:
+			failures.append("Fire insulation can be crafted more than once.")
+		close_crafting_table_menu()
+		crew[active_crew] = craft_saved_actor
+		metal = craft_saved_metal
+		fire_insulation_built = craft_saved_fire_insulation
+		current_task = craft_saved_task
 	if standalone_pilot_power_menu_enabled():
 		if not hud_power_buttons.is_empty():
 			failures.append("Standalone should not expose power +/- buttons in the right HUD.")
@@ -5985,6 +6585,13 @@ func run_smoke_checks() -> Dictionary:
 		if get_evasion() != 0.0 or get_enemy_hit_chance_percent() != 100:
 			failures.append("Engines without power should force 100% enemy hit chance.")
 		power_alloc["engines"] = 1
+		var saved_engine_sys: Dictionary = systems["engines"].duplicate(true)
+		var broken_engine_sys: Dictionary = systems["engines"]
+		broken_engine_sys["hp"] = 0.0
+		systems["engines"] = broken_engine_sys
+		if get_evasion() != 0.0 or get_enemy_hit_chance_percent() != 100:
+			failures.append("Broken Engines should force 100% enemy hit chance even with power allocated.")
+		systems["engines"] = saved_engine_sys
 		pilot_evasive_active = false
 		pilot_focus_timer = 0.0
 		var base_evasion := get_evasion()
@@ -6005,6 +6612,39 @@ func run_smoke_checks() -> Dictionary:
 		current_task = saved_task
 		pilot_evasive_active = saved_pilot_evasive
 		pilot_focus_timer = saved_pilot_focus
+	var saved_fire_hazards: Array = hazards.duplicate(true)
+	var saved_fire_systems: Dictionary = systems.duplicate(true)
+	var saved_fire_room_states: Dictionary = room_states.duplicate(true)
+	var saved_fire_next_hazard_id := next_hazard_id
+	var saved_fire_damage_timer := fire_damage_timer
+	var tech_system_keys := ["reactor", "shields", "life_support", "engines"]
+	hazards.clear()
+	for key in tech_system_keys:
+		var sys_reset_near: Dictionary = systems[key].duplicate(true)
+		sys_reset_near["hp"] = 100.0
+		systems[key] = sys_reset_near
+	create_hazard_at(Vector2i(19, 5), "fire", "Tech")
+	fire_damage_timer = 0.0
+	update_environment(0.1)
+	if float(systems["shields"]["hp"]) >= 100.0:
+		failures.append("Fire next to a system should damage that adjacent system.")
+	hazards.clear()
+	for key in tech_system_keys:
+		var sys_reset_far: Dictionary = systems[key].duplicate(true)
+		sys_reset_far["hp"] = 100.0
+		systems[key] = sys_reset_far
+	create_hazard_at(Vector2i(17, 7), "fire", "Tech")
+	fire_damage_timer = 0.0
+	update_environment(0.1)
+	for key in tech_system_keys:
+		if float(systems[key]["hp"]) < 100.0:
+			failures.append("Fire away from systems should not damage room systems.")
+			break
+	hazards = saved_fire_hazards
+	systems = saved_fire_systems
+	room_states = saved_fire_room_states
+	next_hazard_id = saved_fire_next_hazard_id
+	fire_damage_timer = saved_fire_damage_timer
 	set_game_mode(GAME_MODE_MULTIPLAYER)
 	if multiplayer_row == null or not multiplayer_row.visible:
 		failures.append("Multiplayer mode should show the multiplayer UI.")

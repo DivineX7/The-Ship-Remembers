@@ -2,6 +2,61 @@
 
 Diese Datei ist die zentrale Aenderungshistorie fuer Build-Versionen. Neue Eintraege kommen oben dazu.
 
+## `0.1010` - English Ingame Text
+
+Commit: noch nicht erstellt
+Datum: `2026-06-13`
+
+- Crafting-Upgrade im Spiel auf `Fire-Retardant Insulation` umbenannt.
+- Crafting-Popup, Button, Toast und Log-Texte fuer das Upgrade auf Englisch vereinheitlicht.
+- `GAME_DESIGN.md` um Sprachregel ergaenzt: Ingame-Texte sollen Englisch sein.
+- Godot-Build-Version auf `0.1010`.
+
+## `0.1009` - Crafting Table Fire Insulation
+
+Commit: noch nicht erstellt
+Datum: `2026-06-13`
+
+- Crafting Table im Tech-Raum als nutzbares Schiffssystem hinzugefuegt.
+- Crafting-Popup fuer `Feuerhemmende Isolierung` mit Metal-Kosten, Status und Effektanzeige gebaut.
+- `Feuerhemmende Isolierung` kostet `3 Metal`, kann nur einmal gebaut werden und reduziert Feuer-Spawn-Chancen um `50%`.
+- Feuer-Spawn-Chance ueber Helper-Funktion zentralisiert.
+- Smoke-Test fuer Crafting Table, Crafting-Kosten, Doppelcrafting-Schutz und reduzierte Feuerchance erweitert.
+- Godot-Build-Version auf `0.1009`.
+
+## `0.1008` - Scrap Processor Slice
+
+Commit: noch nicht erstellt
+Datum: `2026-06-13`
+
+- Scrap Processor im Tech-Raum als nutzbares Schiffssystem hinzugefuegt.
+- Scrap kann im Processor zu Metal verarbeitet werden.
+- Processing laeuft einzeln und weiter, wenn das Popup geschlossen wird.
+- Quartermaster verarbeitet Scrap schneller und das Popup zeigt den Bonus an.
+- Workshop-/Ressourcen-Grafiken werden geladen und fuer Maschine/UI genutzt.
+- Smoke-Test fuer Scrap Processor, Scrap -> Metal und Quartermaster-Bonus erweitert.
+- Godot-Build-Version auf `0.1008`.
+
+## `0.1007` - Fire Adjacent System Damage
+
+Commit: noch nicht erstellt
+Datum: `2026-06-13`
+
+- Feuer beschaedigt Systeme nur noch, wenn es maximal 1 Tile neben dem System liegt.
+- Entferntes Feuer entzieht weiterhin Raum-Sauerstoff, verursacht aber keinen pauschalen Systemschaden im ganzen Raum.
+- Smoke-Test fuer nahes und entferntes Feuer ergaenzt.
+- Godot-Build-Version auf `0.1007`.
+
+## `0.1006` - Engine Failure Hit Chance
+
+Commit: noch nicht erstellt
+Datum: `2026-06-13`
+
+- Engines mit `0 HP` erzwingen jetzt `0%` Dodge und `100%` Enemy-Hit-Chance.
+- Evasive Manoeuvres sind bei kaputten Engines deaktiviert.
+- Smoke-Test fuer kaputte Engines mit zugewiesener Energie ergaenzt.
+- Godot-Build-Version auf `0.1006`.
+
 ## `0.1005` - Gameplay SFX Hooks
 
 Commit: noch nicht erstellt
