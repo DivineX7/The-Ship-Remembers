@@ -2,6 +2,17 @@
 
 Diese Datei ist die zentrale Aenderungshistorie fuer Build-Versionen. Neue Eintraege kommen oben dazu.
 
+## `0.1024` - Inventory Doubleclick Transfers
+
+Commit: noch nicht erstellt
+Datum: `2026-06-14`
+
+- Doppelklick auf Items in Device-Inventaren zieht den Stack ins Character Inventory, auch wenn das Character Inventory geschlossen ist.
+- Doppelklick auf ein Item im Character Inventory transferiert nur dann, wenn genau ein anderes Device-Inventar offen ist.
+- Wenn mehrere Device-Inventare offen sind, wird nichts transferiert und die moeglichen Ziel-Popups blinken kurz gruen.
+- Smoke-Test prueft Device-Pull, Character-Push, No-Target-Noop und Multi-Target-Flash.
+- Godot-Build-Version auf `0.1024`.
+
 ## `0.1023` - Scrap Processor Default On
 
 Commit: noch nicht erstellt

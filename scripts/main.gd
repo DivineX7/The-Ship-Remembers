@@ -2,7 +2,7 @@ extends Node2D
 
 const BreachRepairRigScript := preload("res://scripts/ui/breach_repair_rig.gd")
 const PopupWindowManagerScript := preload("res://scripts/ui/popup_window_manager.gd")
-const BUILD_VERSION := "0.1023"
+const BUILD_VERSION := "0.1024"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
@@ -24,6 +24,7 @@ const INVENTORY_UI_COLUMNS := 8
 const INVENTORY_UI_FRAME_EMPTY := 0
 const INVENTORY_UI_FRAME_SELECTED := 1
 const INVENTORY_UI_FRAME_STORAGE := 2
+const INVENTORY_TARGET_FLASH_DURATION := 0.55
 const DEVICE_SCRAP_PROCESSOR_INPUT_1 := "scrap_processor_input_1"
 const DEVICE_SCRAP_PROCESSOR_INPUT_2 := "scrap_processor_input_2"
 const DEVICE_SCRAP_PROCESSOR_OUTPUT_1 := "scrap_processor_output_1"
@@ -132,6 +133,7 @@ var crafting_table_input: Dictionary = {
 }
 var inventory_selected_slot := -1
 var inventory_drag_payload: Dictionary = {}
+var inventory_target_popup_flash_timers: Dictionary = {}
 var scrap_processor_enabled := true
 var scrap_processing_active := false
 var scrap_processing_progress := 0.0
@@ -400,6 +402,7 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	update_inventory_drag_preview()
+	update_inventory_target_popup_flashes(delta)
 	if game_mode == GAME_MODE_MENU:
 		update_music_state()
 		update_hud()
@@ -6324,12 +6327,15 @@ func _on_inventory_slot_pressed(slot_index: int) -> void:
 
 
 func _on_inventory_source_gui_input(event: InputEvent, source: Dictionary) -> void:
-	if not inventory_menu_is_open():
-		return
 	if not (event is InputEventMouseButton):
 		return
 	var mouse_event := event as InputEventMouseButton
 	if mouse_event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if mouse_event.pressed and mouse_event.double_click:
+		handle_inventory_source_double_click(source)
+		return
+	if not inventory_menu_is_open():
 		return
 	if mouse_event.pressed:
 		start_inventory_drag(source)
@@ -6389,6 +6395,115 @@ func get_inventory_drop_target(global_pos: Vector2) -> Dictionary:
 		if crafting_slot.get_global_rect().has_point(global_pos):
 			return {"type": String(crafting_device_key), "item_id": inventory_device_item_id(String(crafting_device_key))}
 	return {}
+
+
+func handle_inventory_source_double_click(source: Dictionary) -> void:
+	var source_item := inventory_get_source_item(source)
+	if source_item.is_empty():
+		return
+	var source_type := String(source.get("type", ""))
+	var item_id := String(source_item.get("item_id", ""))
+	var amount: int = max(0, int(source_item.get("amount", 0)))
+	if amount <= 0:
+		return
+	if source_type == "character":
+		var open_device_popups := get_open_device_inventory_popup_ids()
+		if open_device_popups.is_empty():
+			return
+		if open_device_popups.size() > 1:
+			flash_inventory_target_popups(open_device_popups)
+			play_sound("inventory_invalid")
+			return
+		var target := get_device_inventory_double_click_target(String(open_device_popups[0]), item_id, amount)
+		if target.is_empty():
+			play_sound("inventory_invalid")
+			return
+		inventory_transfer_stack(source, target)
+		return
+	inventory_transfer_stack(source, {"type": "character_auto"})
+
+
+func get_open_device_inventory_popup_ids() -> Array:
+	var result: Array = []
+	if scrap_processor_menu_is_open():
+		result.append(POPUP_SCRAP_PROCESSOR)
+	if crafting_table_menu_is_open():
+		result.append(POPUP_CRAFTING_TABLE)
+	return result
+
+
+func get_device_inventory_double_click_target(popup_id: String, item_id: String, amount: int) -> Dictionary:
+	match popup_id:
+		POPUP_SCRAP_PROCESSOR:
+			return get_first_device_slot_target_with_space(SCRAP_PROCESSOR_INPUT_SLOT_KEYS, item_id, amount)
+		POPUP_CRAFTING_TABLE:
+			return get_first_device_slot_target_with_space(CRAFTING_TABLE_INPUT_SLOT_KEYS, item_id, amount)
+	return {}
+
+
+func get_first_device_slot_target_with_space(slot_keys: Array, item_id: String, amount: int) -> Dictionary:
+	if amount <= 0 or not is_valid_item(item_id):
+		return {}
+	var max_stack := get_item_max_stack(item_id)
+	for slot_key in slot_keys:
+		var device_key := String(slot_key)
+		if not device_storage_accepts(device_key, item_id):
+			continue
+		if device_storage_count(device_key, item_id) + amount <= max_stack:
+			return {"type": device_key, "item_id": item_id}
+	return {}
+
+
+func get_inventory_popup_panel(popup_id: String) -> PanelContainer:
+	match popup_id:
+		POPUP_SCRAP_PROCESSOR:
+			return scrap_processor_menu
+		POPUP_CRAFTING_TABLE:
+			return crafting_table_menu
+	return null
+
+
+func make_inventory_target_flash_style(alpha: float) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.04, 0.12, 0.08, 0.20 * alpha)
+	style.border_color = Color(0.25, 1.0, 0.48, 0.95 * alpha)
+	style.set_border_width_all(3)
+	style.set_corner_radius_all(4)
+	return style
+
+
+func flash_inventory_target_popups(popup_ids: Array) -> void:
+	for popup_id in popup_ids:
+		inventory_target_popup_flash_timers[String(popup_id)] = INVENTORY_TARGET_FLASH_DURATION
+	update_inventory_target_popup_flash_styles()
+
+
+func update_inventory_target_popup_flashes(delta: float) -> void:
+	if inventory_target_popup_flash_timers.is_empty():
+		return
+	var changed: bool = false
+	for popup_id in inventory_target_popup_flash_timers.keys():
+		var remaining: float = max(0.0, float(inventory_target_popup_flash_timers[popup_id]) - delta)
+		if remaining <= 0.0:
+			inventory_target_popup_flash_timers.erase(popup_id)
+		else:
+			inventory_target_popup_flash_timers[popup_id] = remaining
+		changed = true
+	if changed:
+		update_inventory_target_popup_flash_styles()
+
+
+func update_inventory_target_popup_flash_styles() -> void:
+	for popup_id in [POPUP_SCRAP_PROCESSOR, POPUP_CRAFTING_TABLE]:
+		var panel := get_inventory_popup_panel(String(popup_id))
+		if panel == null:
+			continue
+		var remaining := float(inventory_target_popup_flash_timers.get(String(popup_id), 0.0))
+		if remaining <= 0.0:
+			panel.remove_theme_stylebox_override("panel")
+			continue
+		var alpha := clampf(remaining / INVENTORY_TARGET_FLASH_DURATION, 0.0, 1.0)
+		panel.add_theme_stylebox_override("panel", make_inventory_target_flash_style(alpha))
 
 
 func get_scrap_processor_slot_configs() -> Array:
@@ -7949,6 +8064,7 @@ func run_smoke_checks() -> Dictionary:
 	var inventory_saved_processor_output: Dictionary = scrap_processor_output.duplicate(true)
 	var inventory_saved_crafting_input: Dictionary = crafting_table_input.duplicate(true)
 	var inventory_saved_popup_positions: Dictionary = popup_window_manager.saved_positions.duplicate(true)
+	var inventory_saved_popup_flash_timers: Dictionary = inventory_target_popup_flash_timers.duplicate(true)
 	var inventory_test_actor: Dictionary = crew[active_crew].duplicate(true)
 	inventory_test_actor["inventory"] = inventory_create_empty()
 	crew[active_crew] = inventory_test_actor
@@ -7996,6 +8112,70 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("Inventory drag transfer did not move processed Metal into the Upgrade device.")
 	if device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT_1, "metal") != 0 or device_storage_count(DEVICE_CRAFTING_TABLE_INPUT, "metal") != FIRE_INSULATION_METAL_COST:
 		failures.append("Upgrade device did not receive processed Metal from the Recycler.")
+	inventory_test_actor = crew[active_crew].duplicate(true)
+	inventory_test_actor["inventory"] = inventory_create_empty()
+	crew[active_crew] = inventory_test_actor
+	scrap_processor_input = create_scrap_processor_input_storage()
+	scrap_processor_output = create_scrap_processor_output_storage(2, 0)
+	crafting_table_input = create_crafting_table_input_storage()
+	close_inventory_menu()
+	if scrap_processor_menu:
+		scrap_processor_menu.visible = true
+	if crafting_table_menu:
+		crafting_table_menu.visible = false
+	handle_inventory_source_double_click({"type": DEVICE_SCRAP_PROCESSOR_OUTPUT_1, "item_id": "metal"})
+	if inventory_count_item("metal") != 2 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT_1, "metal") != 0:
+		failures.append("Double-clicking a device item should pull it into character inventory even when inventory is closed.")
+	inventory_test_actor = crew[active_crew].duplicate(true)
+	inventory_test_actor["inventory"] = inventory_create_starting()
+	crew[active_crew] = inventory_test_actor
+	scrap_processor_input = create_scrap_processor_input_storage()
+	scrap_processor_output = create_scrap_processor_output_storage()
+	crafting_table_input = create_crafting_table_input_storage()
+	open_inventory_menu()
+	if scrap_processor_menu:
+		scrap_processor_menu.visible = true
+	if crafting_table_menu:
+		crafting_table_menu.visible = false
+	handle_inventory_source_double_click({"type": "character", "index": 0})
+	if inventory_count_item("scrap") != 0 or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT_1, "scrap") != 3:
+		failures.append("Double-clicking character inventory should transfer into the single open device inventory.")
+	inventory_test_actor = crew[active_crew].duplicate(true)
+	inventory_test_actor["inventory"] = inventory_create_empty()
+	crew[active_crew] = inventory_test_actor
+	inventory_add_item("metal", 1)
+	scrap_processor_input = create_scrap_processor_input_storage()
+	crafting_table_input = create_crafting_table_input_storage()
+	if scrap_processor_menu:
+		scrap_processor_menu.visible = false
+	if crafting_table_menu:
+		crafting_table_menu.visible = false
+	handle_inventory_source_double_click({"type": "character", "index": 0})
+	if inventory_count_item("metal") != 1 or crafting_table_total_input_metal() != 0:
+		failures.append("Double-clicking character inventory with no other open inventory should not transfer anything.")
+	inventory_test_actor = crew[active_crew].duplicate(true)
+	inventory_test_actor["inventory"] = inventory_create_empty()
+	crew[active_crew] = inventory_test_actor
+	inventory_add_item("metal", 3)
+	inventory_target_popup_flash_timers.clear()
+	if scrap_processor_menu:
+		scrap_processor_menu.visible = true
+	if crafting_table_menu:
+		crafting_table_menu.visible = true
+	handle_inventory_source_double_click({"type": "character", "index": 0})
+	if inventory_count_item("metal") != 3 or crafting_table_total_input_metal() != 0:
+		failures.append("Double-clicking character inventory with multiple open target inventories should not transfer anything.")
+	if not inventory_target_popup_flash_timers.has(POPUP_SCRAP_PROCESSOR) or not inventory_target_popup_flash_timers.has(POPUP_CRAFTING_TABLE):
+		failures.append("Multiple open target inventories should flash their popup borders on blocked double-click transfer.")
+	if scrap_processor_menu:
+		scrap_processor_menu.visible = false
+	if crafting_table_menu:
+		crafting_table_menu.visible = false
+	close_inventory_menu()
+	inventory_test_actor = crew[active_crew].duplicate(true)
+	inventory_test_actor["inventory"] = inventory_create_empty()
+	crew[active_crew] = inventory_test_actor
+	update_inventory_menu_ui()
 	if inventory_menu == null or inventory_grid == null:
 		failures.append("Inventory menu UI was not created.")
 	else:
@@ -8040,6 +8220,8 @@ func run_smoke_checks() -> Dictionary:
 	scrap_processor_output = inventory_saved_processor_output
 	crafting_table_input = inventory_saved_crafting_input
 	popup_window_manager.saved_positions = inventory_saved_popup_positions
+	inventory_target_popup_flash_timers = inventory_saved_popup_flash_timers
+	update_inventory_target_popup_flash_styles()
 	inventory_selected_slot = -1
 	if not systems.has("scrap_processor"):
 		failures.append("Scrap Processor system is missing.")

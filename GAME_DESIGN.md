@@ -237,6 +237,9 @@ Das Basic Inventory ist in zwei Ebenen getrennt:
 - Der `Crafting Table` zeigt zwei eigene Metal-Input-Slots direkt im Werkbank-Popup.
 - Maschineninventare nutzen denselben Slot-Stil wie das Character Inventory, nur mit weniger Slots.
 - Beim Ziehen eines Items mit gedrueckter linker Maustaste folgt eine halbtransparente Item-Vorschau dem Mauszeiger.
+- Doppelklick auf ein Item in einem Device-Inventar zieht den Stack ins Character Inventory, auch wenn das Character Inventory geschlossen ist.
+- Doppelklick auf ein Item im Character Inventory transferiert nur, wenn genau ein anderes Device-Inventar offen ist.
+- Wenn mehrere Device-Inventare offen sind, fuehrt Doppelklick im Character Inventory keinen Transfer aus; stattdessen blinken die moeglichen Ziel-Popups kurz gruen.
 - Popup-Fenster sind ueber ihre Titelzeile verschiebbar und merken ihre Position beim naechsten Oeffnen im laufenden Spiel.
 - Popup-Inhalte nutzen die globale Tooltip-Regel: Slots, Rezepte, Aktionsbuttons und Statusanzeigen erklaeren sich beim Hover.
 
@@ -247,7 +250,7 @@ Erste Interaktion:
 - `Scrap` kann aus dem Character Inventory per Drag-and-drop in den `Scrap Processor` gelegt werden.
 - Im `Scrap Processor`-Popup wird die Maschine per Linksklick an- oder ausgeschaltet.
 - Wenn der `Scrap Processor` an ist, verarbeitet er automatisch Scrap aus beiden Input-Slots, bis beide leer sind.
-- Wenn beide Input-Slots leer sind, schaltet sich der Processor automatisch aus.
+- Wenn beide Input-Slots leer sind, bleibt der Processor an und wartet auf neues Scrap.
 - Fertiges `Metal` liegt in einem der Output-Slots und kann wieder ins Character Inventory gezogen werden.
 - `Metal` kann per Drag-and-drop in den `Crafting Table` gelegt werden.
 - Der `Crafting Table` nutzt sein geladenes Metal, um `Fire-Retardant Insulation` in `3` Sekunden zu erforschen.
