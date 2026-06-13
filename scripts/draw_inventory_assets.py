@@ -91,14 +91,24 @@ def ingot(g, x, y, w=17, h=8):
 
 
 def draw_scrap(g, x, y):
-    g.rect(x + 6, y + 21, 21, 3, color("#0d1115", 180))
-    g.rect(x + 7, y + 17, 8, 5, color("#8b5736"))
-    g.rect(x + 14, y + 13, 11, 7, color("#5e6870"))
-    g.rect(x + 20, y + 20, 7, 4, color("#9a4f35"))
-    g.rect(x + 9, y + 12, 5, 4, color("#b57942"))
-    g.line(x + 7, y + 11, x + 24, y + 22, color("#13191e"), 2)
-    g.line(x + 5, y + 20, x + 18, y + 16, color(ORANGE), 1)
-    g.rect(x + 16, y + 18, 6, 3, color("#c6cdd1"))
+    g.rect(x + 5, y + 23, 23, 3, color("#070a0d", 190))
+    g.poly(((x + 5, y + 18), (x + 13, y + 14), (x + 16, y + 21), (x + 8, y + 24)), color("#8b5736"))
+    g.line(x + 7, y + 19, x + 14, y + 16, color("#d08948"), 1)
+    g.poly(((x + 12, y + 10), (x + 25, y + 12), (x + 22, y + 20), (x + 10, y + 18)), color("#66727a"))
+    g.line(x + 14, y + 12, x + 23, y + 13, color("#aab4ba"), 1)
+    g.line(x + 12, y + 18, x + 22, y + 20, color("#333d44"), 1)
+    g.rect(x + 18, y + 16, 10, 4, color("#9a4f35"))
+    g.rect(x + 19, y + 17, 8, 2, color("#c66f3d"))
+    g.circle(x + 19, y + 18, 2, color("#171b20"))
+    g.circle(x + 27, y + 18, 2, color("#171b20"))
+    g.rect(x + 8, y + 12, 5, 3, color("#b57942"))
+    g.rect(x + 7, y + 11, 7, 1, color("#e1a565"))
+    g.line(x + 6, y + 10, x + 17, y + 22, color("#0f151a"), 2)
+    g.line(x + 10, y + 8, x + 23, y + 24, color("#11171c"), 1)
+    g.line(x + 4, y + 21, x + 13, y + 17, color(ORANGE), 2)
+    g.line(x + 13, y + 17, x + 21, y + 25, color(ORANGE), 1)
+    for px, py, c in ((24, 10, "#a9b2b8"), (16, 23, "#c6cdd1"), (26, 23, "#7d8790"), (9, 22, "#d08045")):
+        g.rect(x + px, y + py, 2, 2, color(c))
 
 
 def draw_metal(g, x, y):
