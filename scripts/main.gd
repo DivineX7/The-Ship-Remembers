@@ -1,6 +1,6 @@
 extends Node2D
 
-const BUILD_VERSION := "0.1010"
+const BUILD_VERSION := "0.1011"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
@@ -16,6 +16,12 @@ const SPRITE_SOURCE_SIZE := 32.0
 const HULL_BREACH_SOURCE_SIZE := 64.0
 const REACTOR_BOOST_DURATION := 120.0
 const FIRE_INSULATION_METAL_COST := 3
+const INVENTORY_SLOT_COUNT := 12
+const INVENTORY_ITEM_COLUMNS := 8
+const INVENTORY_UI_COLUMNS := 8
+const INVENTORY_UI_FRAME_EMPTY := 0
+const INVENTORY_UI_FRAME_SELECTED := 1
+const INVENTORY_UI_FRAME_STORAGE := 2
 const BREACH_SEVERITIES := ["crack", "hole", "rupture"]
 const BREACH_POPUP_SIZE := Vector2(520, 244)
 const HULL_BREACH_ALERT_DURATION := 2.6
@@ -267,8 +273,9 @@ var shield_tune_timer := 0.0
 var reactor_boost_timer := 0.0
 var reactor_boost_bonus := 0
 var pilot_evasive_active := false
-var scrap := 0
-var metal := 0
+var item_definitions: Dictionary = {}
+var ship_storage: Dictionary = {"scrap": 0, "metal": 0}
+var inventory_selected_slot := -1
 var scrap_processing_active := false
 var scrap_processing_progress := 0.0
 var scrap_processing_duration := 6.0
@@ -390,6 +397,15 @@ var crafting_table_recipe_label: Label
 var crafting_table_status_label: Label
 var crafting_table_effect_label: Label
 var crafting_table_button: Button
+var inventory_menu: PanelContainer
+var inventory_grid: GridContainer
+var inventory_slot_buttons: Array[Button] = []
+var inventory_slot_backgrounds: Array[TextureRect] = []
+var inventory_slot_item_icons: Array[TextureRect] = []
+var inventory_slot_amount_labels: Array[Label] = []
+var inventory_storage_slots: Dictionary = {}
+var inventory_storage_labels: Dictionary = {}
+var inventory_storage_icons: Dictionary = {}
 var room_world_labels: Array = []
 var system_world_labels: Dictionary = {}
 var crew_world_labels: Array = []
@@ -431,6 +447,8 @@ var room_prop_texture_64: Texture2D
 var room_prop_texture_96: Texture2D
 var workshop_machine_texture: Texture2D
 var resource_crafting_icon_texture: Texture2D
+var inventory_items_texture: Texture2D
+var inventory_ui_texture: Texture2D
 
 const SOUND_RATE := 22050
 const MUSIC_PATHS := {
@@ -468,6 +486,7 @@ func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	multiplayer_url = get_default_multiplayer_url()
 	load_graphics()
+	setup_item_definitions()
 	build_rooms()
 	build_map()
 	setup_room_states()
@@ -521,6 +540,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		ensure_audio_from_user_action()
 		if event.keycode == KEY_ESCAPE:
+			if close_inventory_menu():
+				get_viewport().set_input_as_handled()
+				return
 			if close_crafting_table_menu():
 				get_viewport().set_input_as_handled()
 				return
@@ -531,6 +553,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 			toggle_pause()
+			get_viewport().set_input_as_handled()
+			return
+		if event.keycode == KEY_TAB:
+			toggle_inventory_menu()
 			get_viewport().set_input_as_handled()
 			return
 		if game_paused:
@@ -576,6 +602,8 @@ func load_graphics() -> void:
 	room_prop_texture_96 = load_png_texture("res://assets/graphics/room_props_96.png")
 	workshop_machine_texture = load_png_texture("res://assets/graphics/workshop_machines_64.png")
 	resource_crafting_icon_texture = load_png_texture("res://assets/graphics/resource_crafting_icons_32.png")
+	inventory_items_texture = load_png_texture("res://assets/graphics/inventory_items_32.png")
+	inventory_ui_texture = load_png_texture("res://assets/graphics/inventory_ui_32.png")
 
 
 func load_png_texture(path: String) -> Texture2D:
@@ -700,6 +728,194 @@ func make_system_panel_icon(sys_key: String) -> Texture2D:
 	return make_atlas_icon(system_texture, system_frame(sys_key), 7)
 
 
+func setup_item_definitions() -> void:
+	item_definitions = {
+		"scrap": {"id": "scrap", "name": "Scrap", "max_stack": 99, "icon_frame": 0},
+		"metal": {"id": "metal", "name": "Metal", "max_stack": 99, "icon_frame": 1}
+	}
+	ship_storage["scrap"] = int(ship_storage.get("scrap", 0))
+	ship_storage["metal"] = int(ship_storage.get("metal", 0))
+
+
+func is_valid_item(item_id: String) -> bool:
+	return item_definitions.has(String(item_id))
+
+
+func get_item_definition(item_id: String) -> Dictionary:
+	if not is_valid_item(item_id):
+		return {}
+	return item_definitions[String(item_id)]
+
+
+func get_item_icon(item_id: String) -> Texture2D:
+	var definition := get_item_definition(item_id)
+	if definition.is_empty():
+		return null
+	return make_atlas_icon(inventory_items_texture, int(definition.get("icon_frame", 0)), INVENTORY_ITEM_COLUMNS)
+
+
+func inventory_create_empty() -> Array:
+	var result: Array = []
+	for _i in range(INVENTORY_SLOT_COUNT):
+		result.append({"item_id": "", "amount": 0})
+	return result
+
+
+func ensure_crew_inventory(index: int) -> Array:
+	if index < 0 or index >= crew.size():
+		return inventory_create_empty()
+	var member: Dictionary = crew[index]
+	var inventory_value = member.get("inventory", [])
+	if not (inventory_value is Array) or (inventory_value as Array).size() != INVENTORY_SLOT_COUNT:
+		member["inventory"] = inventory_create_empty()
+		crew[index] = member
+	return member["inventory"]
+
+
+func get_active_inventory() -> Array:
+	return ensure_crew_inventory(active_crew)
+
+
+func inventory_find_slot(item_id: String) -> int:
+	if not is_valid_item(item_id):
+		return -1
+	var inventory := get_active_inventory()
+	for i in range(inventory.size()):
+		var slot: Dictionary = inventory[i]
+		if String(slot.get("item_id", "")) == String(item_id) and int(slot.get("amount", 0)) > 0:
+			return i
+	return -1
+
+
+func inventory_count_item(item_id: String) -> int:
+	if not is_valid_item(item_id):
+		return 0
+	var inventory: Array = get_active_inventory()
+	var count: int = 0
+	for slot in inventory:
+		if String(slot.get("item_id", "")) == String(item_id):
+			count += max(0, int(slot.get("amount", 0)))
+	return count
+
+
+func inventory_has_space(item_id: String, amount: int) -> bool:
+	if not is_valid_item(item_id) or amount <= 0:
+		return false
+	var definition: Dictionary = get_item_definition(item_id)
+	var max_stack: int = max(1, int(definition.get("max_stack", 1)))
+	var inventory: Array = get_active_inventory()
+	var free_space: int = 0
+	for slot in inventory:
+		var slot_item := String(slot.get("item_id", ""))
+		var slot_amount: int = max(0, int(slot.get("amount", 0)))
+		if slot_item == "":
+			free_space += max_stack
+		elif slot_item == String(item_id):
+			free_space += max(0, max_stack - slot_amount)
+		if free_space >= amount:
+			return true
+	return false
+
+
+func inventory_add_item(item_id: String, amount: int) -> bool:
+	if not inventory_has_space(item_id, amount):
+		return false
+	var definition: Dictionary = get_item_definition(item_id)
+	var max_stack: int = max(1, int(definition.get("max_stack", 1)))
+	var remaining: int = amount
+	var inventory: Array = get_active_inventory()
+	for i in range(inventory.size()):
+		if remaining <= 0:
+			break
+		var slot: Dictionary = inventory[i]
+		if String(slot.get("item_id", "")) != String(item_id):
+			continue
+		var slot_amount: int = max(0, int(slot.get("amount", 0)))
+		var add_amount: int = min(remaining, max(0, max_stack - slot_amount))
+		if add_amount <= 0:
+			continue
+		slot["amount"] = slot_amount + add_amount
+		inventory[i] = slot
+		remaining -= add_amount
+	for i in range(inventory.size()):
+		if remaining <= 0:
+			break
+		var slot: Dictionary = inventory[i]
+		if String(slot.get("item_id", "")) != "" and int(slot.get("amount", 0)) > 0:
+			continue
+		var add_amount: int = min(remaining, max_stack)
+		inventory[i] = {"item_id": String(item_id), "amount": add_amount}
+		remaining -= add_amount
+	var member: Dictionary = crew[active_crew]
+	member["inventory"] = inventory
+	crew[active_crew] = member
+	update_inventory_menu_ui()
+	return remaining <= 0
+
+
+func inventory_remove_item(item_id: String, amount: int) -> bool:
+	if not is_valid_item(item_id) or amount <= 0:
+		return false
+	if inventory_count_item(item_id) < amount:
+		return false
+	var remaining: int = amount
+	var inventory: Array = get_active_inventory()
+	for i in range(inventory.size() - 1, -1, -1):
+		if remaining <= 0:
+			break
+		var slot: Dictionary = inventory[i]
+		if String(slot.get("item_id", "")) != String(item_id):
+			continue
+		var slot_amount: int = max(0, int(slot.get("amount", 0)))
+		var remove_amount: int = min(remaining, slot_amount)
+		slot_amount -= remove_amount
+		remaining -= remove_amount
+		if slot_amount <= 0:
+			inventory[i] = {"item_id": "", "amount": 0}
+		else:
+			slot["amount"] = slot_amount
+			inventory[i] = slot
+	var member: Dictionary = crew[active_crew]
+	member["inventory"] = inventory
+	crew[active_crew] = member
+	if inventory_selected_slot >= 0:
+		var selected_inventory := get_active_inventory()
+		if inventory_selected_slot >= selected_inventory.size() or int((selected_inventory[inventory_selected_slot] as Dictionary).get("amount", 0)) <= 0:
+			inventory_selected_slot = -1
+	update_inventory_menu_ui()
+	return remaining <= 0
+
+
+func ship_storage_count(item_id: String) -> int:
+	if not is_valid_item(item_id):
+		return 0
+	return max(0, int(ship_storage.get(String(item_id), 0)))
+
+
+func ship_storage_add(item_id: String, amount: int) -> bool:
+	if not is_valid_item(item_id) or amount <= 0:
+		return false
+	ship_storage[String(item_id)] = ship_storage_count(item_id) + amount
+	update_resource_menus()
+	return true
+
+
+func ship_storage_remove(item_id: String, amount: int) -> bool:
+	if not is_valid_item(item_id) or amount <= 0:
+		return false
+	if ship_storage_count(item_id) < amount:
+		return false
+	ship_storage[String(item_id)] = ship_storage_count(item_id) - amount
+	update_resource_menus()
+	return true
+
+
+func update_resource_menus() -> void:
+	update_inventory_menu_ui()
+	update_scrap_processor_menu_ui()
+	update_crafting_table_menu_ui()
+
+
 func build_rooms() -> void:
 	room_colors = {
 		"Weapons": Color8(50, 59, 72),
@@ -813,7 +1029,8 @@ func make_crew_member_from_character(character_id: String, pos: Vector2) -> Dict
 		"color": Color(definition["color"]),
 		"down": false,
 		"moving": false,
-		"facing": Vector2.DOWN
+		"facing": Vector2.DOWN,
+		"inventory": inventory_create_empty()
 	}
 
 
@@ -2194,6 +2411,7 @@ func build_hud() -> void:
 	build_pilot_power_menu()
 	build_scrap_processor_menu()
 	build_crafting_table_menu()
+	build_inventory_menu()
 	build_pause_overlay()
 	build_start_overlay()
 	connect_button_sounds(hud_layer)
@@ -2454,6 +2672,149 @@ func build_crafting_table_menu() -> void:
 
 	update_crafting_table_menu_layout()
 	update_crafting_table_menu_ui()
+
+
+func build_inventory_menu() -> void:
+	inventory_menu = PanelContainer.new()
+	inventory_menu.visible = false
+	inventory_menu.mouse_filter = Control.MOUSE_FILTER_STOP
+	inventory_menu.custom_minimum_size = Vector2(500, 420)
+	inventory_menu.gui_input.connect(_on_inventory_menu_gui_input)
+	hud_layer.add_child(inventory_menu)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_bottom", 12)
+	inventory_menu.add_child(margin)
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 10)
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root.gui_input.connect(_on_inventory_menu_gui_input)
+	margin.add_child(root)
+
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 8)
+	root.add_child(title_row)
+
+	var title := Label.new()
+	title.text = "Inventory"
+	title.add_theme_font_size_override("font_size", 22)
+	title.add_theme_color_override("font_color", Color8(238, 246, 255))
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(title)
+
+	var close_button := Button.new()
+	close_button.text = "Close"
+	close_button.custom_minimum_size = Vector2(76, 28)
+	close_button.pressed.connect(func() -> void: close_inventory_menu())
+	title_row.add_child(close_button)
+
+	var character_label := Label.new()
+	character_label.text = "Character Inventory"
+	character_label.add_theme_color_override("font_color", Color8(178, 196, 210))
+	root.add_child(character_label)
+
+	inventory_grid = GridContainer.new()
+	inventory_grid.columns = 4
+	inventory_grid.add_theme_constant_override("h_separation", 8)
+	inventory_grid.add_theme_constant_override("v_separation", 8)
+	inventory_grid.gui_input.connect(_on_inventory_menu_gui_input)
+	root.add_child(inventory_grid)
+
+	inventory_slot_buttons.clear()
+	inventory_slot_backgrounds.clear()
+	inventory_slot_item_icons.clear()
+	inventory_slot_amount_labels.clear()
+	for slot_index in range(INVENTORY_SLOT_COUNT):
+		var button := Button.new()
+		button.flat = true
+		button.clip_contents = true
+		button.focus_mode = Control.FOCUS_NONE
+		button.custom_minimum_size = Vector2(58, 58)
+		button.pressed.connect(_on_inventory_slot_pressed.bind(slot_index))
+		inventory_grid.add_child(button)
+		inventory_slot_buttons.append(button)
+
+		var background := TextureRect.new()
+		background.texture = make_inventory_ui_texture(INVENTORY_UI_FRAME_EMPTY)
+		background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		background.stretch_mode = TextureRect.STRETCH_SCALE
+		background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		button.add_child(background)
+		inventory_slot_backgrounds.append(background)
+
+		var icon := TextureRect.new()
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.position = Vector2(13, 6)
+		icon.size = Vector2(32, 32)
+		button.add_child(icon)
+		inventory_slot_item_icons.append(icon)
+
+		var amount_label := Label.new()
+		amount_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		amount_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		amount_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		amount_label.position = Vector2(4, 36)
+		amount_label.size = Vector2(50, 18)
+		amount_label.add_theme_font_size_override("font_size", 13)
+		amount_label.add_theme_color_override("font_color", Color8(244, 248, 255))
+		amount_label.add_theme_color_override("font_outline_color", Color8(4, 6, 10))
+		amount_label.add_theme_constant_override("outline_size", 3)
+		button.add_child(amount_label)
+		inventory_slot_amount_labels.append(amount_label)
+
+	var storage_label := Label.new()
+	storage_label.text = "Ship Storage"
+	storage_label.add_theme_color_override("font_color", Color8(178, 196, 210))
+	root.add_child(storage_label)
+
+	var storage_row := HBoxContainer.new()
+	storage_row.add_theme_constant_override("separation", 10)
+	storage_row.gui_input.connect(_on_inventory_menu_gui_input)
+	root.add_child(storage_row)
+
+	inventory_storage_slots.clear()
+	inventory_storage_labels.clear()
+	inventory_storage_icons.clear()
+	for item_id in ["scrap", "metal"]:
+		var storage_slot := Control.new()
+		storage_slot.custom_minimum_size = Vector2(150, 54)
+		storage_row.add_child(storage_slot)
+		inventory_storage_slots[item_id] = storage_slot
+
+		var storage_background := TextureRect.new()
+		storage_background.texture = make_inventory_ui_texture(INVENTORY_UI_FRAME_STORAGE)
+		storage_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		storage_background.stretch_mode = TextureRect.STRETCH_SCALE
+		storage_background.position = Vector2(0, 8)
+		storage_background.size = Vector2(40, 40)
+		storage_slot.add_child(storage_background)
+
+		var storage_icon := TextureRect.new()
+		storage_icon.texture = get_item_icon(item_id)
+		storage_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		storage_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		storage_icon.position = Vector2(4, 12)
+		storage_icon.size = Vector2(32, 32)
+		storage_slot.add_child(storage_icon)
+		inventory_storage_icons[item_id] = storage_icon
+
+		var storage_text := Label.new()
+		storage_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		storage_text.position = Vector2(48, 13)
+		storage_text.size = Vector2(96, 28)
+		storage_text.clip_text = true
+		storage_text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		storage_text.add_theme_font_size_override("font_size", 15)
+		storage_slot.add_child(storage_text)
+		inventory_storage_labels[item_id] = storage_text
+
+	update_inventory_menu_layout()
+	update_inventory_menu_ui()
 
 
 func make_button_style(bg_color: Color, border_color: Color) -> StyleBoxFlat:
@@ -2870,6 +3231,10 @@ func handle_left_click(pos: Vector2) -> void:
 		return
 	if map_view_active:
 		return
+	if inventory_menu_is_open():
+		if inventory_menu.get_global_rect().has_point(pos):
+			return
+		clear_inventory_selection()
 	if pilot_power_menu_is_open() and pilot_power_menu.get_global_rect().has_point(pos):
 		return
 	if ENEMY_RECT.has_point(pos):
@@ -3830,7 +4195,7 @@ func win_combat() -> void:
 	heavy_breach_warning_timer = 0.0
 	heavy_breach_warning_sys_key = ""
 	var reward_scrap := get_combat_reward_scrap()
-	scrap += reward_scrap
+	ship_storage_add("scrap", reward_scrap)
 	show_toast("Jump ready", Color8(126, 244, 148), EVENT_ICON_CHECK, 2.4)
 	add_log("Enemy disabled. Reward: " + str(reward_scrap) + " scrap.")
 
@@ -4717,6 +5082,20 @@ func update_crafting_table_menu_layout() -> void:
 	)
 
 
+func update_inventory_menu_layout() -> void:
+	if not inventory_menu:
+		return
+	var view_rect := get_play_view_rect()
+	var viewport_size := get_viewport_rect().size
+	var panel_size := Vector2(min(520.0, max(330.0, view_rect.size.x - 32.0)), min(430.0, max(360.0, viewport_size.y - 32.0)))
+	inventory_menu.custom_minimum_size = panel_size
+	inventory_menu.size = panel_size
+	inventory_menu.position = Vector2(
+		view_rect.position.x + max(12.0, (view_rect.size.x - panel_size.x) * 0.5),
+		max(16.0, min(view_rect.position.y + 48.0, viewport_size.y - panel_size.y - 16.0))
+	)
+
+
 func update_hull_breach_alert_layout() -> void:
 	if not hull_breach_alert_label:
 		return
@@ -4750,6 +5129,8 @@ func set_active_crew(index: int) -> void:
 	close_crafting_table_menu()
 	active_crew = index
 	current_task.clear()
+	inventory_selected_slot = -1
+	update_inventory_menu_ui()
 	play_sound("crew_selected")
 	add_log("Selected " + crew[index]["name"] + " (" + crew[index]["role"] + ").")
 
@@ -4914,7 +5295,7 @@ func update_scrap_processor_menu_ui() -> void:
 		return
 	var progress_ratio := clampf(scrap_processing_progress / maxf(0.1, scrap_processing_duration), 0.0, 1.0)
 	if scrap_processor_resource_label:
-		scrap_processor_resource_label.text = "Scrap available %d | Metal available %d" % [scrap, metal]
+		scrap_processor_resource_label.text = "Scrap available %d | Metal available %d" % [ship_storage_count("scrap"), ship_storage_count("metal")]
 	if scrap_processor_status_label:
 		if scrap_processing_active:
 			scrap_processor_status_label.text = "Processing 1 Scrap - %d%%" % int(round(progress_ratio * 100.0))
@@ -4925,7 +5306,7 @@ func update_scrap_processor_menu_ui() -> void:
 	if scrap_processor_bonus_label:
 		scrap_processor_bonus_label.text = "Quartermaster bonus active" if is_quartermaster_scrap_bonus_active() else ""
 	if scrap_processor_button:
-		scrap_processor_button.disabled = not scrap_processor_menu_is_open() or scrap_processing_active or scrap <= 0 or not can_use_scrap_processor_menu()
+		scrap_processor_button.disabled = not scrap_processor_menu_is_open() or scrap_processing_active or ship_storage_count("scrap") <= 0 or not can_use_scrap_processor_menu()
 		scrap_processor_button.text = "Processing..." if scrap_processing_active else "Process Scrap"
 
 
@@ -4937,11 +5318,14 @@ func start_scrap_processing() -> void:
 		play_sound("error_buzz")
 		add_log("Scrap Processor is already running.")
 		return
-	if scrap <= 0:
+	if ship_storage_count("scrap") <= 0:
 		play_sound("error_buzz")
 		add_log("No scrap available.")
 		return
-	scrap -= 1
+	if not ship_storage_remove("scrap", 1):
+		play_sound("error_buzz")
+		add_log("No scrap available.")
+		return
 	scrap_processing_progress = 0.0
 	scrap_processing_active = true
 	show_world_event("PROCESSING", get_system_world_position("scrap_processor"), Color8(245, 198, 88), EVENT_ICON_POWER)
@@ -4956,7 +5340,7 @@ func update_scrap_processing(delta: float) -> void:
 	if scrap_processing_progress < scrap_processing_duration:
 		update_scrap_processor_menu_ui()
 		return
-	metal += 1
+	ship_storage_add("metal", 1)
 	scrap_processing_active = false
 	scrap_processing_progress = 0.0
 	show_world_event("+1 METAL", get_system_world_position("scrap_processor"), Color8(188, 220, 230), EVENT_ICON_CHECK)
@@ -5014,7 +5398,7 @@ func update_crafting_table_menu_ui() -> void:
 	if crafting_table_menu == null:
 		return
 	if crafting_table_resource_label:
-		crafting_table_resource_label.text = "Metal available %d" % metal
+		crafting_table_resource_label.text = "Metal available %d" % ship_storage_count("metal")
 	if crafting_table_recipe_label:
 		crafting_table_recipe_label.text = "Fire-Retardant Insulation - Cost %d Metal" % FIRE_INSULATION_METAL_COST
 	if crafting_table_status_label:
@@ -5022,7 +5406,7 @@ func update_crafting_table_menu_ui() -> void:
 	if crafting_table_effect_label:
 		crafting_table_effect_label.text = "Effect: Fire chance from hits/system damage -50%"
 	if crafting_table_button:
-		crafting_table_button.disabled = not crafting_table_menu_is_open() or fire_insulation_built or metal < FIRE_INSULATION_METAL_COST or not can_use_crafting_table_menu()
+		crafting_table_button.disabled = not crafting_table_menu_is_open() or fire_insulation_built or ship_storage_count("metal") < FIRE_INSULATION_METAL_COST or not can_use_crafting_table_menu()
 		crafting_table_button.text = "Built" if fire_insulation_built else "Craft Fire-Retardant Insulation"
 
 
@@ -5035,17 +5419,119 @@ func craft_fire_insulation() -> void:
 		add_log("Fire-Retardant Insulation already built.")
 		update_crafting_table_menu_ui()
 		return
-	if metal < FIRE_INSULATION_METAL_COST:
+	if ship_storage_count("metal") < FIRE_INSULATION_METAL_COST:
 		play_sound("error_buzz")
 		add_log("Not enough metal.")
 		update_crafting_table_menu_ui()
 		return
-	metal -= FIRE_INSULATION_METAL_COST
+	if not ship_storage_remove("metal", FIRE_INSULATION_METAL_COST):
+		play_sound("error_buzz")
+		add_log("Not enough metal.")
+		update_crafting_table_menu_ui()
+		return
 	fire_insulation_built = true
 	show_world_event("FIRE CHANCE -50%", get_system_world_position("crafting_table"), Color8(255, 206, 120), EVENT_ICON_CHECK, 2.4)
 	show_toast("Fire-Retardant Insulation built", Color8(255, 206, 120), EVENT_ICON_CHECK, 2.0)
 	add_log("Fire-Retardant Insulation built. Fire chance reduced by 50%.")
 	update_crafting_table_menu_ui()
+
+
+func make_inventory_ui_texture(frame: int) -> Texture2D:
+	return make_atlas_icon(inventory_ui_texture, frame, INVENTORY_UI_COLUMNS)
+
+
+func inventory_menu_is_open() -> bool:
+	return inventory_menu != null and inventory_menu.visible
+
+
+func toggle_inventory_menu() -> void:
+	if inventory_menu_is_open():
+		close_inventory_menu()
+	else:
+		open_inventory_menu()
+
+
+func open_inventory_menu() -> bool:
+	if game_mode == GAME_MODE_MENU:
+		return false
+	if inventory_menu:
+		ensure_crew_inventory(active_crew)
+		inventory_menu.visible = true
+		update_inventory_menu_layout()
+		update_inventory_menu_ui()
+		queue_redraw()
+		return true
+	return false
+
+
+func close_inventory_menu() -> bool:
+	if not inventory_menu_is_open():
+		return false
+	inventory_menu.visible = false
+	inventory_selected_slot = -1
+	update_inventory_menu_ui()
+	queue_redraw()
+	return true
+
+
+func clear_inventory_selection() -> void:
+	if inventory_selected_slot == -1:
+		return
+	inventory_selected_slot = -1
+	update_inventory_menu_ui()
+
+
+func _on_inventory_slot_pressed(slot_index: int) -> void:
+	var inventory := get_active_inventory()
+	if slot_index < 0 or slot_index >= inventory.size():
+		clear_inventory_selection()
+		return
+	var slot: Dictionary = inventory[slot_index]
+	if String(slot.get("item_id", "")) == "" or int(slot.get("amount", 0)) <= 0:
+		clear_inventory_selection()
+		return
+	inventory_selected_slot = slot_index
+	update_inventory_menu_ui()
+
+
+func _on_inventory_menu_gui_input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton):
+		return
+	var mouse_event := event as InputEventMouseButton
+	if not mouse_event.pressed or mouse_event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	var global_pos := get_viewport().get_mouse_position()
+	for button in inventory_slot_buttons:
+		if button.get_global_rect().has_point(global_pos):
+			return
+	clear_inventory_selection()
+	inventory_menu.accept_event()
+
+
+func update_inventory_menu_ui() -> void:
+	if inventory_menu == null:
+		return
+	var inventory: Array = get_active_inventory() if not crew.is_empty() else inventory_create_empty()
+	for i in range(inventory_slot_buttons.size()):
+		var slot: Dictionary = inventory[i] if i < inventory.size() else {"item_id": "", "amount": 0}
+		var item_id := String(slot.get("item_id", ""))
+		var amount: int = max(0, int(slot.get("amount", 0)))
+		var occupied: bool = is_valid_item(item_id) and amount > 0
+		var selected: bool = occupied and i == inventory_selected_slot
+		if inventory_slot_backgrounds[i]:
+			inventory_slot_backgrounds[i].texture = make_inventory_ui_texture(INVENTORY_UI_FRAME_SELECTED if selected else INVENTORY_UI_FRAME_EMPTY)
+		if inventory_slot_item_icons[i]:
+			inventory_slot_item_icons[i].texture = get_item_icon(item_id) if occupied else null
+		if inventory_slot_amount_labels[i]:
+			inventory_slot_amount_labels[i].text = str(amount) if occupied and amount > 1 else ""
+	for item_id in inventory_storage_labels.keys():
+		var label: Label = inventory_storage_labels[item_id]
+		var definition: Dictionary = get_item_definition(String(item_id))
+		var item_name := String(definition.get("name", item_id))
+		label.text = item_name + " " + str(ship_storage_count(String(item_id)))
+		if inventory_storage_icons.has(item_id):
+			var icon: TextureRect = inventory_storage_icons[item_id]
+			icon.texture = get_item_icon(String(item_id))
 
 
 func update_pilot_power_menu_state() -> void:
@@ -5369,6 +5855,7 @@ func update_hud() -> void:
 	update_pilot_power_menu_layout()
 	update_scrap_processor_menu_layout()
 	update_crafting_table_menu_layout()
+	update_inventory_menu_layout()
 	update_start_overlay_layout()
 	if hull_breach_alert_label:
 		hull_breach_alert_label.visible = hull_breach_alert_timer > 0.0
@@ -5390,7 +5877,7 @@ func update_hud() -> void:
 		int(oxygen),
 		format_status_bar(get_average_room_pressure(), 100.0),
 		int(get_average_room_pressure()),
-		scrap,
+		ship_storage_count("scrap"),
 		format_power_slots(get_total_allocated_power(), get_total_allocated_power(), max(1, get_reactor_output())),
 		get_reactor_output(),
 		get_total_allocated_power(),
@@ -5405,7 +5892,7 @@ func update_hud() -> void:
 		crew_text += marker + str(i + 1) + " " + member["name"] + " (" + String(member.get("role", "Crew")) + ") " + state + "\n"
 	crew_label.text = crew_text
 
-	var controls := "Controls: WASD/left-click move/use | E interact | M map | Esc pause | Click bulkhead toggle"
+	var controls := "Controls: WASD/left-click move/use | E interact | Tab inventory | M map | Esc pause | Click bulkhead toggle"
 	if enemy_active:
 		controls += " | Click enemy to auto-fire"
 	task_label.text = controls
@@ -6355,7 +6842,9 @@ func run_smoke_checks() -> Dictionary:
 		"room_props_64.png": room_prop_texture_64,
 		"room_props_96.png": room_prop_texture_96,
 		"workshop_machines_64.png": workshop_machine_texture,
-		"resource_crafting_icons_32.png": resource_crafting_icon_texture
+		"resource_crafting_icons_32.png": resource_crafting_icon_texture,
+		"inventory_items_32.png": inventory_items_texture,
+		"inventory_ui_32.png": inventory_ui_texture
 	}
 	for texture_name in texture_checks.keys():
 		if texture_checks[texture_name] == null:
@@ -6452,6 +6941,56 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("Singleplayer should not show the multiplayer UI.")
 	if not remote_players.is_empty():
 		failures.append("Singleplayer should not keep remote players.")
+	if inventory_create_empty().size() != INVENTORY_SLOT_COUNT:
+		failures.append("Inventory model should create exactly 12 slots.")
+	if not item_definitions.has("scrap") or not item_definitions.has("metal"):
+		failures.append("Scrap and Metal item definitions are missing.")
+	var inventory_saved_actor: Dictionary = crew[active_crew].duplicate(true)
+	var inventory_saved_storage: Dictionary = ship_storage.duplicate(true)
+	var inventory_test_actor: Dictionary = crew[active_crew].duplicate(true)
+	inventory_test_actor["inventory"] = inventory_create_empty()
+	crew[active_crew] = inventory_test_actor
+	ship_storage = {"scrap": 0, "metal": 0}
+	if not inventory_add_item("scrap", 5) or inventory_count_item("scrap") != 5:
+		failures.append("Inventory add/count did not add Scrap.")
+	if inventory_find_slot("scrap") == -1:
+		failures.append("Inventory find slot did not find Scrap.")
+	if not inventory_add_item("scrap", 4) or inventory_count_item("scrap") != 9:
+		failures.append("Inventory did not stack Scrap.")
+	if not inventory_remove_item("scrap", 3) or inventory_count_item("scrap") != 6:
+		failures.append("Inventory remove did not subtract Scrap.")
+	if inventory_add_item("unknown_item", 1) or inventory_remove_item("unknown_item", 1) or inventory_count_item("unknown_item") != 0:
+		failures.append("Inventory helpers should ignore invalid item IDs safely.")
+	if not inventory_has_space("metal", 12):
+		failures.append("Inventory should report space for Metal in empty slots.")
+	if not ship_storage_add("scrap", 3) or ship_storage_count("scrap") != 3:
+		failures.append("Ship Storage add/count did not add Scrap.")
+	if not ship_storage_remove("scrap", 2) or ship_storage_count("scrap") != 1:
+		failures.append("Ship Storage remove did not subtract Scrap.")
+	if ship_storage_remove("scrap", 2):
+		failures.append("Ship Storage allowed removing more Scrap than available.")
+	if inventory_menu == null or inventory_grid == null:
+		failures.append("Inventory menu UI was not created.")
+	else:
+		toggle_inventory_menu()
+		if not inventory_menu_is_open():
+			failures.append("Tab inventory toggle did not open the menu.")
+		if inventory_slot_buttons.size() != INVENTORY_SLOT_COUNT:
+			failures.append("Inventory menu should show 12 character slots.")
+		if not inventory_storage_labels.has("scrap") or not inventory_storage_labels.has("metal"):
+			failures.append("Inventory menu does not show Ship Storage resources.")
+		_on_inventory_slot_pressed(0)
+		if inventory_selected_slot != 0:
+			failures.append("Clicking an occupied inventory slot did not select it.")
+		clear_inventory_selection()
+		if inventory_selected_slot != -1:
+			failures.append("Clicking empty inventory space did not clear selection.")
+		toggle_inventory_menu()
+		if inventory_menu_is_open():
+			failures.append("Tab inventory toggle did not close the menu.")
+	crew[active_crew] = inventory_saved_actor
+	ship_storage = inventory_saved_storage
+	inventory_selected_slot = -1
 	if not systems.has("scrap_processor"):
 		failures.append("Scrap Processor system is missing.")
 	elif String(systems["scrap_processor"].get("room", "")) != "Tech":
@@ -6460,8 +6999,7 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("Scrap Processor popup UI was not created.")
 	else:
 		var scrap_saved_actor: Dictionary = crew[active_crew].duplicate(true)
-		var scrap_saved_scrap := scrap
-		var scrap_saved_metal := metal
+		var scrap_saved_storage: Dictionary = ship_storage.duplicate(true)
 		var scrap_saved_processing_active := scrap_processing_active
 		var scrap_saved_processing_progress := scrap_processing_progress
 		var scrap_saved_task: Dictionary = current_task.duplicate(true)
@@ -6471,25 +7009,23 @@ func run_smoke_checks() -> Dictionary:
 		use_system("scrap_processor")
 		if not scrap_processor_menu_is_open():
 			failures.append("Scrap Processor interaction did not open the popup.")
-		scrap = 2
-		metal = 0
+		ship_storage = {"scrap": 2, "metal": 0}
 		scrap_processing_active = false
 		scrap_processing_progress = 0.0
 		start_scrap_processing()
-		if not scrap_processing_active or scrap != 1 or metal != 0:
+		if not scrap_processing_active or ship_storage_count("scrap") != 1 or ship_storage_count("metal") != 0:
 			failures.append("Scrap Processor did not consume exactly one scrap when starting.")
-		var scrap_after_first_start := scrap
+		var scrap_after_first_start := ship_storage_count("scrap")
 		start_scrap_processing()
-		if scrap != scrap_after_first_start:
+		if ship_storage_count("scrap") != scrap_after_first_start:
 			failures.append("Scrap Processor allowed parallel processing.")
 		close_scrap_processor_menu()
 		update_scrap_processing(scrap_processing_duration + 0.1)
-		if scrap_processing_active or scrap_processing_progress != 0.0 or scrap != 1 or metal != 1:
+		if scrap_processing_active or scrap_processing_progress != 0.0 or ship_storage_count("scrap") != 1 or ship_storage_count("metal") != 1:
 			failures.append("Scrap Processor did not finish one scrap into one metal while popup was closed.")
 		var qm_actor: Dictionary = make_crew_member_from_character(CHARACTER_QUARTERMASTER, get_system_world_position("scrap_processor"))
 		crew[active_crew] = qm_actor
-		scrap = 1
-		metal = 0
+		ship_storage = {"scrap": 1, "metal": 0}
 		scrap_processing_active = false
 		scrap_processing_progress = 0.0
 		open_scrap_processor_menu()
@@ -6499,12 +7035,11 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Scrap Processor popup does not show the Quartermaster bonus.")
 		start_scrap_processing()
 		update_scrap_processing((scrap_processing_duration / get_scrap_processing_speed_multiplier()) + 0.05)
-		if scrap_processing_active or metal != 1:
+		if scrap_processing_active or ship_storage_count("metal") != 1:
 			failures.append("Quartermaster bonus did not shorten scrap processing.")
 		close_scrap_processor_menu()
 		crew[active_crew] = scrap_saved_actor
-		scrap = scrap_saved_scrap
-		metal = scrap_saved_metal
+		ship_storage = scrap_saved_storage
 		scrap_processing_active = scrap_saved_processing_active
 		scrap_processing_progress = scrap_saved_processing_progress
 		current_task = scrap_saved_task
@@ -6516,7 +7051,7 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("Crafting Table popup UI was not created.")
 	else:
 		var craft_saved_actor: Dictionary = crew[active_crew].duplicate(true)
-		var craft_saved_metal := metal
+		var craft_saved_storage: Dictionary = ship_storage.duplicate(true)
 		var craft_saved_fire_insulation := fire_insulation_built
 		var craft_saved_task: Dictionary = current_task.duplicate(true)
 		var craft_test_actor: Dictionary = crew[active_crew].duplicate(true)
@@ -6527,24 +7062,24 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Crafting Table interaction did not open the popup.")
 		if not String(crafting_table_recipe_label.text).contains("Fire-Retardant Insulation"):
 			failures.append("Crafting Table popup does not show the fire insulation recipe.")
-		metal = FIRE_INSULATION_METAL_COST
+		ship_storage = {"scrap": 0, "metal": FIRE_INSULATION_METAL_COST}
 		fire_insulation_built = false
 		update_crafting_table_menu_ui()
 		if crafting_table_button.disabled:
 			failures.append("Crafting Table button should be enabled with enough metal.")
 		var base_fire_chance := get_fire_spawn_chance(0.55)
 		craft_fire_insulation()
-		if not fire_insulation_built or metal != 0:
+		if not fire_insulation_built or ship_storage_count("metal") != 0:
 			failures.append("Crafting fire insulation did not spend metal and mark the upgrade built.")
 		if absf(get_fire_spawn_chance(0.55) - base_fire_chance * 0.5) > 0.001:
 			failures.append("Fire insulation did not reduce fire chance by 50%.")
-		var metal_after_craft := metal
+		var metal_after_craft := ship_storage_count("metal")
 		craft_fire_insulation()
-		if metal != metal_after_craft:
+		if ship_storage_count("metal") != metal_after_craft:
 			failures.append("Fire insulation can be crafted more than once.")
 		close_crafting_table_menu()
 		crew[active_crew] = craft_saved_actor
-		metal = craft_saved_metal
+		ship_storage = craft_saved_storage
 		fire_insulation_built = craft_saved_fire_insulation
 		current_task = craft_saved_task
 	if standalone_pilot_power_menu_enabled():

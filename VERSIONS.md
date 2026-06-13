@@ -2,6 +2,20 @@
 
 Diese Datei ist die zentrale Aenderungshistorie fuer Build-Versionen. Neue Eintraege kommen oben dazu.
 
+## `0.1011` - Basic Inventory and Ship Storage
+
+Commit: noch nicht erstellt
+Datum: `2026-06-13`
+
+- Basic Character Inventory mit 12 Slots pro lokalem Crewmitglied hinzugefuegt.
+- Tab-Menue fuer Inventory gebaut, inklusive Character-Slots, Ship-Storage-Bereich und sichtbarer Slot-Selektion.
+- Neue Grafiken `inventory_items_32.png` und `inventory_ui_32.png` fuer Item-Icons und Slot-Rahmen angebunden.
+- Item-Definitionen fuer `Scrap` und `Metal` eingefuehrt.
+- Ship Storage als getrennte Ressourcenschicht fuer `Scrap` und `Metal` eingefuehrt.
+- Scrap Processor und Crafting Table nutzen jetzt Ship Storage statt separater globaler Scrap-/Metal-Werte.
+- Smoke-Test fuer Inventory-Helfer, Ship Storage, Tab-Menue, Slot-Selektion und Storage-basierte Maschinen erweitert.
+- Godot-Build-Version auf `0.1011`.
+
 ## `0.1010` - English Ingame Text
 
 Commit: noch nicht erstellt
