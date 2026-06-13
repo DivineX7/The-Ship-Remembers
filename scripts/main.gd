@@ -24,6 +24,7 @@ const INVENTORY_UI_COLUMNS := 8
 const INVENTORY_UI_FRAME_EMPTY := 0
 const INVENTORY_UI_FRAME_SELECTED := 1
 const INVENTORY_UI_FRAME_STORAGE := 2
+const INVENTORY_SLOT_ICON_LABEL_RESERVE := 7.0
 const INVENTORY_TARGET_FLASH_DURATION := 0.55
 const DEVICE_SCRAP_PROCESSOR_INPUT_1 := "scrap_processor_input_1"
 const DEVICE_SCRAP_PROCESSOR_INPUT_2 := "scrap_processor_input_2"
@@ -2808,6 +2809,22 @@ func configure_popup_drag_handle(popup_id: String, panel: Control, drag_handle: 
 	popup_window_manager.configure_drag_handle(popup_id, panel, drag_handle)
 
 
+func configure_inventory_slot_icon(icon: TextureRect, slot_rect := Rect2(Vector2.ZERO, Vector2.ZERO), reserve_label_space := true) -> void:
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	if slot_rect.size == Vector2.ZERO:
+		icon.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	else:
+		icon.anchor_left = 0.0
+		icon.anchor_top = 0.0
+		icon.anchor_right = 0.0
+		icon.anchor_bottom = 0.0
+		icon.position = slot_rect.position
+		icon.size = slot_rect.size
+	if reserve_label_space:
+		icon.offset_bottom -= INVENTORY_SLOT_ICON_LABEL_RESERVE
+
+
 func clamp_popup_position(position: Vector2, panel_size: Vector2) -> Vector2:
 	if popup_window_manager == null:
 		return position
@@ -3013,10 +3030,7 @@ func build_scrap_processor_menu() -> void:
 
 		var slot_icon := TextureRect.new()
 		slot_icon.texture = get_item_icon(device_item_id)
-		slot_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		slot_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		slot_icon.position = Vector2(13, 6)
-		slot_icon.size = Vector2(32, 32)
+		configure_inventory_slot_icon(slot_icon)
 		recycler_slot.add_child(slot_icon)
 		scrap_processor_inventory_icons[device_key] = slot_icon
 
@@ -3160,10 +3174,7 @@ func build_crafting_table_menu() -> void:
 
 		var slot_icon := TextureRect.new()
 		slot_icon.texture = get_item_icon(device_item_id)
-		slot_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		slot_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		slot_icon.position = Vector2(13, 6)
-		slot_icon.size = Vector2(32, 32)
+		configure_inventory_slot_icon(slot_icon)
 		input_slot.add_child(slot_icon)
 		crafting_table_inventory_icons[device_key] = slot_icon
 
@@ -3309,10 +3320,7 @@ func build_inventory_menu() -> void:
 		inventory_slot_backgrounds.append(background)
 
 		var icon := TextureRect.new()
-		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		icon.position = Vector2(13, 6)
-		icon.size = Vector2(32, 32)
+		configure_inventory_slot_icon(icon)
 		button.add_child(icon)
 		inventory_slot_item_icons.append(icon)
 
@@ -3360,10 +3368,7 @@ func build_inventory_menu() -> void:
 
 		var storage_icon := TextureRect.new()
 		storage_icon.texture = get_item_icon(item_id)
-		storage_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		storage_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		storage_icon.position = Vector2(4, 12)
-		storage_icon.size = Vector2(32, 32)
+		configure_inventory_slot_icon(storage_icon, Rect2(Vector2(0, 8), Vector2(40, 40)), false)
 		storage_slot.add_child(storage_icon)
 		inventory_storage_icons[item_id] = storage_icon
 
@@ -3415,10 +3420,7 @@ func build_inventory_menu() -> void:
 
 		var device_icon := TextureRect.new()
 		device_icon.texture = get_item_icon(device_item_id)
-		device_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		device_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		device_icon.position = Vector2(4, 14)
-		device_icon.size = Vector2(32, 32)
+		configure_inventory_slot_icon(device_icon, Rect2(Vector2(0, 10), Vector2(40, 40)), false)
 		device_slot.add_child(device_icon)
 		inventory_device_icons[device_key] = device_icon
 
@@ -3455,10 +3457,7 @@ func build_inventory_drag_preview() -> void:
 	inventory_drag_preview.add_child(inventory_drag_preview_background)
 
 	inventory_drag_preview_icon = TextureRect.new()
-	inventory_drag_preview_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	inventory_drag_preview_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	inventory_drag_preview_icon.position = Vector2(13, 6)
-	inventory_drag_preview_icon.size = Vector2(32, 32)
+	configure_inventory_slot_icon(inventory_drag_preview_icon)
 	inventory_drag_preview.add_child(inventory_drag_preview_icon)
 
 	inventory_drag_preview_amount_label = Label.new()
