@@ -2,7 +2,7 @@ extends Node2D
 
 const BreachRepairRigScript := preload("res://scripts/ui/breach_repair_rig.gd")
 const PopupWindowManagerScript := preload("res://scripts/ui/popup_window_manager.gd")
-const BUILD_VERSION := "0.1022"
+const BUILD_VERSION := "0.1023"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
@@ -132,6 +132,7 @@ var crafting_table_input: Dictionary = {
 }
 var inventory_selected_slot := -1
 var inventory_drag_payload: Dictionary = {}
+var scrap_processor_enabled := true
 var scrap_processing_active := false
 var scrap_processing_progress := 0.0
 var scrap_processing_duration := 6.0
@@ -3051,7 +3052,7 @@ func build_scrap_processor_menu() -> void:
 	scrap_processor_button = Button.new()
 	scrap_processor_button.text = "Turn On"
 	scrap_processor_button.custom_minimum_size = Vector2(0, 34)
-	scrap_processor_button.pressed.connect(start_scrap_processing)
+	scrap_processor_button.pressed.connect(toggle_scrap_processor_power)
 	root.add_child(scrap_processor_button)
 
 	update_scrap_processor_menu_layout()
@@ -5967,6 +5968,12 @@ func update_scrap_processor_menu_ui() -> void:
 	if scrap_processor_status_label:
 		if scrap_processing_active:
 			scrap_processor_status_label.text = "Machine on - processing scrap %d%%" % int(round(progress_ratio * 100.0))
+		elif scrap_processor_enabled and scrap_processor_total_input_scrap() <= 0:
+			scrap_processor_status_label.text = "Machine on - waiting for scrap"
+		elif scrap_processor_enabled and not scrap_processor_output_has_space():
+			scrap_processor_status_label.text = "Machine on - output full"
+		elif scrap_processor_enabled:
+			scrap_processor_status_label.text = "Machine on - ready"
 		else:
 			scrap_processor_status_label.text = "Machine off"
 	if scrap_processor_progress_bar:
@@ -5974,36 +5981,56 @@ func update_scrap_processor_menu_ui() -> void:
 	if scrap_processor_bonus_label:
 		scrap_processor_bonus_label.text = "Quartermaster bonus active" if is_quartermaster_scrap_bonus_active() else ""
 	if scrap_processor_button:
-		scrap_processor_button.disabled = not scrap_processor_menu_is_open() or (not scrap_processing_active and (scrap_processor_total_input_scrap() <= 0 or not scrap_processor_output_has_space())) or not can_use_scrap_processor_menu()
-		scrap_processor_button.text = "Turn Off" if scrap_processing_active else "Turn On"
+		scrap_processor_button.disabled = not scrap_processor_menu_is_open() or not can_use_scrap_processor_menu()
+		scrap_processor_button.text = "Turn Off" if scrap_processor_enabled else "Turn On"
+
+
+func toggle_scrap_processor_power() -> void:
+	if not can_use_scrap_processor_menu():
+		play_sound("error_buzz")
+		return
+	if scrap_processor_enabled:
+		stop_scrap_processing("Scrap Processor turned off.", true)
+		return
+	start_scrap_processing()
 
 
 func start_scrap_processing() -> void:
 	if not can_use_scrap_processor_menu():
 		play_sound("error_buzz")
 		return
-	if scrap_processing_active:
-		stop_scrap_processing("Scrap Processor turned off.")
-		return
+	scrap_processor_enabled = true
+	add_log("Scrap Processor turned on.")
+	if not begin_scrap_processing_cycle(true):
+		update_scrap_processor_menu_ui()
+
+
+func begin_scrap_processing_cycle(show_feedback: bool = false) -> bool:
+	if not scrap_processor_enabled or scrap_processing_active:
+		return false
 	if scrap_processor_total_input_scrap() <= 0:
-		play_sound("error_buzz")
-		add_log("Load scrap into the Scrap Processor first.")
-		return
+		scrap_processing_progress = 0.0
+		if show_feedback:
+			add_log("Scrap Processor waiting for input scrap.")
+		return false
 	if not scrap_processor_output_has_space():
-		play_sound("error_buzz")
-		add_log("Clear Scrap Processor output first.")
-		return
+		scrap_processing_progress = 0.0
+		if show_feedback:
+			add_log("Scrap Processor waiting for free output space.")
+		return false
 	scrap_processing_progress = 0.0
 	scrap_processing_active = true
 	play_sound("scrap_processor_start")
 	play_sound("scrap_processor_loop")
 	show_world_event("PROCESSING", get_system_world_position("scrap_processor"), Color8(245, 198, 88), EVENT_ICON_POWER)
-	add_log("Scrap Processor turned on.")
 	update_scrap_processor_menu_ui()
+	return true
 
 
-func stop_scrap_processing(message: String = "") -> void:
-	if not scrap_processing_active and scrap_processing_progress <= 0.0:
+func stop_scrap_processing(message: String = "", power_off: bool = false) -> void:
+	if power_off:
+		scrap_processor_enabled = false
+	if not scrap_processing_active and scrap_processing_progress <= 0.0 and not power_off:
 		return
 	stop_sound("scrap_processor_loop")
 	scrap_processing_active = false
@@ -6014,31 +6041,34 @@ func stop_scrap_processing(message: String = "") -> void:
 
 
 func update_scrap_processing(delta: float) -> void:
+	if not scrap_processor_enabled:
+		return
 	if not scrap_processing_active:
+		begin_scrap_processing_cycle()
 		return
 	if scrap_processor_total_input_scrap() <= 0:
-		stop_scrap_processing("Scrap Processor stopped: no input scrap.")
+		stop_scrap_processing("Scrap Processor waiting for input scrap.")
 		return
 	if not scrap_processor_output_has_space():
-		stop_scrap_processing("Scrap Processor stopped: output full.")
+		stop_scrap_processing("Scrap Processor waiting for free output space.")
 		return
 	scrap_processing_progress += delta * get_scrap_processing_speed_multiplier()
 	if scrap_processing_progress < scrap_processing_duration:
 		update_scrap_processor_menu_ui()
 		return
 	if not scrap_processor_remove_one_input_scrap():
-		stop_scrap_processing("Scrap Processor stopped: no input scrap.")
+		stop_scrap_processing("Scrap Processor waiting for input scrap.")
 		return
 	if not scrap_processor_add_output_metal():
-		stop_scrap_processing("Scrap Processor stopped: output full.")
+		stop_scrap_processing("Scrap Processor waiting for free output space.")
 		return
 	scrap_processing_progress = 0.0
+	scrap_processing_active = false
+	stop_sound("scrap_processor_loop")
 	play_sound("scrap_processor_done")
 	show_world_event("+1 METAL", get_system_world_position("scrap_processor"), Color8(188, 220, 230), EVENT_ICON_CHECK)
 	add_log("Scrap processed into metal.")
-	if scrap_processor_total_input_scrap() <= 0:
-		stop_scrap_processing("Scrap Processor stopped: input empty.")
-		return
+	begin_scrap_processing_cycle()
 	update_scrap_processor_menu_ui()
 
 
@@ -7275,7 +7305,7 @@ func draw_systems() -> void:
 			modulate = Color(0.55, 0.58, 0.62)
 		var system_sprite_drawn := false
 		if key == "scrap_processor":
-			var processor_frame := 1 if scrap_processing_active else 0
+			var processor_frame := 1 if scrap_processor_enabled else 0
 			system_sprite_drawn = draw_atlas_frame_sized(workshop_machine_texture, processor_frame, 6, rect, 64.0, modulate)
 		elif key == "crafting_table":
 			system_sprite_drawn = draw_atlas_frame_sized(workshop_machine_texture, 3, 6, rect, 64.0, modulate)
@@ -8022,6 +8052,7 @@ func run_smoke_checks() -> Dictionary:
 		var scrap_saved_storage: Dictionary = ship_storage.duplicate(true)
 		var scrap_saved_processor_input: Dictionary = scrap_processor_input.duplicate(true)
 		var scrap_saved_processor_output: Dictionary = scrap_processor_output.duplicate(true)
+		var scrap_saved_processor_enabled := scrap_processor_enabled
 		var scrap_saved_processing_active := scrap_processing_active
 		var scrap_saved_processing_progress := scrap_processing_progress
 		var scrap_saved_task: Dictionary = current_task.duplicate(true)
@@ -8036,6 +8067,24 @@ func run_smoke_checks() -> Dictionary:
 		elif not (scrap_processor_inventory_slots[DEVICE_SCRAP_PROCESSOR_INPUT_1] is Button) or not (scrap_processor_inventory_slots[DEVICE_SCRAP_PROCESSOR_INPUT_2] is Button) or not (scrap_processor_inventory_slots[DEVICE_SCRAP_PROCESSOR_OUTPUT_1] is Button) or not (scrap_processor_inventory_slots[DEVICE_SCRAP_PROCESSOR_OUTPUT_2] is Button):
 			failures.append("Scrap Processor inventory slots should use the same button slot feature as character inventory.")
 		ship_storage = {"scrap": 0, "metal": 0}
+		scrap_processor_input = create_scrap_processor_input_storage()
+		scrap_processor_output = create_scrap_processor_output_storage()
+		scrap_processor_enabled = true
+		scrap_processing_active = false
+		scrap_processing_progress = 0.0
+		update_scrap_processor_menu_ui()
+		if scrap_processor_button.disabled:
+			failures.append("Scrap Processor power button should remain usable with empty input.")
+		if String(scrap_processor_button.text) != "Turn Off":
+			failures.append("Scrap Processor should be on by default.")
+		if scrap_processor_status_label == null or not String(scrap_processor_status_label.text).contains("waiting for scrap"):
+			failures.append("Scrap Processor default-on idle state should wait for input scrap.")
+		toggle_scrap_processor_power()
+		if scrap_processor_enabled or scrap_processing_active:
+			failures.append("Scrap Processor power button should turn the machine off.")
+		toggle_scrap_processor_power()
+		if not scrap_processor_enabled or scrap_processing_active:
+			failures.append("Scrap Processor should turn on even without loaded scrap.")
 		scrap_processor_input = create_scrap_processor_input_storage(2, 1)
 		scrap_processor_output = create_scrap_processor_output_storage()
 		scrap_processing_active = false
@@ -8045,13 +8094,13 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Scrap Processor first input slot does not show the input stack amount.")
 		if not scrap_processor_inventory_labels.has(DEVICE_SCRAP_PROCESSOR_INPUT_2) or String((scrap_processor_inventory_labels[DEVICE_SCRAP_PROCESSOR_INPUT_2] as Label).text) != "1":
 			failures.append("Scrap Processor second input slot does not show the input stack amount.")
-		start_scrap_processing()
+		update_scrap_processing(0.01)
 		if not scrap_processing_active or scrap_processor_total_input_scrap() != 3 or scrap_processor_total_output_metal() != 0:
-			failures.append("Scrap Processor should turn on without consuming scrap immediately.")
-		start_scrap_processing()
-		if scrap_processing_active:
+			failures.append("Scrap Processor should auto-start processing while turned on without consuming scrap immediately.")
+		toggle_scrap_processor_power()
+		if scrap_processor_enabled or scrap_processing_active:
 			failures.append("Scrap Processor button should turn the machine off while running.")
-		start_scrap_processing()
+		toggle_scrap_processor_power()
 		close_scrap_processor_menu()
 		update_scrap_processing(scrap_processing_duration + 0.1)
 		if not scrap_processing_active or scrap_processing_progress != 0.0 or scrap_processor_total_input_scrap() != 2 or scrap_processor_total_output_metal() != 1:
@@ -8060,8 +8109,8 @@ func run_smoke_checks() -> Dictionary:
 		if not scrap_processing_active or scrap_processing_progress != 0.0 or scrap_processor_total_input_scrap() != 1 or scrap_processor_total_output_metal() != 2:
 			failures.append("Scrap Processor did not continue from the second input slot.")
 		update_scrap_processing(scrap_processing_duration + 0.1)
-		if scrap_processing_active or scrap_processing_progress != 0.0 or scrap_processor_total_input_scrap() != 0 or scrap_processor_total_output_metal() != 3:
-			failures.append("Scrap Processor did not auto-process until input scrap was empty.")
+		if not scrap_processor_enabled or scrap_processing_active or scrap_processing_progress != 0.0 or scrap_processor_total_input_scrap() != 0 or scrap_processor_total_output_metal() != 3:
+			failures.append("Scrap Processor did not auto-process until input scrap was empty while staying on.")
 		var metal_before_pull: int = inventory_count_item("metal")
 		inventory_drag_payload = {"type": DEVICE_SCRAP_PROCESSOR_OUTPUT_1, "item_id": "metal"}
 		complete_inventory_drag(Vector2(-9999.0, -9999.0))
@@ -8070,9 +8119,10 @@ func run_smoke_checks() -> Dictionary:
 		var max_metal_stack := get_item_max_stack("metal")
 		scrap_processor_input = create_scrap_processor_input_storage(1, 0)
 		scrap_processor_output = create_scrap_processor_output_storage(max_metal_stack, 0)
+		scrap_processor_enabled = true
 		scrap_processing_active = false
 		scrap_processing_progress = 0.0
-		start_scrap_processing()
+		update_scrap_processing(0.01)
 		update_scrap_processing(scrap_processing_duration + 0.1)
 		if device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT_1, "metal") != max_metal_stack or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT_2, "metal") != 1:
 			failures.append("Scrap Processor did not use the second output slot when the first output was full.")
@@ -8086,6 +8136,7 @@ func run_smoke_checks() -> Dictionary:
 		ship_storage = {"scrap": 0, "metal": 0}
 		scrap_processor_input = create_scrap_processor_input_storage(1, 0)
 		scrap_processor_output = create_scrap_processor_output_storage()
+		scrap_processor_enabled = true
 		scrap_processing_active = false
 		scrap_processing_progress = 0.0
 		open_scrap_processor_menu()
@@ -8102,6 +8153,7 @@ func run_smoke_checks() -> Dictionary:
 		ship_storage = scrap_saved_storage
 		scrap_processor_input = scrap_saved_processor_input
 		scrap_processor_output = scrap_saved_processor_output
+		scrap_processor_enabled = scrap_saved_processor_enabled
 		scrap_processing_active = scrap_saved_processing_active
 		scrap_processing_progress = scrap_saved_processing_progress
 		current_task = scrap_saved_task

@@ -2,6 +2,18 @@
 
 Diese Datei ist die zentrale Aenderungshistorie fuer Build-Versionen. Neue Eintraege kommen oben dazu.
 
+## `0.1023` - Scrap Processor Default On
+
+Commit: noch nicht erstellt
+Datum: `2026-06-14`
+
+- `Scrap Processor` ist standardmaessig eingeschaltet.
+- Power-Button kann die Maschine auch ohne geladenes Scrap ein- und ausschalten.
+- Eingeschaltete Maschine wartet idle auf Scrap oder freien Output, statt sich selbst auszuschalten.
+- Geladenes Scrap wird automatisch verarbeitet, solange die Maschine an ist und Output-Platz vorhanden ist.
+- Smoke-Test prueft Default-On, leeres Einschalten, Power-Toggle und Auto-Processing.
+- Godot-Build-Version auf `0.1023`.
+
 ## `0.1022` - Crafting Upgrade Tooltips
 
 Commit: noch nicht erstellt

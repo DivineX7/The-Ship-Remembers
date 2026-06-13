@@ -233,6 +233,7 @@ Das Basic Inventory ist in zwei Ebenen getrennt:
 - Ship Storage: Schiffweite Ressourcen wie `Scrap` und `Metal`, getrennt vom Character Inventory.
 - Device Slots: Maschinen wie `Scrap Processor` und `Crafting Table` haben einfache Eingabe-/Ausgabe-Slots.
 - Der `Scrap Processor` zeigt sein eigenes kleines Inventar direkt im Processor-Popup. Es hat genau `4` Slots: `Input 1`, `Input 2`, `Output 1` und `Output 2`.
+- Der `Scrap Processor` ist standardmaessig eingeschaltet. Sein Button ist ein echter Power-Toggle: Er kann auch ohne geladenes Scrap an bleiben und verarbeitet automatisch, sobald Scrap im Input und Platz im Output vorhanden ist.
 - Der `Crafting Table` zeigt zwei eigene Metal-Input-Slots direkt im Werkbank-Popup.
 - Maschineninventare nutzen denselben Slot-Stil wie das Character Inventory, nur mit weniger Slots.
 - Beim Ziehen eines Items mit gedrueckter linker Maustaste folgt eine halbtransparente Item-Vorschau dem Mauszeiger.
