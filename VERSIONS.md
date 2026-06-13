@@ -2,6 +2,66 @@
 
 Diese Datei ist die zentrale Aenderungshistorie fuer Build-Versionen. Neue Eintraege kommen oben dazu.
 
+## `0.1022` - Crafting Upgrade Tooltips
+
+Commit: noch nicht erstellt
+Datum: `2026-06-13`
+
+- `Fire-Retardant Insulation` zeigt jetzt Hover-Tooltips an Recipe-Zeile, Effektzeile und Research-Button.
+- Tooltip erklaert Kosten, Research-Dauer und Effekt wie bei Inventory-Items.
+- Smoke-Test prueft die neuen Crafting-Tooltip-Texte.
+- Godot-Build-Version auf `0.1022`.
+
+## `0.1021` - First Script Split
+
+Commit: noch nicht erstellt
+Datum: `2026-06-13`
+
+- Erste Aufteilung von `scripts/main.gd` in kleinere Godot-Scripte begonnen.
+- `BreachRepairRig` liegt jetzt in `scripts/ui/breach_repair_rig.gd`.
+- Movable-Popup-Logik liegt jetzt in `scripts/ui/popup_window_manager.gd`.
+- `main.gd` nutzt nur noch schlanke Wrapper fuer Popup-Drag/Layout und bleibt kompatibel mit bestehenden Aufrufen.
+- Smoke-Test und Server-Tests laufen nach der Extraktion unveraendert weiter.
+- Godot-Build-Version auf `0.1021`.
+
+## `0.1020` - Crafting Table Research Slots
+
+Commit: noch nicht erstellt
+Datum: `2026-06-13`
+
+- `Crafting Table` hat jetzt `2` eigene Metal-Input-Slots fuer Upgrade-Research.
+- `Fire-Retardant Insulation` wird nicht mehr sofort gebaut, sondern nach `3` Sekunden Research abgeschlossen.
+- Research startet nur, wenn insgesamt mindestens `3` Metal in den Werkbank-Slots liegt.
+- Beim Start werden die `3` Metal aus beiden Input-Slots bezahlt; ein Progress-Bar zeigt den Research-Fortschritt.
+- Tab-Inventory zeigt beide Werkbank-Metal-Slots als eigene Device-Slots.
+- Smoke-Test prueft zwei Werkbank-Slots, Kosten aus beiden Slots, Research-Dauer, Progress-Bar und Doppel-Research-Schutz.
+- Godot-Build-Version auf `0.1020`.
+
+## `0.1019` - Scrap Processor Four Slots
+
+Commit: noch nicht erstellt
+Datum: `2026-06-13`
+
+- `Scrap Processor` hat jetzt `2` Input-Slots fuer Scrap und `2` Output-Slots fuer Metal.
+- Jeder Processor-Slot ist ein eigener Inventory-Slot mit eigenem Stack, Icon und Tooltip.
+- Die Maschine verarbeitet Scrap automatisch ueber beide Input-Slots und schreibt Metal in den ersten Output-Slot mit Platz.
+- Wenn Output 1 voll ist, landet neues Metal in Output 2.
+- Tab-Inventory zeigt alle vier Recycler-Slots plus den Upgrade-Metal-Slot in einem Grid.
+- Smoke-Test prueft 2 Input-/2 Output-Slots, Verarbeitung ueber Input 2 und Output-Fallback auf Output 2.
+- Godot-Build-Version auf `0.1019`.
+
+## `0.1018` - Movable Popup Windows
+
+Commit: noch nicht erstellt
+Datum: `2026-06-13`
+
+- Popup-Fenster koennen jetzt ueber ihre Titelzeile verschoben werden.
+- Verschobene Positionen werden fuer das naechste Oeffnen im laufenden Spiel gemerkt.
+- Pilot Console, Scrap Processor, Crafting Table, Inventory, Pause Menu und Hull Breach Popup nutzen dieselbe Move-Logik.
+- Gespeicherte Positionen werden beim Layout-Update an den Viewport geklemmt, damit Fenster nicht ausserhalb des Bildschirms bleiben.
+- Smoke-Test prueft Verschieben, gespeicherte Position und Wiederverwenden beim erneuten Oeffnen.
+- Godot-Build-Version auf `0.1018`.
+
 ## `0.1017` - Inventory Drag Preview
 
 Commit: noch nicht erstellt

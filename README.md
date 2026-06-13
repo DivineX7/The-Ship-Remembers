@@ -2,7 +2,7 @@
 
 Technische Projektdokumentation fuer den Godot-Prototyp.
 
-- Aktuelle Build-Version: `0.1017`
+- Aktuelle Build-Version: `0.1022`
 - Godot: `4.6.x`
 - Multiplayer-Protokoll: `2`
 - WebSocket-Server: `server` Paketversion `0.1.0`
@@ -18,6 +18,7 @@ deploy/                 Caddy/Docker/Webdeploy-Dateien
 deploy/web/             aktueller Godot-Webexport
 scenes/main.tscn        Godot-Hauptszene
 scripts/main.gd         zentrale Godot-Prototyp-Logik
+scripts/ui/             ausgelagerte UI-Helfer und Controls
 server/src/server.js    WebSocket-Server
 server/src/world_state.js
                         serverseitiger Multiplayer-World-State

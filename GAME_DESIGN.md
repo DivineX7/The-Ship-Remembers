@@ -186,7 +186,7 @@ Designziel:
 
 ### Crafting Table / Upgrade-Werkbank
 
-Der Crafting Table ist ein Gerät, an dem aus Metall Upgrades hergestellt werden können.
+Der Crafting Table ist ein Gerät, an dem aus Metall Upgrades erforscht werden können.
 
 Interaktion:
 
@@ -195,18 +195,21 @@ Interaktion:
 - Das Popup zeigt:
   - verfügbare Crafting-Rezepte
   - Metallkosten
-  - ob das Upgrade bereits gebaut wurde
+  - ob das Upgrade bereits erforscht wurde
+  - einen Research-Fortschrittsbalken
   - eine kurze Wirkung des Upgrades
+  - Hover-Tooltips auf Rezept, Effekt und Research-Button mit Kosten, Dauer und Effekt
 
 Erstes Crafting-Upgrade:
 
 #### Fire-Retardant Insulation
 
 - Kosten: `3` Metall
+- Forschungsdauer: `3` Sekunden
 - Effekt: Die Wahrscheinlichkeit, dass durch Treffer oder Systemschäden ein Feuer entsteht, wird um `50%` reduziert.
 - Designzweck: Das Upgrade ist defensiv und macht das Schiff stabiler, ohne Schaden oder Waffen direkt zu erhöhen.
 
-Der Crafting Table soll anfangs nur wenige Upgrades enthalten. Er ist kein großes Inventarsystem, sondern ein klarer Ort, an dem Ressourcen in dauerhafte Schiffsverbesserungen umgewandelt werden.
+Der Crafting Table soll anfangs nur wenige Upgrades enthalten. Er ist kein großes Inventarsystem, sondern ein klarer Ort, an dem Ressourcen in dauerhafte Schiffsverbesserungen erforscht werden.
 
 ### Basic Inventory und Ship Storage
 
@@ -215,9 +218,11 @@ Das Basic Inventory ist in zwei Ebenen getrennt:
 - Character Inventory: Jeder lokale Charakter hat `12` persönliche Slots für Items wie `Scrap` oder `Metal`.
 - Ship Storage: Schiffweite Ressourcen wie `Scrap` und `Metal`, getrennt vom Character Inventory.
 - Device Slots: Maschinen wie `Scrap Processor` und `Crafting Table` haben einfache Eingabe-/Ausgabe-Slots.
-- Der `Scrap Processor` zeigt sein eigenes kleines Inventar direkt im Processor-Popup. Es hat genau `2` Slots: `Input Scrap` und `Output Metal`.
+- Der `Scrap Processor` zeigt sein eigenes kleines Inventar direkt im Processor-Popup. Es hat genau `4` Slots: `Input 1`, `Input 2`, `Output 1` und `Output 2`.
+- Der `Crafting Table` zeigt zwei eigene Metal-Input-Slots direkt im Werkbank-Popup.
 - Maschineninventare nutzen denselben Slot-Stil wie das Character Inventory, nur mit weniger Slots.
 - Beim Ziehen eines Items mit gedrueckter linker Maustaste folgt eine halbtransparente Item-Vorschau dem Mauszeiger.
+- Popup-Fenster sind ueber ihre Titelzeile verschiebbar und merken ihre Position beim naechsten Oeffnen im laufenden Spiel.
 
 Das Inventory wird mit `Tab` geöffnet und pausiert das Spiel nicht. Der erste Charakter startet mit `3 Scrap` im Character Inventory.
 
@@ -225,11 +230,11 @@ Erste Interaktion:
 
 - `Scrap` kann aus dem Character Inventory per Drag-and-drop in den `Scrap Processor` gelegt werden.
 - Im `Scrap Processor`-Popup wird die Maschine per Linksklick an- oder ausgeschaltet.
-- Wenn der `Scrap Processor` an ist, verarbeitet er automatisch Scrap aus `Input Scrap`, bis der Input leer ist.
-- Wenn `Input Scrap` leer ist, schaltet sich der Processor automatisch aus.
-- Fertiges `Metal` liegt in `Output Metal` und kann wieder ins Character Inventory gezogen werden.
+- Wenn der `Scrap Processor` an ist, verarbeitet er automatisch Scrap aus beiden Input-Slots, bis beide leer sind.
+- Wenn beide Input-Slots leer sind, schaltet sich der Processor automatisch aus.
+- Fertiges `Metal` liegt in einem der Output-Slots und kann wieder ins Character Inventory gezogen werden.
 - `Metal` kann per Drag-and-drop in den `Crafting Table` gelegt werden.
-- Der `Crafting Table` nutzt sein geladenes Metal, um `Fire-Retardant Insulation` zu bauen.
+- Der `Crafting Table` nutzt sein geladenes Metal, um `Fire-Retardant Insulation` in `3` Sekunden zu erforschen.
 
 Item-Dropping in die Welt, Item-Benutzung, Drag-and-drop zwischen komplexen Containern und Multiplayer-Sync sind bewusst noch nicht Teil dieses Systems.
 
@@ -429,3 +434,4 @@ Noch offen:
 - Mehr taktische Tiefe und Konsequenz als `This Means Warp`.
 - Jede Krise braucht sichtbare Ursache, sichtbaren Zustand und klare Gegenmaßnahmen.
 - Godot-Implementierung soll modular und datengetrieben aufgebaut werden.
+- Große UI-/Systembausteine sollen schrittweise aus `scripts/main.gd` in eigene Scripts wandern, z. B. Popup-Window-Handling und spezialisierte UI-Controls.

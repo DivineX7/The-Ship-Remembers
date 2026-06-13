@@ -1,6 +1,8 @@
 extends Node2D
 
-const BUILD_VERSION := "0.1017"
+const BreachRepairRigScript := preload("res://scripts/ui/breach_repair_rig.gd")
+const PopupWindowManagerScript := preload("res://scripts/ui/popup_window_manager.gd")
+const BUILD_VERSION := "0.1022"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
@@ -22,9 +24,25 @@ const INVENTORY_UI_COLUMNS := 8
 const INVENTORY_UI_FRAME_EMPTY := 0
 const INVENTORY_UI_FRAME_SELECTED := 1
 const INVENTORY_UI_FRAME_STORAGE := 2
-const DEVICE_SCRAP_PROCESSOR_INPUT := "scrap_processor_input"
-const DEVICE_SCRAP_PROCESSOR_OUTPUT := "scrap_processor_output"
-const DEVICE_CRAFTING_TABLE_INPUT := "crafting_table_input"
+const DEVICE_SCRAP_PROCESSOR_INPUT_1 := "scrap_processor_input_1"
+const DEVICE_SCRAP_PROCESSOR_INPUT_2 := "scrap_processor_input_2"
+const DEVICE_SCRAP_PROCESSOR_OUTPUT_1 := "scrap_processor_output_1"
+const DEVICE_SCRAP_PROCESSOR_OUTPUT_2 := "scrap_processor_output_2"
+const DEVICE_SCRAP_PROCESSOR_INPUT := DEVICE_SCRAP_PROCESSOR_INPUT_1
+const DEVICE_SCRAP_PROCESSOR_OUTPUT := DEVICE_SCRAP_PROCESSOR_OUTPUT_1
+const SCRAP_PROCESSOR_INPUT_SLOT_KEYS := [DEVICE_SCRAP_PROCESSOR_INPUT_1, DEVICE_SCRAP_PROCESSOR_INPUT_2]
+const SCRAP_PROCESSOR_OUTPUT_SLOT_KEYS := [DEVICE_SCRAP_PROCESSOR_OUTPUT_1, DEVICE_SCRAP_PROCESSOR_OUTPUT_2]
+const DEVICE_CRAFTING_TABLE_INPUT_1 := "crafting_table_input_1"
+const DEVICE_CRAFTING_TABLE_INPUT_2 := "crafting_table_input_2"
+const DEVICE_CRAFTING_TABLE_INPUT := DEVICE_CRAFTING_TABLE_INPUT_1
+const CRAFTING_TABLE_INPUT_SLOT_KEYS := [DEVICE_CRAFTING_TABLE_INPUT_1, DEVICE_CRAFTING_TABLE_INPUT_2]
+const FIRE_INSULATION_RESEARCH_DURATION := 3.0
+const POPUP_BREACH := "breach"
+const POPUP_PILOT_POWER := "pilot_power"
+const POPUP_SCRAP_PROCESSOR := "scrap_processor"
+const POPUP_CRAFTING_TABLE := "crafting_table"
+const POPUP_INVENTORY := "inventory"
+const POPUP_PAUSE := "pause"
 const BREACH_SEVERITIES := ["crack", "hole", "rupture"]
 const BREACH_POPUP_SIZE := Vector2(520, 244)
 const HULL_BREACH_ALERT_DURATION := 2.6
@@ -51,184 +69,6 @@ const CHARACTER_PILOT := "pilot"
 const CHARACTER_MEDICAL_DOCTOR := "medical_doctor"
 const CHARACTER_SECURITY_OFFICER := "security_officer"
 const CHARACTER_QUARTERMASTER := "quartermaster"
-
-class BreachRepairRig:
-	extends Control
-
-	var tile_texture: Texture2D
-	var state_texture: Texture2D
-	var clamp_texture: Texture2D
-	var ui_texture: Texture2D
-	var severity := "hole"
-	var stage := "align"
-	var pressure := 100.0
-	var align := 0.0
-	var weld := 0.0
-	var patched := false
-	var sealed := false
-	var isolated := false
-	var can_work := false
-	var complete := false
-	var clamps: Array = [false, false, false, false]
-
-	func set_textures(tile: Texture2D, state: Texture2D, clamp: Texture2D, ui: Texture2D) -> void:
-		tile_texture = tile
-		state_texture = state
-		clamp_texture = clamp
-		ui_texture = ui
-
-	func set_complete() -> void:
-		complete = true
-		severity = "hole"
-		stage = "weld"
-		pressure = 100.0
-		align = 100.0
-		weld = 100.0
-		patched = true
-		sealed = true
-		isolated = true
-		can_work = false
-		clamps = [true, true, true, true]
-		queue_redraw()
-
-	func set_hazard_state(hazard: Dictionary, room_pressure: float, room_isolated: bool, crew_can_work: bool) -> void:
-		complete = false
-		severity = String(hazard.get("severity", "hole"))
-		stage = String(hazard.get("repair_stage", "align"))
-		pressure = room_pressure
-		align = float(hazard.get("align", 0.0))
-		weld = float(hazard.get("weld", 0.0))
-		patched = bool(hazard.get("patched", false))
-		sealed = bool(hazard.get("sealed", false))
-		isolated = room_isolated
-		can_work = crew_can_work
-		clamps = hazard.get("clamps", [false, false, false, false])
-		queue_redraw()
-
-	func _draw() -> void:
-		var outer := Rect2(Vector2.ZERO, size)
-		draw_rect(outer, Color8(12, 16, 22, 232))
-		draw_rect(outer, Color8(78, 94, 108), false, 1.0)
-		var pad := 8.0
-		var bay := Rect2(Vector2(pad, pad), Vector2(size.x * 0.42, size.y - pad * 2.0))
-		var readout := Rect2(Vector2(bay.end.x + pad, pad), Vector2(size.x - bay.size.x - pad * 3.0, bay.size.y))
-		draw_rect(bay, Color8(20, 25, 31, 245))
-		draw_rect(readout, Color8(18, 23, 29, 230))
-		draw_rect(bay, get_severity_color(0.8), false, 2.0)
-		draw_repair_target(bay)
-		draw_repair_readout(readout)
-
-	func draw_repair_target(area: Rect2) -> void:
-		var center := area.get_center()
-		var radius := minf(area.size.x, area.size.y) * 0.32
-		var ring_color := Color8(101, 225, 147) if isolated else Color8(255, 95, 78)
-		draw_circle(center, radius + 8.0, Color(ring_color.r, ring_color.g, ring_color.b, 0.11))
-		draw_arc(center, radius + 8.0, 0.0, TAU, 48, ring_color, 2.0)
-		var tile_frame := get_tile_frame()
-		draw_atlas(tile_texture, tile_frame, 8, Rect2(center - Vector2(31, 31), Vector2(62, 62)))
-		draw_atlas_sized(state_texture, get_state_frame(), 6, Rect2(center - Vector2(38, 38), Vector2(76, 76)), 64.0)
-		if not sealed:
-			var pulse := 0.45 + sin(float(Time.get_ticks_msec()) / 130.0) * 0.35
-			draw_circle(center, 16.0 + pulse * 10.0, Color(0.46, 0.86, 1.0, 0.16))
-		var offsets := [Vector2(-42, -30), Vector2(42, -30), Vector2(-42, 30), Vector2(42, 30)]
-		for i in range(4):
-			var locked := i < clamps.size() and bool(clamps[i])
-			var frame := 0
-			if patched:
-				frame = 1
-			if locked:
-				frame = 2
-			draw_atlas(clamp_texture, frame, 4, Rect2(center + offsets[i] - Vector2(13, 13), Vector2(26, 26)))
-		if complete:
-			draw_atlas(ui_texture, 0, 4, Rect2(center - Vector2(15, 15), Vector2(30, 30)))
-
-	func draw_repair_readout(area: Rect2) -> void:
-		var y := area.position.y + 12.0
-		draw_status_bar(Rect2(area.position + Vector2(12, y), Vector2(area.size.x - 24.0, 8.0)), 1.0 if isolated else 0.0, Color8(101, 225, 147) if isolated else Color8(255, 95, 78))
-		y += 22.0
-		draw_status_bar(Rect2(area.position + Vector2(12, y), Vector2(area.size.x - 24.0, 8.0)), clampf(pressure / 100.0, 0.0, 1.0), get_pressure_color())
-		y += 22.0
-		draw_status_bar(Rect2(area.position + Vector2(12, y), Vector2(area.size.x - 24.0, 8.0)), clampf(align / 100.0, 0.0, 1.0), Color8(255, 202, 82))
-		y += 22.0
-		var locked := 0
-		for clamp_set in clamps:
-			if bool(clamp_set):
-				locked += 1
-		draw_status_bar(Rect2(area.position + Vector2(12, y), Vector2(area.size.x - 24.0, 8.0)), float(locked) / 4.0, Color8(119, 226, 147))
-		y += 22.0
-		draw_status_bar(Rect2(area.position + Vector2(12, y), Vector2(area.size.x - 24.0, 8.0)), clampf(weld / 100.0, 0.0, 1.0), Color8(118, 206, 255))
-		var active_y := area.position.y + 12.0 + get_stage_index() * 22.0
-		draw_rect(Rect2(area.position + Vector2(7, active_y - 5.0), Vector2(4, 18)), get_severity_color(1.0))
-
-	func draw_status_bar(rect: Rect2, ratio: float, color: Color) -> void:
-		draw_rect(rect.grow(3.0), Color8(8, 11, 15))
-		draw_rect(rect, Color8(45, 52, 61))
-		draw_rect(Rect2(rect.position, Vector2(rect.size.x * clampf(ratio, 0.0, 1.0), rect.size.y)), color)
-		draw_rect(rect, Color8(126, 142, 158), false, 1.0)
-
-	func get_stage_index() -> int:
-		if complete:
-			return 4
-		if stage == "align":
-			return 2
-		if stage == "clamps":
-			return 3
-		if stage == "weld":
-			return 4
-		return 2
-
-	func get_tile_frame() -> int:
-		if patched:
-			return 4
-		if severity == "crack":
-			return 1
-		if severity == "rupture":
-			return 3
-		return 2
-
-	func get_state_frame() -> int:
-		if weld > 0.0 or complete:
-			return 4
-		if all_clamps_set():
-			return 3
-		if patched:
-			return 2
-		if can_work:
-			return 1
-		return 0
-
-	func all_clamps_set() -> bool:
-		if clamps.size() < 4:
-			return false
-		for clamp_set in clamps:
-			if not bool(clamp_set):
-				return false
-		return true
-
-	func get_severity_color(alpha: float = 1.0) -> Color:
-		var color := Color8(255, 198, 72)
-		if severity == "crack":
-			color = Color8(255, 220, 104)
-		elif severity == "rupture":
-			color = Color8(255, 78, 68)
-		color.a = alpha
-		return color
-
-	func get_pressure_color() -> Color:
-		if pressure < 45.0:
-			return Color8(255, 86, 74)
-		if pressure < 78.0:
-			return Color8(255, 198, 72)
-		return Color8(118, 206, 255)
-
-	func draw_atlas(texture: Texture2D, frame: int, columns: int, rect: Rect2, modulate: Color = Color.WHITE) -> void:
-		draw_atlas_sized(texture, frame, columns, rect, 32.0, modulate)
-
-	func draw_atlas_sized(texture: Texture2D, frame: int, columns: int, rect: Rect2, source_size: float, modulate: Color = Color.WHITE) -> void:
-		if texture == null:
-			return
-		var source := Rect2(Vector2((frame % columns) * source_size, int(frame / columns) * source_size), Vector2(source_size, source_size))
-		draw_texture_rect_region(texture, rect, source, modulate)
 
 var character_options := [
 	{"id": CHARACTER_ENGINEER, "name": "Mara", "role": "Engineer", "crew_index": 0, "sprite_row": -1, "color": Color8(255, 183, 88), "bonus": "Repair + Reactor"},
@@ -278,14 +118,26 @@ var reactor_boost_bonus := 0
 var pilot_evasive_active := false
 var item_definitions: Dictionary = {}
 var ship_storage: Dictionary = {"scrap": 0, "metal": 0}
-var scrap_processor_input: Dictionary = {"scrap": 0}
-var scrap_processor_output: Dictionary = {"metal": 0}
-var crafting_table_input: Dictionary = {"metal": 0}
+var scrap_processor_input: Dictionary = {
+	DEVICE_SCRAP_PROCESSOR_INPUT_1: {"scrap": 0},
+	DEVICE_SCRAP_PROCESSOR_INPUT_2: {"scrap": 0}
+}
+var scrap_processor_output: Dictionary = {
+	DEVICE_SCRAP_PROCESSOR_OUTPUT_1: {"metal": 0},
+	DEVICE_SCRAP_PROCESSOR_OUTPUT_2: {"metal": 0}
+}
+var crafting_table_input: Dictionary = {
+	DEVICE_CRAFTING_TABLE_INPUT_1: {"metal": 0},
+	DEVICE_CRAFTING_TABLE_INPUT_2: {"metal": 0}
+}
 var inventory_selected_slot := -1
 var inventory_drag_payload: Dictionary = {}
 var scrap_processing_active := false
 var scrap_processing_progress := 0.0
 var scrap_processing_duration := 6.0
+var crafting_research_active := false
+var crafting_research_progress := 0.0
+var crafting_research_duration := FIRE_INSULATION_RESEARCH_DURATION
 var fire_insulation_built := false
 var game_phase := "standby"
 var game_paused := false
@@ -300,6 +152,7 @@ var breach_popup_close_timer := 0.0
 var breach_popup_complete_message := ""
 var breach_popup_anchor_world := Vector2.ZERO
 var has_breach_popup_anchor := false
+var popup_window_manager
 var hull_breach_alert_timer := 0.0
 var event_log: Array = []
 var floating_events: Array = []
@@ -356,7 +209,7 @@ var breach_panel: PanelContainer
 var breach_title_label: Label
 var breach_status_label: Label
 var breach_containment_label: Label
-var breach_repair_rig: BreachRepairRig
+var breach_repair_rig
 var isolate_room_button: Button
 var align_patch_button: Button
 var clamp_buttons: Array[Button] = []
@@ -407,7 +260,12 @@ var crafting_table_resource_label: Label
 var crafting_table_recipe_label: Label
 var crafting_table_status_label: Label
 var crafting_table_effect_label: Label
+var crafting_table_progress_bar: ProgressBar
 var crafting_table_button: Button
+var crafting_table_inventory_slots: Dictionary = {}
+var crafting_table_inventory_labels: Dictionary = {}
+var crafting_table_inventory_icons: Dictionary = {}
+var crafting_table_inventory_backgrounds: Dictionary = {}
 var inventory_menu: PanelContainer
 var inventory_grid: GridContainer
 var inventory_slot_buttons: Array[Button] = []
@@ -528,6 +386,7 @@ func _ready() -> void:
 	setup_bulkheads()
 	setup_systems()
 	setup_crew()
+	popup_window_manager = PopupWindowManagerScript.new(self)
 	update_camera(0.0)
 	build_world_labels()
 	build_hud()
@@ -554,6 +413,7 @@ func _process(delta: float) -> void:
 	update_queued_action()
 	update_task(delta)
 	update_scrap_processing(delta)
+	update_crafting_research(delta)
 	update_combat(delta)
 	update_environment(delta)
 	update_alert_sounds()
@@ -571,6 +431,8 @@ func _process(delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if popup_window_manager != null and popup_window_manager.handle_input(event):
+		return
 	if inventory_drag_payload.is_empty():
 		return
 	if event is InputEventMouseButton:
@@ -822,6 +684,10 @@ func get_item_tooltip(item_id: String, amount: int = 0) -> String:
 	return item_name + amount_text + "\n" + description
 
 
+func get_fire_insulation_tooltip() -> String:
+	return "Fire-Retardant Insulation\nCost: %d Metal\nResearch time: %d seconds\nEffect: reduces fire chance from hits and system damage by 50%%.\nLoad Metal into the Research Inputs, then start research." % [FIRE_INSULATION_METAL_COST, int(round(FIRE_INSULATION_RESEARCH_DURATION))]
+
+
 func inventory_create_empty() -> Array:
 	var result: Array = []
 	for _i in range(INVENTORY_SLOT_COUNT):
@@ -1043,27 +909,187 @@ func ship_storage_remove(item_id: String, amount: int) -> bool:
 	return true
 
 
+func create_scrap_processor_input_storage(input_1_amount: int = 0, input_2_amount: int = 0) -> Dictionary:
+	return {
+		DEVICE_SCRAP_PROCESSOR_INPUT_1: {"scrap": max(0, input_1_amount)},
+		DEVICE_SCRAP_PROCESSOR_INPUT_2: {"scrap": max(0, input_2_amount)}
+	}
+
+
+func create_scrap_processor_output_storage(output_1_amount: int = 0, output_2_amount: int = 0) -> Dictionary:
+	return {
+		DEVICE_SCRAP_PROCESSOR_OUTPUT_1: {"metal": max(0, output_1_amount)},
+		DEVICE_SCRAP_PROCESSOR_OUTPUT_2: {"metal": max(0, output_2_amount)}
+	}
+
+
+func is_scrap_processor_input_slot(device_key: String) -> bool:
+	return SCRAP_PROCESSOR_INPUT_SLOT_KEYS.has(String(device_key))
+
+
+func is_scrap_processor_output_slot(device_key: String) -> bool:
+	return SCRAP_PROCESSOR_OUTPUT_SLOT_KEYS.has(String(device_key))
+
+
+func is_scrap_processor_slot(device_key: String) -> bool:
+	return is_scrap_processor_input_slot(device_key) or is_scrap_processor_output_slot(device_key)
+
+
+func ensure_scrap_processor_storage() -> void:
+	if scrap_processor_input.has("scrap"):
+		var legacy_input_amount: int = max(0, int(scrap_processor_input.get("scrap", 0)))
+		scrap_processor_input = create_scrap_processor_input_storage(legacy_input_amount, 0)
+	for input_key in SCRAP_PROCESSOR_INPUT_SLOT_KEYS:
+		if not scrap_processor_input.has(input_key) or not (scrap_processor_input[input_key] is Dictionary):
+			scrap_processor_input[input_key] = {"scrap": 0}
+		else:
+			var input_slot: Dictionary = scrap_processor_input[input_key]
+			input_slot["scrap"] = max(0, int(input_slot.get("scrap", 0)))
+			scrap_processor_input[input_key] = input_slot
+	if scrap_processor_output.has("metal"):
+		var legacy_output_amount: int = max(0, int(scrap_processor_output.get("metal", 0)))
+		scrap_processor_output = create_scrap_processor_output_storage(legacy_output_amount, 0)
+	for output_key in SCRAP_PROCESSOR_OUTPUT_SLOT_KEYS:
+		if not scrap_processor_output.has(output_key) or not (scrap_processor_output[output_key] is Dictionary):
+			scrap_processor_output[output_key] = {"metal": 0}
+		else:
+			var output_slot: Dictionary = scrap_processor_output[output_key]
+			output_slot["metal"] = max(0, int(output_slot.get("metal", 0)))
+			scrap_processor_output[output_key] = output_slot
+
+
+func get_scrap_processor_slot_storage(device_key: String) -> Dictionary:
+	ensure_scrap_processor_storage()
+	if is_scrap_processor_input_slot(device_key):
+		return scrap_processor_input[String(device_key)]
+	if is_scrap_processor_output_slot(device_key):
+		return scrap_processor_output[String(device_key)]
+	return {}
+
+
+func get_item_max_stack(item_id: String) -> int:
+	var definition: Dictionary = get_item_definition(item_id)
+	return max(1, int(definition.get("max_stack", 1)))
+
+
+func scrap_processor_total_input_scrap() -> int:
+	var total := 0
+	for input_key in SCRAP_PROCESSOR_INPUT_SLOT_KEYS:
+		total += device_storage_count(String(input_key), "scrap")
+	return total
+
+
+func scrap_processor_total_output_metal() -> int:
+	var total := 0
+	for output_key in SCRAP_PROCESSOR_OUTPUT_SLOT_KEYS:
+		total += device_storage_count(String(output_key), "metal")
+	return total
+
+
+func scrap_processor_output_has_space() -> bool:
+	var max_stack := get_item_max_stack("metal")
+	for output_key in SCRAP_PROCESSOR_OUTPUT_SLOT_KEYS:
+		if device_storage_count(String(output_key), "metal") < max_stack:
+			return true
+	return false
+
+
+func scrap_processor_remove_one_input_scrap() -> bool:
+	for input_key in SCRAP_PROCESSOR_INPUT_SLOT_KEYS:
+		if device_storage_count(String(input_key), "scrap") > 0:
+			return device_storage_remove(String(input_key), "scrap", 1)
+	return false
+
+
+func scrap_processor_add_output_metal() -> bool:
+	var max_stack := get_item_max_stack("metal")
+	for output_key in SCRAP_PROCESSOR_OUTPUT_SLOT_KEYS:
+		if device_storage_count(String(output_key), "metal") < max_stack and device_storage_add(String(output_key), "metal", 1):
+			return true
+	return false
+
+
+func create_crafting_table_input_storage(input_1_amount: int = 0, input_2_amount: int = 0) -> Dictionary:
+	return {
+		DEVICE_CRAFTING_TABLE_INPUT_1: {"metal": max(0, input_1_amount)},
+		DEVICE_CRAFTING_TABLE_INPUT_2: {"metal": max(0, input_2_amount)}
+	}
+
+
+func is_crafting_table_input_slot(device_key: String) -> bool:
+	return CRAFTING_TABLE_INPUT_SLOT_KEYS.has(String(device_key))
+
+
+func ensure_crafting_table_storage() -> void:
+	if crafting_table_input.has("metal"):
+		var legacy_input_amount: int = max(0, int(crafting_table_input.get("metal", 0)))
+		crafting_table_input = create_crafting_table_input_storage(legacy_input_amount, 0)
+	for input_key in CRAFTING_TABLE_INPUT_SLOT_KEYS:
+		if not crafting_table_input.has(input_key) or not (crafting_table_input[input_key] is Dictionary):
+			crafting_table_input[input_key] = {"metal": 0}
+		else:
+			var input_slot: Dictionary = crafting_table_input[input_key]
+			input_slot["metal"] = max(0, int(input_slot.get("metal", 0)))
+			crafting_table_input[input_key] = input_slot
+
+
+func get_crafting_table_slot_storage(device_key: String) -> Dictionary:
+	ensure_crafting_table_storage()
+	if is_crafting_table_input_slot(device_key):
+		return crafting_table_input[String(device_key)]
+	return {}
+
+
+func crafting_table_total_input_metal() -> int:
+	var total := 0
+	for input_key in CRAFTING_TABLE_INPUT_SLOT_KEYS:
+		total += device_storage_count(String(input_key), "metal")
+	return total
+
+
+func crafting_table_remove_input_metal(amount: int) -> bool:
+	if amount <= 0 or crafting_table_total_input_metal() < amount:
+		play_sound("inventory_invalid")
+		return false
+	var remaining: int = amount
+	for input_key in CRAFTING_TABLE_INPUT_SLOT_KEYS:
+		if remaining <= 0:
+			break
+		var current_amount: int = device_storage_count(String(input_key), "metal")
+		var remove_amount: int = min(remaining, current_amount)
+		if remove_amount <= 0:
+			continue
+		if not device_storage_remove(String(input_key), "metal", remove_amount):
+			return false
+		remaining -= remove_amount
+	return remaining <= 0
+
+
 func device_storage_count(device_key: String, item_id: String) -> int:
 	if not is_valid_item(item_id):
 		return 0
+	if is_scrap_processor_slot(device_key):
+		var slot_storage := get_scrap_processor_slot_storage(device_key)
+		return max(0, int(slot_storage.get(String(item_id), 0)))
+	if is_crafting_table_input_slot(device_key):
+		var slot_storage := get_crafting_table_slot_storage(device_key)
+		return max(0, int(slot_storage.get(String(item_id), 0)))
 	match device_key:
-		DEVICE_SCRAP_PROCESSOR_INPUT:
-			return max(0, int(scrap_processor_input.get(String(item_id), 0)))
-		DEVICE_SCRAP_PROCESSOR_OUTPUT:
-			return max(0, int(scrap_processor_output.get(String(item_id), 0)))
 		DEVICE_CRAFTING_TABLE_INPUT:
-			return max(0, int(crafting_table_input.get(String(item_id), 0)))
+			return device_storage_count(DEVICE_CRAFTING_TABLE_INPUT_1, item_id)
 	return 0
 
 
 func device_storage_accepts(device_key: String, item_id: String) -> bool:
+	if is_scrap_processor_input_slot(device_key):
+		return String(item_id) == "scrap"
+	if is_scrap_processor_output_slot(device_key):
+		return false
+	if is_crafting_table_input_slot(device_key):
+		return String(item_id) == "metal"
 	match device_key:
-		DEVICE_SCRAP_PROCESSOR_INPUT:
-			return String(item_id) == "scrap"
 		DEVICE_CRAFTING_TABLE_INPUT:
 			return String(item_id) == "metal"
-		DEVICE_SCRAP_PROCESSOR_OUTPUT:
-			return false
 	return false
 
 
@@ -1071,15 +1097,23 @@ func device_storage_set(device_key: String, item_id: String, amount: int) -> boo
 	if not is_valid_item(item_id):
 		return false
 	var safe_amount: int = max(0, amount)
-	match device_key:
-		DEVICE_SCRAP_PROCESSOR_INPUT:
-			scrap_processor_input[String(item_id)] = safe_amount
-		DEVICE_SCRAP_PROCESSOR_OUTPUT:
-			scrap_processor_output[String(item_id)] = safe_amount
-		DEVICE_CRAFTING_TABLE_INPUT:
-			crafting_table_input[String(item_id)] = safe_amount
-		_:
-			return false
+	if is_scrap_processor_slot(device_key):
+		var slot_storage := get_scrap_processor_slot_storage(device_key)
+		slot_storage[String(item_id)] = safe_amount
+		if is_scrap_processor_input_slot(device_key):
+			scrap_processor_input[String(device_key)] = slot_storage
+		else:
+			scrap_processor_output[String(device_key)] = slot_storage
+	elif is_crafting_table_input_slot(device_key):
+		var slot_storage := get_crafting_table_slot_storage(device_key)
+		slot_storage[String(item_id)] = safe_amount
+		crafting_table_input[String(device_key)] = slot_storage
+	else:
+		match device_key:
+			DEVICE_CRAFTING_TABLE_INPUT:
+				return device_storage_set(DEVICE_CRAFTING_TABLE_INPUT_1, item_id, safe_amount)
+			_:
+				return false
 	update_resource_menus()
 	play_ship_storage_update_sound()
 	return true
@@ -1088,10 +1122,18 @@ func device_storage_set(device_key: String, item_id: String, amount: int) -> boo
 func device_storage_add(device_key: String, item_id: String, amount: int) -> bool:
 	if amount <= 0 or not is_valid_item(item_id):
 		return false
-	if not device_storage_accepts(device_key, item_id) and device_key != DEVICE_SCRAP_PROCESSOR_OUTPUT:
+	if is_scrap_processor_output_slot(device_key) and String(item_id) != "metal":
 		play_sound("inventory_invalid")
 		return false
-	return device_storage_set(device_key, item_id, device_storage_count(device_key, item_id) + amount)
+	if not device_storage_accepts(device_key, item_id) and not is_scrap_processor_output_slot(device_key):
+		play_sound("inventory_invalid")
+		return false
+	var max_stack := get_item_max_stack(item_id)
+	var current_amount := device_storage_count(device_key, item_id)
+	if current_amount + amount > max_stack:
+		play_sound("inventory_invalid")
+		return false
+	return device_storage_set(device_key, item_id, current_amount + amount)
 
 
 func device_storage_remove(device_key: String, item_id: String, amount: int) -> bool:
@@ -1105,6 +1147,18 @@ func device_storage_remove(device_key: String, item_id: String, amount: int) -> 
 
 func inventory_get_source_item(source: Dictionary) -> Dictionary:
 	var source_type := String(source.get("type", ""))
+	if is_scrap_processor_slot(source_type):
+		var device_item_id := String(source.get("item_id", ""))
+		var device_amount: int = device_storage_count(source_type, device_item_id)
+		if device_amount <= 0:
+			return {}
+		return {"item_id": device_item_id, "amount": device_amount}
+	if is_crafting_table_input_slot(source_type):
+		var device_item_id := String(source.get("item_id", ""))
+		var device_amount: int = device_storage_count(source_type, device_item_id)
+		if device_amount <= 0:
+			return {}
+		return {"item_id": device_item_id, "amount": device_amount}
 	match source_type:
 		"character":
 			var slot_index := int(source.get("index", -1))
@@ -1123,7 +1177,7 @@ func inventory_get_source_item(source: Dictionary) -> Dictionary:
 			if storage_amount <= 0:
 				return {}
 			return {"item_id": storage_item_id, "amount": storage_amount}
-		DEVICE_SCRAP_PROCESSOR_INPUT, DEVICE_SCRAP_PROCESSOR_OUTPUT, DEVICE_CRAFTING_TABLE_INPUT:
+		DEVICE_CRAFTING_TABLE_INPUT:
 			var device_item_id := String(source.get("item_id", ""))
 			var device_amount: int = device_storage_count(source_type, device_item_id)
 			if device_amount <= 0:
@@ -1134,18 +1188,26 @@ func inventory_get_source_item(source: Dictionary) -> Dictionary:
 
 func inventory_remove_from_source(source: Dictionary, item_id: String, amount: int) -> bool:
 	var source_type := String(source.get("type", ""))
+	if is_scrap_processor_slot(source_type):
+		return device_storage_remove(source_type, item_id, amount)
+	if is_crafting_table_input_slot(source_type):
+		return device_storage_remove(source_type, item_id, amount)
 	match source_type:
 		"character":
 			return inventory_remove_from_slot(int(source.get("index", -1)), amount)
 		"ship_storage":
 			return ship_storage_remove(item_id, amount)
-		DEVICE_SCRAP_PROCESSOR_INPUT, DEVICE_SCRAP_PROCESSOR_OUTPUT, DEVICE_CRAFTING_TABLE_INPUT:
+		DEVICE_CRAFTING_TABLE_INPUT:
 			return device_storage_remove(source_type, item_id, amount)
 	return false
 
 
 func inventory_add_to_target(target: Dictionary, item_id: String, amount: int) -> bool:
 	var target_type := String(target.get("type", ""))
+	if is_scrap_processor_input_slot(target_type):
+		return device_storage_add(target_type, item_id, amount)
+	if is_crafting_table_input_slot(target_type):
+		return device_storage_add(target_type, item_id, amount)
 	match target_type:
 		"character_auto":
 			return inventory_add_item(item_id, amount)
@@ -1156,7 +1218,7 @@ func inventory_add_to_target(target: Dictionary, item_id: String, amount: int) -
 				play_sound("inventory_invalid")
 				return false
 			return ship_storage_add(item_id, amount)
-		DEVICE_SCRAP_PROCESSOR_INPUT, DEVICE_CRAFTING_TABLE_INPUT:
+		DEVICE_CRAFTING_TABLE_INPUT:
 			return device_storage_add(target_type, item_id, amount)
 	return false
 
@@ -1189,7 +1251,7 @@ func inventory_transfer_stack(source: Dictionary, target: Dictionary) -> bool:
 
 func inventory_source_is_recycler_slot(source: Dictionary) -> bool:
 	var source_type := String(source.get("type", ""))
-	return source_type == DEVICE_SCRAP_PROCESSOR_INPUT or source_type == DEVICE_SCRAP_PROCESSOR_OUTPUT
+	return is_scrap_processor_slot(source_type)
 
 
 func update_resource_menus() -> void:
@@ -2736,6 +2798,24 @@ func connect_button_sounds(root: Node) -> void:
 		connect_button_sounds(child)
 
 
+func configure_popup_drag_handle(popup_id: String, panel: Control, drag_handle: Control) -> void:
+	if popup_window_manager == null:
+		return
+	popup_window_manager.configure_drag_handle(popup_id, panel, drag_handle)
+
+
+func clamp_popup_position(position: Vector2, panel_size: Vector2) -> Vector2:
+	if popup_window_manager == null:
+		return position
+	return popup_window_manager.clamp_position(position, panel_size)
+
+
+func apply_popup_layout(popup_id: String, panel: Control, panel_size: Vector2, default_position: Vector2) -> void:
+	if popup_window_manager == null:
+		return
+	popup_window_manager.apply_layout(popup_id, panel, panel_size, default_position)
+
+
 func build_pilot_power_menu() -> void:
 	pilot_power_menu = PanelContainer.new()
 	pilot_power_menu.visible = false
@@ -2761,10 +2841,12 @@ func build_pilot_power_menu() -> void:
 
 	var title := Label.new()
 	title.text = "Pilot Console - Power"
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title.add_theme_font_size_override("font_size", 22)
 	title.add_theme_color_override("font_color", Color8(238, 246, 255))
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_row.add_child(title)
+	configure_popup_drag_handle(POPUP_PILOT_POWER, pilot_power_menu, title_row)
 
 	var close_button := Button.new()
 	close_button.text = "Close"
@@ -2860,10 +2942,12 @@ func build_scrap_processor_menu() -> void:
 
 	var title := Label.new()
 	title.text = "Scrap Processor"
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title.add_theme_font_size_override("font_size", 22)
 	title.add_theme_color_override("font_color", Color8(238, 246, 255))
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_row.add_child(title)
+	configure_popup_drag_handle(POPUP_SCRAP_PROCESSOR, scrap_processor_menu, title_row)
 
 	var close_button := Button.new()
 	close_button.text = "Close"
@@ -2888,10 +2972,7 @@ func build_scrap_processor_menu() -> void:
 	scrap_processor_inventory_labels.clear()
 	scrap_processor_inventory_icons.clear()
 	scrap_processor_inventory_backgrounds.clear()
-	var recycler_slot_configs := [
-		{"key": DEVICE_SCRAP_PROCESSOR_INPUT, "label": "Input Scrap", "item_id": "scrap"},
-		{"key": DEVICE_SCRAP_PROCESSOR_OUTPUT, "label": "Output Metal", "item_id": "metal"}
-	]
+	var recycler_slot_configs := get_scrap_processor_slot_configs()
 	for config in recycler_slot_configs:
 		var device_key := String(config["key"])
 		var device_item_id := String(config["item_id"])
@@ -2981,7 +3062,7 @@ func build_crafting_table_menu() -> void:
 	crafting_table_menu = PanelContainer.new()
 	crafting_table_menu.visible = false
 	crafting_table_menu.mouse_filter = Control.MOUSE_FILTER_STOP
-	crafting_table_menu.custom_minimum_size = Vector2(420, 260)
+	crafting_table_menu.custom_minimum_size = Vector2(420, 390)
 	hud_layer.add_child(crafting_table_menu)
 
 	var margin := MarginContainer.new()
@@ -3009,10 +3090,12 @@ func build_crafting_table_menu() -> void:
 
 	var title := Label.new()
 	title.text = "Crafting Table"
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title.add_theme_font_size_override("font_size", 22)
 	title.add_theme_color_override("font_color", Color8(238, 246, 255))
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_row.add_child(title)
+	configure_popup_drag_handle(POPUP_CRAFTING_TABLE, crafting_table_menu, title_row)
 
 	var close_button := Button.new()
 	close_button.text = "Close"
@@ -3024,19 +3107,95 @@ func build_crafting_table_menu() -> void:
 	crafting_table_resource_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root.add_child(crafting_table_resource_label)
 
+	var crafting_inventory_label := Label.new()
+	crafting_inventory_label.text = "Research Inputs"
+	crafting_inventory_label.add_theme_color_override("font_color", Color8(178, 196, 210))
+	root.add_child(crafting_inventory_label)
+
+	var crafting_inventory_row := HBoxContainer.new()
+	crafting_inventory_row.add_theme_constant_override("separation", 10)
+	root.add_child(crafting_inventory_row)
+
+	crafting_table_inventory_slots.clear()
+	crafting_table_inventory_labels.clear()
+	crafting_table_inventory_icons.clear()
+	crafting_table_inventory_backgrounds.clear()
+	for config in get_crafting_table_slot_configs():
+		var device_key := String(config["key"])
+		var device_item_id := String(config["item_id"])
+		var slot_root := VBoxContainer.new()
+		slot_root.add_theme_constant_override("separation", 3)
+		crafting_inventory_row.add_child(slot_root)
+
+		var slot_title := Label.new()
+		slot_title.text = String(config["label"])
+		slot_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		slot_title.clip_text = true
+		slot_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		slot_title.add_theme_font_size_override("font_size", 12)
+		slot_title.add_theme_color_override("font_color", Color8(178, 196, 210))
+		slot_root.add_child(slot_title)
+
+		var input_slot := Button.new()
+		input_slot.flat = true
+		input_slot.clip_contents = true
+		input_slot.focus_mode = Control.FOCUS_NONE
+		input_slot.mouse_filter = Control.MOUSE_FILTER_STOP
+		input_slot.custom_minimum_size = Vector2(58, 58)
+		input_slot.gui_input.connect(_on_inventory_source_gui_input.bind({"type": device_key, "item_id": device_item_id}))
+		slot_root.add_child(input_slot)
+		crafting_table_inventory_slots[device_key] = input_slot
+
+		var slot_background := TextureRect.new()
+		slot_background.texture = make_inventory_ui_texture(INVENTORY_UI_FRAME_EMPTY)
+		slot_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		slot_background.stretch_mode = TextureRect.STRETCH_SCALE
+		slot_background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		input_slot.add_child(slot_background)
+		crafting_table_inventory_backgrounds[device_key] = slot_background
+
+		var slot_icon := TextureRect.new()
+		slot_icon.texture = get_item_icon(device_item_id)
+		slot_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		slot_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		slot_icon.position = Vector2(13, 6)
+		slot_icon.size = Vector2(32, 32)
+		input_slot.add_child(slot_icon)
+		crafting_table_inventory_icons[device_key] = slot_icon
+
+		var slot_label := Label.new()
+		slot_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		slot_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		slot_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		slot_label.position = Vector2(4, 36)
+		slot_label.size = Vector2(50, 18)
+		slot_label.clip_text = true
+		slot_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		slot_label.add_theme_font_size_override("font_size", 13)
+		slot_label.add_theme_color_override("font_color", Color8(244, 248, 255))
+		slot_label.add_theme_color_override("font_outline_color", Color8(4, 6, 10))
+		slot_label.add_theme_constant_override("outline_size", 3)
+		input_slot.add_child(slot_label)
+		crafting_table_inventory_labels[device_key] = slot_label
+
 	var recipe_row := HBoxContainer.new()
 	recipe_row.add_theme_constant_override("separation", 8)
+	recipe_row.mouse_filter = Control.MOUSE_FILTER_STOP
+	recipe_row.tooltip_text = get_fire_insulation_tooltip()
 	root.add_child(recipe_row)
 
 	var recipe_icon := TextureRect.new()
 	recipe_icon.texture = make_atlas_icon(resource_crafting_icon_texture, 5, 8)
 	recipe_icon.custom_minimum_size = Vector2(34, 34)
-	recipe_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	recipe_icon.mouse_filter = Control.MOUSE_FILTER_STOP
+	recipe_icon.tooltip_text = get_fire_insulation_tooltip()
 	recipe_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	recipe_row.add_child(recipe_icon)
 
 	crafting_table_recipe_label = Label.new()
 	crafting_table_recipe_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	crafting_table_recipe_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	crafting_table_recipe_label.tooltip_text = get_fire_insulation_tooltip()
 	crafting_table_recipe_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	recipe_row.add_child(crafting_table_recipe_label)
 
@@ -3046,11 +3205,22 @@ func build_crafting_table_menu() -> void:
 
 	crafting_table_effect_label = Label.new()
 	crafting_table_effect_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	crafting_table_effect_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	crafting_table_effect_label.tooltip_text = get_fire_insulation_tooltip()
 	crafting_table_effect_label.add_theme_color_override("font_color", Color8(255, 206, 120))
 	root.add_child(crafting_table_effect_label)
 
+	crafting_table_progress_bar = ProgressBar.new()
+	crafting_table_progress_bar.min_value = 0.0
+	crafting_table_progress_bar.max_value = 100.0
+	crafting_table_progress_bar.show_percentage = false
+	crafting_table_progress_bar.custom_minimum_size = Vector2(0, 20)
+	crafting_table_progress_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root.add_child(crafting_table_progress_bar)
+
 	crafting_table_button = Button.new()
-	crafting_table_button.text = "Craft Fire-Retardant Insulation"
+	crafting_table_button.text = "Research Fire-Retardant Insulation"
+	crafting_table_button.tooltip_text = get_fire_insulation_tooltip()
 	crafting_table_button.custom_minimum_size = Vector2(0, 34)
 	crafting_table_button.pressed.connect(craft_fire_insulation)
 	root.add_child(crafting_table_button)
@@ -3086,10 +3256,12 @@ func build_inventory_menu() -> void:
 
 	var title := Label.new()
 	title.text = "Inventory"
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title.add_theme_font_size_override("font_size", 22)
 	title.add_theme_color_override("font_color", Color8(238, 246, 255))
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_row.add_child(title)
+	configure_popup_drag_handle(POPUP_INVENTORY, inventory_menu, title_row)
 
 	var close_button := Button.new()
 	close_button.text = "Close"
@@ -3206,8 +3378,10 @@ func build_inventory_menu() -> void:
 	devices_label.add_theme_color_override("font_color", Color8(178, 196, 210))
 	root.add_child(devices_label)
 
-	var devices_row := HBoxContainer.new()
-	devices_row.add_theme_constant_override("separation", 10)
+	var devices_row := GridContainer.new()
+	devices_row.columns = 3
+	devices_row.add_theme_constant_override("h_separation", 10)
+	devices_row.add_theme_constant_override("v_separation", 8)
 	devices_row.gui_input.connect(_on_inventory_menu_gui_input)
 	root.add_child(devices_row)
 
@@ -3215,11 +3389,7 @@ func build_inventory_menu() -> void:
 	inventory_device_labels.clear()
 	inventory_device_icons.clear()
 	inventory_device_backgrounds.clear()
-	var device_configs := [
-		{"key": DEVICE_SCRAP_PROCESSOR_INPUT, "label": "Recycler Scrap", "item_id": "scrap"},
-		{"key": DEVICE_SCRAP_PROCESSOR_OUTPUT, "label": "Recycler Metal", "item_id": "metal"},
-		{"key": DEVICE_CRAFTING_TABLE_INPUT, "label": "Upgrade Metal", "item_id": "metal"}
-	]
+	var device_configs := get_inventory_device_configs()
 	for config in device_configs:
 		var device_key := String(config["key"])
 		var device_item_id := String(config["item_id"])
@@ -3395,10 +3565,12 @@ func build_pause_overlay() -> void:
 
 	pause_title_label = Label.new()
 	pause_title_label.text = "PAUSED"
+	pause_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pause_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pause_title_label.add_theme_font_size_override("font_size", 24)
 	pause_title_label.add_theme_color_override("font_color", Color8(238, 244, 250))
 	title_row.add_child(pause_title_label)
+	configure_popup_drag_handle(POPUP_PAUSE, pause_panel, title_row)
 
 	pause_resume_button = Button.new()
 	pause_resume_button.text = "Resume"
@@ -3563,9 +3735,11 @@ func build_breach_popup() -> void:
 	box.add_child(title_row)
 
 	breach_title_label = Label.new()
+	breach_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	breach_title_label.add_theme_font_size_override("font_size", 14)
 	breach_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_row.add_child(breach_title_label)
+	configure_popup_drag_handle(POPUP_BREACH, breach_panel, title_row)
 
 	close_breach_panel_button = Button.new()
 	close_breach_panel_button.text = "X"
@@ -3585,7 +3759,7 @@ func build_breach_popup() -> void:
 	breach_containment_label.add_theme_color_override("font_outline_color", Color8(10, 8, 4))
 	box.add_child(breach_containment_label)
 
-	breach_repair_rig = BreachRepairRig.new()
+	breach_repair_rig = BreachRepairRigScript.new()
 	breach_repair_rig.custom_minimum_size = Vector2(490, 86)
 	breach_repair_rig.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	breach_repair_rig.set_textures(hull_breach_tile_texture, hull_breach_state_texture, hull_breach_clamp_texture, hull_breach_ui_texture)
@@ -5515,12 +5689,11 @@ func update_pilot_power_menu_layout() -> void:
 	var view_rect := get_play_view_rect()
 	var viewport_size := get_viewport_rect().size
 	var panel_size := Vector2(min(460.0, max(320.0, view_rect.size.x - 32.0)), min(410.0, max(320.0, viewport_size.y - 32.0)))
-	pilot_power_menu.custom_minimum_size = panel_size
-	pilot_power_menu.size = panel_size
-	pilot_power_menu.position = Vector2(
+	var default_position := Vector2(
 		view_rect.position.x + max(12.0, (view_rect.size.x - panel_size.x) * 0.5),
 		max(16.0, min(view_rect.position.y + 70.0, viewport_size.y - panel_size.y - 16.0))
 	)
+	apply_popup_layout(POPUP_PILOT_POWER, pilot_power_menu, panel_size, default_position)
 
 
 func update_scrap_processor_menu_layout() -> void:
@@ -5529,8 +5702,6 @@ func update_scrap_processor_menu_layout() -> void:
 	var view_rect := get_play_view_rect()
 	var viewport_size := get_viewport_rect().size
 	var panel_size := Vector2(min(410.0, max(320.0, view_rect.size.x - 32.0)), 330.0)
-	scrap_processor_menu.custom_minimum_size = panel_size
-	scrap_processor_menu.size = panel_size
 	var anchor := world_to_screen(get_system_world_position("scrap_processor")) + Vector2(34, -120)
 	var min_pos := Vector2(view_rect.position.x + 12.0, 16.0)
 	var max_pos := Vector2(view_rect.end.x - panel_size.x - 12.0, viewport_size.y - panel_size.y - 16.0)
@@ -5538,10 +5709,11 @@ func update_scrap_processor_menu_layout() -> void:
 		max_pos.x = min_pos.x
 	if max_pos.y < min_pos.y:
 		max_pos.y = min_pos.y
-	scrap_processor_menu.position = Vector2(
+	var default_position := Vector2(
 		clampf(anchor.x, min_pos.x, max_pos.x),
 		clampf(anchor.y, min_pos.y, max_pos.y)
 	)
+	apply_popup_layout(POPUP_SCRAP_PROCESSOR, scrap_processor_menu, panel_size, default_position)
 
 
 func update_crafting_table_menu_layout() -> void:
@@ -5549,9 +5721,7 @@ func update_crafting_table_menu_layout() -> void:
 		return
 	var view_rect := get_play_view_rect()
 	var viewport_size := get_viewport_rect().size
-	var panel_size := Vector2(min(440.0, max(320.0, view_rect.size.x - 32.0)), 276.0)
-	crafting_table_menu.custom_minimum_size = panel_size
-	crafting_table_menu.size = panel_size
+	var panel_size := Vector2(min(460.0, max(340.0, view_rect.size.x - 32.0)), 410.0)
 	var anchor := world_to_screen(get_system_world_position("crafting_table")) + Vector2(34, -130)
 	var min_pos := Vector2(view_rect.position.x + 12.0, 16.0)
 	var max_pos := Vector2(view_rect.end.x - panel_size.x - 12.0, viewport_size.y - panel_size.y - 16.0)
@@ -5559,10 +5729,11 @@ func update_crafting_table_menu_layout() -> void:
 		max_pos.x = min_pos.x
 	if max_pos.y < min_pos.y:
 		max_pos.y = min_pos.y
-	crafting_table_menu.position = Vector2(
+	var default_position := Vector2(
 		clampf(anchor.x, min_pos.x, max_pos.x),
 		clampf(anchor.y, min_pos.y, max_pos.y)
 	)
+	apply_popup_layout(POPUP_CRAFTING_TABLE, crafting_table_menu, panel_size, default_position)
 
 
 func update_inventory_menu_layout() -> void:
@@ -5571,12 +5742,11 @@ func update_inventory_menu_layout() -> void:
 	var view_rect := get_play_view_rect()
 	var viewport_size := get_viewport_rect().size
 	var panel_size := Vector2(min(560.0, max(330.0, view_rect.size.x - 32.0)), min(540.0, max(400.0, viewport_size.y - 32.0)))
-	inventory_menu.custom_minimum_size = panel_size
-	inventory_menu.size = panel_size
-	inventory_menu.position = Vector2(
+	var default_position := Vector2(
 		view_rect.position.x + max(12.0, (view_rect.size.x - panel_size.x) * 0.5),
 		max(16.0, min(view_rect.position.y + 48.0, viewport_size.y - panel_size.y - 16.0))
 	)
+	apply_popup_layout(POPUP_INVENTORY, inventory_menu, panel_size, default_position)
 
 
 func update_hull_breach_alert_layout() -> void:
@@ -5778,7 +5948,7 @@ func update_scrap_processor_menu_ui() -> void:
 		return
 	var progress_ratio := clampf(scrap_processing_progress / maxf(0.1, scrap_processing_duration), 0.0, 1.0)
 	if scrap_processor_resource_label:
-		scrap_processor_resource_label.text = "Input Scrap %d | Output Metal %d" % [device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap"), device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal")]
+		scrap_processor_resource_label.text = "Input Scrap %d | Output Metal %d" % [scrap_processor_total_input_scrap(), scrap_processor_total_output_metal()]
 	for device_key in scrap_processor_inventory_labels.keys():
 		var device_item_id := inventory_device_item_id(String(device_key))
 		var device_amount: int = device_storage_count(String(device_key), device_item_id)
@@ -5804,7 +5974,7 @@ func update_scrap_processor_menu_ui() -> void:
 	if scrap_processor_bonus_label:
 		scrap_processor_bonus_label.text = "Quartermaster bonus active" if is_quartermaster_scrap_bonus_active() else ""
 	if scrap_processor_button:
-		scrap_processor_button.disabled = not scrap_processor_menu_is_open() or (not scrap_processing_active and device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") <= 0) or not can_use_scrap_processor_menu()
+		scrap_processor_button.disabled = not scrap_processor_menu_is_open() or (not scrap_processing_active and (scrap_processor_total_input_scrap() <= 0 or not scrap_processor_output_has_space())) or not can_use_scrap_processor_menu()
 		scrap_processor_button.text = "Turn Off" if scrap_processing_active else "Turn On"
 
 
@@ -5815,9 +5985,13 @@ func start_scrap_processing() -> void:
 	if scrap_processing_active:
 		stop_scrap_processing("Scrap Processor turned off.")
 		return
-	if device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") <= 0:
+	if scrap_processor_total_input_scrap() <= 0:
 		play_sound("error_buzz")
 		add_log("Load scrap into the Scrap Processor first.")
+		return
+	if not scrap_processor_output_has_space():
+		play_sound("error_buzz")
+		add_log("Clear Scrap Processor output first.")
 		return
 	scrap_processing_progress = 0.0
 	scrap_processing_active = true
@@ -5842,22 +6016,27 @@ func stop_scrap_processing(message: String = "") -> void:
 func update_scrap_processing(delta: float) -> void:
 	if not scrap_processing_active:
 		return
-	if device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") <= 0:
+	if scrap_processor_total_input_scrap() <= 0:
 		stop_scrap_processing("Scrap Processor stopped: no input scrap.")
+		return
+	if not scrap_processor_output_has_space():
+		stop_scrap_processing("Scrap Processor stopped: output full.")
 		return
 	scrap_processing_progress += delta * get_scrap_processing_speed_multiplier()
 	if scrap_processing_progress < scrap_processing_duration:
 		update_scrap_processor_menu_ui()
 		return
-	if not device_storage_remove(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap", 1):
+	if not scrap_processor_remove_one_input_scrap():
 		stop_scrap_processing("Scrap Processor stopped: no input scrap.")
 		return
-	device_storage_add(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal", 1)
+	if not scrap_processor_add_output_metal():
+		stop_scrap_processing("Scrap Processor stopped: output full.")
+		return
 	scrap_processing_progress = 0.0
 	play_sound("scrap_processor_done")
 	show_world_event("+1 METAL", get_system_world_position("scrap_processor"), Color8(188, 220, 230), EVENT_ICON_CHECK)
 	add_log("Scrap processed into metal.")
-	if device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") <= 0:
+	if scrap_processor_total_input_scrap() <= 0:
 		stop_scrap_processing("Scrap Processor stopped: input empty.")
 		return
 	update_scrap_processor_menu_ui()
@@ -5913,17 +6092,49 @@ func update_crafting_table_menu_state() -> void:
 func update_crafting_table_menu_ui() -> void:
 	if crafting_table_menu == null:
 		return
+	var progress_ratio := clampf(crafting_research_progress / maxf(0.1, crafting_research_duration), 0.0, 1.0)
+	var fire_insulation_tooltip := get_fire_insulation_tooltip()
 	if crafting_table_resource_label:
-		crafting_table_resource_label.text = "Loaded Metal %d" % device_storage_count(DEVICE_CRAFTING_TABLE_INPUT, "metal")
+		crafting_table_resource_label.text = "Loaded Metal %d / %d" % [crafting_table_total_input_metal(), FIRE_INSULATION_METAL_COST]
+	for device_key in crafting_table_inventory_labels.keys():
+		var device_item_id := inventory_device_item_id(String(device_key))
+		var device_amount: int = device_storage_count(String(device_key), device_item_id)
+		var occupied: bool = device_amount > 0
+		var slot_label: Label = crafting_table_inventory_labels[device_key]
+		slot_label.text = str(device_amount) if occupied else ""
+		if crafting_table_inventory_slots.has(device_key):
+			var slot_control: Control = crafting_table_inventory_slots[device_key]
+			slot_control.tooltip_text = inventory_device_label(String(device_key)) + "\n" + get_item_tooltip(device_item_id, device_amount) if occupied else inventory_device_label(String(device_key))
+		if crafting_table_inventory_backgrounds.has(device_key):
+			var slot_background: TextureRect = crafting_table_inventory_backgrounds[device_key]
+			slot_background.texture = make_inventory_ui_texture(INVENTORY_UI_FRAME_EMPTY)
+		if crafting_table_inventory_icons.has(device_key):
+			var slot_icon: TextureRect = crafting_table_inventory_icons[device_key]
+			slot_icon.texture = get_item_icon(device_item_id) if occupied else null
 	if crafting_table_recipe_label:
-		crafting_table_recipe_label.text = "Fire-Retardant Insulation - Cost %d Metal" % FIRE_INSULATION_METAL_COST
+		crafting_table_recipe_label.text = "Fire-Retardant Insulation - Research cost %d Metal" % FIRE_INSULATION_METAL_COST
+		crafting_table_recipe_label.tooltip_text = fire_insulation_tooltip
 	if crafting_table_status_label:
-		crafting_table_status_label.text = "Status: built" if fire_insulation_built else "Status: not built"
+		if fire_insulation_built:
+			crafting_table_status_label.text = "Status: researched"
+		elif crafting_research_active:
+			crafting_table_status_label.text = "Researching %d%%" % int(round(progress_ratio * 100.0))
+		else:
+			crafting_table_status_label.text = "Status: not researched"
 	if crafting_table_effect_label:
 		crafting_table_effect_label.text = "Effect: Fire chance from hits/system damage -50%"
+		crafting_table_effect_label.tooltip_text = fire_insulation_tooltip
+	if crafting_table_progress_bar:
+		crafting_table_progress_bar.value = progress_ratio * 100.0
 	if crafting_table_button:
-		crafting_table_button.disabled = not crafting_table_menu_is_open() or fire_insulation_built or device_storage_count(DEVICE_CRAFTING_TABLE_INPUT, "metal") < FIRE_INSULATION_METAL_COST or not can_use_crafting_table_menu()
-		crafting_table_button.text = "Built" if fire_insulation_built else "Craft Fire-Retardant Insulation"
+		crafting_table_button.tooltip_text = fire_insulation_tooltip
+		crafting_table_button.disabled = not crafting_table_menu_is_open() or fire_insulation_built or crafting_research_active or crafting_table_total_input_metal() < FIRE_INSULATION_METAL_COST or not can_use_crafting_table_menu()
+		if fire_insulation_built:
+			crafting_table_button.text = "Researched"
+		elif crafting_research_active:
+			crafting_table_button.text = "Researching..."
+		else:
+			crafting_table_button.text = "Research Fire-Retardant Insulation"
 
 
 func craft_fire_insulation() -> void:
@@ -5932,25 +6143,58 @@ func craft_fire_insulation() -> void:
 		return
 	if fire_insulation_built:
 		play_sound("error_buzz")
-		add_log("Fire-Retardant Insulation already built.")
+		add_log("Fire-Retardant Insulation already researched.")
 		update_crafting_table_menu_ui()
 		return
-	if device_storage_count(DEVICE_CRAFTING_TABLE_INPUT, "metal") < FIRE_INSULATION_METAL_COST:
+	if crafting_research_active:
+		play_sound("error_buzz")
+		add_log("Fire-Retardant Insulation research already running.")
+		update_crafting_table_menu_ui()
+		return
+	if crafting_table_total_input_metal() < FIRE_INSULATION_METAL_COST:
 		play_sound("error_buzz")
 		add_log("Load metal into the Crafting Table first.")
 		update_crafting_table_menu_ui()
 		return
-	if not device_storage_remove(DEVICE_CRAFTING_TABLE_INPUT, "metal", FIRE_INSULATION_METAL_COST):
+	if not crafting_table_remove_input_metal(FIRE_INSULATION_METAL_COST):
 		play_sound("error_buzz")
 		add_log("Load metal into the Crafting Table first.")
 		update_crafting_table_menu_ui()
 		return
+	crafting_research_progress = 0.0
+	crafting_research_active = true
+	play_sound("crafting_open")
+	show_world_event("RESEARCHING", get_system_world_position("crafting_table"), Color8(255, 206, 120), EVENT_ICON_POWER)
+	add_log("Fire-Retardant Insulation research started.")
+	update_crafting_table_menu_ui()
+
+
+func update_crafting_research(delta: float) -> void:
+	if not crafting_research_active:
+		return
+	if fire_insulation_built:
+		crafting_research_active = false
+		crafting_research_progress = 0.0
+		update_crafting_table_menu_ui()
+		return
+	crafting_research_progress += delta
+	if crafting_research_progress < crafting_research_duration:
+		update_crafting_table_menu_ui()
+		return
+	finish_fire_insulation_research()
+
+
+func finish_fire_insulation_research() -> void:
+	if fire_insulation_built:
+		return
+	crafting_research_active = false
+	crafting_research_progress = 0.0
 	fire_insulation_built = true
 	play_sound("crafting_success")
 	play_sound("upgrade_installed")
 	show_world_event("FIRE CHANCE -50%", get_system_world_position("crafting_table"), Color8(255, 206, 120), EVENT_ICON_CHECK, 2.4)
-	show_toast("Fire-Retardant Insulation built", Color8(255, 206, 120), EVENT_ICON_CHECK, 2.0)
-	add_log("Fire-Retardant Insulation built. Fire chance reduced by 50%.")
+	show_toast("Fire-Retardant Insulation researched", Color8(255, 206, 120), EVENT_ICON_CHECK, 2.0)
+	add_log("Fire-Retardant Insulation researched. Fire chance reduced by 50%.")
 	update_crafting_table_menu_ui()
 
 
@@ -6110,28 +6354,60 @@ func get_inventory_drop_target(global_pos: Vector2) -> Dictionary:
 		var recycler_slot: Control = scrap_processor_inventory_slots[recycler_device_key]
 		if recycler_slot.get_global_rect().has_point(global_pos):
 			return {"type": String(recycler_device_key), "item_id": inventory_device_item_id(String(recycler_device_key))}
+	for crafting_device_key in crafting_table_inventory_slots.keys():
+		var crafting_slot: Control = crafting_table_inventory_slots[crafting_device_key]
+		if crafting_slot.get_global_rect().has_point(global_pos):
+			return {"type": String(crafting_device_key), "item_id": inventory_device_item_id(String(crafting_device_key))}
 	return {}
 
 
+func get_scrap_processor_slot_configs() -> Array:
+	return [
+		{"key": DEVICE_SCRAP_PROCESSOR_INPUT_1, "label": "Input 1", "item_id": "scrap"},
+		{"key": DEVICE_SCRAP_PROCESSOR_INPUT_2, "label": "Input 2", "item_id": "scrap"},
+		{"key": DEVICE_SCRAP_PROCESSOR_OUTPUT_1, "label": "Output 1", "item_id": "metal"},
+		{"key": DEVICE_SCRAP_PROCESSOR_OUTPUT_2, "label": "Output 2", "item_id": "metal"}
+	]
+
+
+func get_crafting_table_slot_configs() -> Array:
+	return [
+		{"key": DEVICE_CRAFTING_TABLE_INPUT_1, "label": "Metal 1", "item_id": "metal"},
+		{"key": DEVICE_CRAFTING_TABLE_INPUT_2, "label": "Metal 2", "item_id": "metal"}
+	]
+
+
+func get_inventory_device_configs() -> Array:
+	var configs := get_scrap_processor_slot_configs()
+	for config in get_crafting_table_slot_configs():
+		configs.append(config)
+	return configs
+
+
 func inventory_device_item_id(device_key: String) -> String:
-	match device_key:
-		DEVICE_SCRAP_PROCESSOR_INPUT:
-			return "scrap"
-		DEVICE_SCRAP_PROCESSOR_OUTPUT:
-			return "metal"
-		DEVICE_CRAFTING_TABLE_INPUT:
-			return "metal"
+	if is_scrap_processor_input_slot(device_key):
+		return "scrap"
+	if is_scrap_processor_output_slot(device_key):
+		return "metal"
+	if is_crafting_table_input_slot(device_key):
+		return "metal"
 	return ""
 
 
 func inventory_device_label(device_key: String) -> String:
 	match device_key:
-		DEVICE_SCRAP_PROCESSOR_INPUT:
-			return "Recycler Scrap"
-		DEVICE_SCRAP_PROCESSOR_OUTPUT:
-			return "Recycler Metal"
-		DEVICE_CRAFTING_TABLE_INPUT:
-			return "Upgrade Metal"
+		DEVICE_SCRAP_PROCESSOR_INPUT_1:
+			return "Recycler Input 1"
+		DEVICE_SCRAP_PROCESSOR_INPUT_2:
+			return "Recycler Input 2"
+		DEVICE_SCRAP_PROCESSOR_OUTPUT_1:
+			return "Recycler Output 1"
+		DEVICE_SCRAP_PROCESSOR_OUTPUT_2:
+			return "Recycler Output 2"
+		DEVICE_CRAFTING_TABLE_INPUT_1:
+			return "Workbench Metal 1"
+		DEVICE_CRAFTING_TABLE_INPUT_2:
+			return "Workbench Metal 2"
 	return "Device"
 
 
@@ -6297,8 +6573,7 @@ func update_pause_overlay_layout() -> void:
 		var panel_size := Vector2(minf(760.0, viewport_size.x - 64.0), minf(520.0, viewport_size.y - 64.0))
 		panel_size.x = maxf(420.0, panel_size.x)
 		panel_size.y = maxf(300.0, panel_size.y)
-		pause_panel.size = panel_size
-		pause_panel.position = (viewport_size - panel_size) * 0.5
+		apply_popup_layout(POPUP_PAUSE, pause_panel, panel_size, (viewport_size - panel_size) * 0.5)
 
 
 func update_start_overlay_layout() -> void:
@@ -6700,11 +6975,11 @@ func position_breach_popup() -> void:
 		max_pos.x = min_pos.x
 	if max_pos.y < min_pos.y:
 		max_pos.y = min_pos.y
-	breach_panel.position = Vector2(
+	var default_position := Vector2(
 		clampf(preferred.x, min_pos.x, max_pos.x),
 		clampf(preferred.y, min_pos.y, max_pos.y)
 	)
-	breach_panel.size = BREACH_POPUP_SIZE
+	apply_popup_layout(POPUP_BREACH, breach_panel, BREACH_POPUP_SIZE, default_position)
 
 
 func get_nearby_prompt() -> String:
@@ -7643,13 +7918,14 @@ func run_smoke_checks() -> Dictionary:
 	var inventory_saved_processor_input: Dictionary = scrap_processor_input.duplicate(true)
 	var inventory_saved_processor_output: Dictionary = scrap_processor_output.duplicate(true)
 	var inventory_saved_crafting_input: Dictionary = crafting_table_input.duplicate(true)
+	var inventory_saved_popup_positions: Dictionary = popup_window_manager.saved_positions.duplicate(true)
 	var inventory_test_actor: Dictionary = crew[active_crew].duplicate(true)
 	inventory_test_actor["inventory"] = inventory_create_empty()
 	crew[active_crew] = inventory_test_actor
 	ship_storage = {"scrap": 0, "metal": 0}
-	scrap_processor_input = {"scrap": 0}
-	scrap_processor_output = {"metal": 0}
-	crafting_table_input = {"metal": 0}
+	scrap_processor_input = create_scrap_processor_input_storage()
+	scrap_processor_output = create_scrap_processor_output_storage()
+	crafting_table_input = create_crafting_table_input_storage()
 	if not inventory_add_item("scrap", 5) or inventory_count_item("scrap") != 5:
 		failures.append("Inventory add/count did not add Scrap.")
 	if inventory_find_slot("scrap") == -1:
@@ -7683,12 +7959,12 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("Inventory drag transfer did not move Scrap into the Recycler.")
 	if inventory_drag_preview != null and inventory_drag_preview.visible:
 		failures.append("Inventory drag preview did not hide after dropping Scrap.")
-	if inventory_count_item("scrap") != 0 or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") != 3:
+	if inventory_count_item("scrap") != 0 or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT_1, "scrap") != 3:
 		failures.append("Recycler did not receive the starting Scrap stack from inventory.")
-	device_storage_set(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal", FIRE_INSULATION_METAL_COST)
-	if not inventory_transfer_stack({"type": DEVICE_SCRAP_PROCESSOR_OUTPUT, "item_id": "metal"}, {"type": DEVICE_CRAFTING_TABLE_INPUT, "item_id": "metal"}):
+	device_storage_set(DEVICE_SCRAP_PROCESSOR_OUTPUT_1, "metal", FIRE_INSULATION_METAL_COST)
+	if not inventory_transfer_stack({"type": DEVICE_SCRAP_PROCESSOR_OUTPUT_1, "item_id": "metal"}, {"type": DEVICE_CRAFTING_TABLE_INPUT, "item_id": "metal"}):
 		failures.append("Inventory drag transfer did not move processed Metal into the Upgrade device.")
-	if device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 0 or device_storage_count(DEVICE_CRAFTING_TABLE_INPUT, "metal") != FIRE_INSULATION_METAL_COST:
+	if device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT_1, "metal") != 0 or device_storage_count(DEVICE_CRAFTING_TABLE_INPUT, "metal") != FIRE_INSULATION_METAL_COST:
 		failures.append("Upgrade device did not receive processed Metal from the Recycler.")
 	if inventory_menu == null or inventory_grid == null:
 		failures.append("Inventory menu UI was not created.")
@@ -7700,8 +7976,18 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Inventory menu should show 12 character slots.")
 		if not inventory_storage_labels.has("scrap") or not inventory_storage_labels.has("metal"):
 			failures.append("Inventory menu does not show Ship Storage resources.")
-		if not inventory_device_slots.has(DEVICE_SCRAP_PROCESSOR_INPUT) or not inventory_device_slots.has(DEVICE_SCRAP_PROCESSOR_OUTPUT) or not inventory_device_slots.has(DEVICE_CRAFTING_TABLE_INPUT):
+		if not inventory_device_slots.has(DEVICE_SCRAP_PROCESSOR_INPUT_1) or not inventory_device_slots.has(DEVICE_SCRAP_PROCESSOR_INPUT_2) or not inventory_device_slots.has(DEVICE_SCRAP_PROCESSOR_OUTPUT_1) or not inventory_device_slots.has(DEVICE_SCRAP_PROCESSOR_OUTPUT_2) or not inventory_device_slots.has(DEVICE_CRAFTING_TABLE_INPUT_1) or not inventory_device_slots.has(DEVICE_CRAFTING_TABLE_INPUT_2):
 			failures.append("Inventory menu does not show Recycler and Upgrade device slots.")
+		var remembered_inventory_position := Vector2(123.0, 84.0)
+		popup_window_manager.saved_positions[POPUP_INVENTORY] = remembered_inventory_position
+		update_inventory_menu_layout()
+		var expected_inventory_position := clamp_popup_position(remembered_inventory_position, inventory_menu.size)
+		if inventory_menu.position != expected_inventory_position:
+			failures.append("Inventory popup did not use the remembered movable window position.")
+		close_inventory_menu()
+		open_inventory_menu()
+		if inventory_menu.position != expected_inventory_position:
+			failures.append("Inventory popup did not remember its position after reopening.")
 		_on_inventory_slot_pressed(0)
 		if inventory_selected_slot != -1:
 			failures.append("Empty inventory slot should not remain selected.")
@@ -7723,6 +8009,7 @@ func run_smoke_checks() -> Dictionary:
 	scrap_processor_input = inventory_saved_processor_input
 	scrap_processor_output = inventory_saved_processor_output
 	crafting_table_input = inventory_saved_crafting_input
+	popup_window_manager.saved_positions = inventory_saved_popup_positions
 	inventory_selected_slot = -1
 	if not systems.has("scrap_processor"):
 		failures.append("Scrap Processor system is missing.")
@@ -7744,20 +8031,22 @@ func run_smoke_checks() -> Dictionary:
 		use_system("scrap_processor")
 		if not scrap_processor_menu_is_open():
 			failures.append("Scrap Processor interaction did not open the popup.")
-		if scrap_processor_inventory_slots.size() != 2 or not scrap_processor_inventory_slots.has(DEVICE_SCRAP_PROCESSOR_INPUT) or not scrap_processor_inventory_slots.has(DEVICE_SCRAP_PROCESSOR_OUTPUT):
-			failures.append("Scrap Processor popup should expose exactly 2 inventory slots.")
-		elif not (scrap_processor_inventory_slots[DEVICE_SCRAP_PROCESSOR_INPUT] is Button) or not (scrap_processor_inventory_slots[DEVICE_SCRAP_PROCESSOR_OUTPUT] is Button):
+		if scrap_processor_inventory_slots.size() != 4 or not scrap_processor_inventory_slots.has(DEVICE_SCRAP_PROCESSOR_INPUT_1) or not scrap_processor_inventory_slots.has(DEVICE_SCRAP_PROCESSOR_INPUT_2) or not scrap_processor_inventory_slots.has(DEVICE_SCRAP_PROCESSOR_OUTPUT_1) or not scrap_processor_inventory_slots.has(DEVICE_SCRAP_PROCESSOR_OUTPUT_2):
+			failures.append("Scrap Processor popup should expose exactly 2 input and 2 output inventory slots.")
+		elif not (scrap_processor_inventory_slots[DEVICE_SCRAP_PROCESSOR_INPUT_1] is Button) or not (scrap_processor_inventory_slots[DEVICE_SCRAP_PROCESSOR_INPUT_2] is Button) or not (scrap_processor_inventory_slots[DEVICE_SCRAP_PROCESSOR_OUTPUT_1] is Button) or not (scrap_processor_inventory_slots[DEVICE_SCRAP_PROCESSOR_OUTPUT_2] is Button):
 			failures.append("Scrap Processor inventory slots should use the same button slot feature as character inventory.")
 		ship_storage = {"scrap": 0, "metal": 0}
-		scrap_processor_input = {"scrap": 2}
-		scrap_processor_output = {"metal": 0}
+		scrap_processor_input = create_scrap_processor_input_storage(2, 1)
+		scrap_processor_output = create_scrap_processor_output_storage()
 		scrap_processing_active = false
 		scrap_processing_progress = 0.0
 		update_scrap_processor_menu_ui()
-		if not scrap_processor_inventory_labels.has(DEVICE_SCRAP_PROCESSOR_INPUT) or String((scrap_processor_inventory_labels[DEVICE_SCRAP_PROCESSOR_INPUT] as Label).text) != "2":
-			failures.append("Scrap Processor input slot does not show the input stack amount.")
+		if not scrap_processor_inventory_labels.has(DEVICE_SCRAP_PROCESSOR_INPUT_1) or String((scrap_processor_inventory_labels[DEVICE_SCRAP_PROCESSOR_INPUT_1] as Label).text) != "2":
+			failures.append("Scrap Processor first input slot does not show the input stack amount.")
+		if not scrap_processor_inventory_labels.has(DEVICE_SCRAP_PROCESSOR_INPUT_2) or String((scrap_processor_inventory_labels[DEVICE_SCRAP_PROCESSOR_INPUT_2] as Label).text) != "1":
+			failures.append("Scrap Processor second input slot does not show the input stack amount.")
 		start_scrap_processing()
-		if not scrap_processing_active or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") != 2 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 0:
+		if not scrap_processing_active or scrap_processor_total_input_scrap() != 3 or scrap_processor_total_output_metal() != 0:
 			failures.append("Scrap Processor should turn on without consuming scrap immediately.")
 		start_scrap_processing()
 		if scrap_processing_active:
@@ -7765,21 +8054,38 @@ func run_smoke_checks() -> Dictionary:
 		start_scrap_processing()
 		close_scrap_processor_menu()
 		update_scrap_processing(scrap_processing_duration + 0.1)
-		if not scrap_processing_active or scrap_processing_progress != 0.0 or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") != 1 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 1:
+		if not scrap_processing_active or scrap_processing_progress != 0.0 or scrap_processor_total_input_scrap() != 2 or scrap_processor_total_output_metal() != 1:
 			failures.append("Scrap Processor did not continue after processing the first scrap.")
 		update_scrap_processing(scrap_processing_duration + 0.1)
-		if scrap_processing_active or scrap_processing_progress != 0.0 or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") != 0 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 2:
+		if not scrap_processing_active or scrap_processing_progress != 0.0 or scrap_processor_total_input_scrap() != 1 or scrap_processor_total_output_metal() != 2:
+			failures.append("Scrap Processor did not continue from the second input slot.")
+		update_scrap_processing(scrap_processing_duration + 0.1)
+		if scrap_processing_active or scrap_processing_progress != 0.0 or scrap_processor_total_input_scrap() != 0 or scrap_processor_total_output_metal() != 3:
 			failures.append("Scrap Processor did not auto-process until input scrap was empty.")
 		var metal_before_pull: int = inventory_count_item("metal")
-		inventory_drag_payload = {"type": DEVICE_SCRAP_PROCESSOR_OUTPUT, "item_id": "metal"}
+		inventory_drag_payload = {"type": DEVICE_SCRAP_PROCESSOR_OUTPUT_1, "item_id": "metal"}
 		complete_inventory_drag(Vector2(-9999.0, -9999.0))
-		if inventory_count_item("metal") != metal_before_pull + 2 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 0:
+		if inventory_count_item("metal") != metal_before_pull + 3 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT_1, "metal") != 0:
 			failures.append("Scrap Processor output slot could not be pulled into character inventory.")
+		var max_metal_stack := get_item_max_stack("metal")
+		scrap_processor_input = create_scrap_processor_input_storage(1, 0)
+		scrap_processor_output = create_scrap_processor_output_storage(max_metal_stack, 0)
+		scrap_processing_active = false
+		scrap_processing_progress = 0.0
+		start_scrap_processing()
+		update_scrap_processing(scrap_processing_duration + 0.1)
+		if device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT_1, "metal") != max_metal_stack or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT_2, "metal") != 1:
+			failures.append("Scrap Processor did not use the second output slot when the first output was full.")
+		metal_before_pull = inventory_count_item("metal")
+		inventory_drag_payload = {"type": DEVICE_SCRAP_PROCESSOR_OUTPUT_2, "item_id": "metal"}
+		complete_inventory_drag(Vector2(-9999.0, -9999.0))
+		if inventory_count_item("metal") != metal_before_pull + 1 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT_2, "metal") != 0:
+			failures.append("Scrap Processor second output slot could not be pulled into character inventory.")
 		var qm_actor: Dictionary = make_crew_member_from_character(CHARACTER_QUARTERMASTER, get_system_world_position("scrap_processor"))
 		crew[active_crew] = qm_actor
 		ship_storage = {"scrap": 0, "metal": 0}
-		scrap_processor_input = {"scrap": 1}
-		scrap_processor_output = {"metal": 0}
+		scrap_processor_input = create_scrap_processor_input_storage(1, 0)
+		scrap_processor_output = create_scrap_processor_output_storage()
 		scrap_processing_active = false
 		scrap_processing_progress = 0.0
 		open_scrap_processor_menu()
@@ -7789,7 +8095,7 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Scrap Processor popup does not show the Quartermaster bonus.")
 		start_scrap_processing()
 		update_scrap_processing((scrap_processing_duration / get_scrap_processing_speed_multiplier()) + 0.05)
-		if scrap_processing_active or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 1:
+		if scrap_processing_active or scrap_processor_total_output_metal() != 1:
 			failures.append("Quartermaster bonus did not shorten scrap processing.")
 		close_scrap_processor_menu()
 		crew[active_crew] = scrap_saved_actor
@@ -7810,6 +8116,8 @@ func run_smoke_checks() -> Dictionary:
 		var craft_saved_storage: Dictionary = ship_storage.duplicate(true)
 		var craft_saved_crafting_input: Dictionary = crafting_table_input.duplicate(true)
 		var craft_saved_fire_insulation := fire_insulation_built
+		var craft_saved_research_active := crafting_research_active
+		var craft_saved_research_progress := crafting_research_progress
 		var craft_saved_task: Dictionary = current_task.duplicate(true)
 		var craft_test_actor: Dictionary = crew[active_crew].duplicate(true)
 		craft_test_actor["pos"] = get_system_world_position("crafting_table")
@@ -7819,27 +8127,49 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Crafting Table interaction did not open the popup.")
 		if not String(crafting_table_recipe_label.text).contains("Fire-Retardant Insulation"):
 			failures.append("Crafting Table popup does not show the fire insulation recipe.")
+		if not String(crafting_table_recipe_label.tooltip_text).contains("reduces fire chance"):
+			failures.append("Crafting Table recipe label does not expose the upgrade tooltip text.")
+		if not String(crafting_table_button.tooltip_text).contains("Research time"):
+			failures.append("Crafting Table research button does not expose the upgrade tooltip text.")
 		ship_storage = {"scrap": 0, "metal": 0}
-		crafting_table_input = {"metal": FIRE_INSULATION_METAL_COST}
+		crafting_table_input = create_crafting_table_input_storage(2, 1)
 		fire_insulation_built = false
+		crafting_research_active = false
+		crafting_research_progress = 0.0
 		update_crafting_table_menu_ui()
+		if crafting_table_inventory_slots.size() != 2 or not crafting_table_inventory_slots.has(DEVICE_CRAFTING_TABLE_INPUT_1) or not crafting_table_inventory_slots.has(DEVICE_CRAFTING_TABLE_INPUT_2):
+			failures.append("Crafting Table popup should expose exactly 2 input inventory slots.")
+		if not crafting_table_inventory_labels.has(DEVICE_CRAFTING_TABLE_INPUT_1) or String((crafting_table_inventory_labels[DEVICE_CRAFTING_TABLE_INPUT_1] as Label).text) != "2":
+			failures.append("Crafting Table first input slot does not show the loaded metal amount.")
+		if not crafting_table_inventory_labels.has(DEVICE_CRAFTING_TABLE_INPUT_2) or String((crafting_table_inventory_labels[DEVICE_CRAFTING_TABLE_INPUT_2] as Label).text) != "1":
+			failures.append("Crafting Table second input slot does not show the loaded metal amount.")
 		if crafting_table_button.disabled:
 			failures.append("Crafting Table button should be enabled with enough metal.")
 		var base_fire_chance := get_fire_spawn_chance(0.55)
 		craft_fire_insulation()
-		if not fire_insulation_built or device_storage_count(DEVICE_CRAFTING_TABLE_INPUT, "metal") != 0:
-			failures.append("Crafting fire insulation did not spend metal and mark the upgrade built.")
+		if not crafting_research_active or fire_insulation_built or crafting_table_total_input_metal() != 0:
+			failures.append("Crafting Table research should start, spend metal and wait for completion.")
+		if crafting_table_progress_bar == null or crafting_table_progress_bar.value != 0.0:
+			failures.append("Crafting Table research progress bar did not start at 0%.")
+		update_crafting_research(crafting_research_duration * 0.5)
+		if not crafting_research_active or fire_insulation_built:
+			failures.append("Crafting Table research completed too early.")
+		update_crafting_research(crafting_research_duration * 0.5 + 0.05)
+		if crafting_research_active or not fire_insulation_built:
+			failures.append("Crafting Table research did not complete after 3 seconds.")
 		if absf(get_fire_spawn_chance(0.55) - base_fire_chance * 0.5) > 0.001:
 			failures.append("Fire insulation did not reduce fire chance by 50%.")
-		var metal_after_craft := device_storage_count(DEVICE_CRAFTING_TABLE_INPUT, "metal")
+		var metal_after_craft := crafting_table_total_input_metal()
 		craft_fire_insulation()
-		if device_storage_count(DEVICE_CRAFTING_TABLE_INPUT, "metal") != metal_after_craft:
-			failures.append("Fire insulation can be crafted more than once.")
+		if crafting_table_total_input_metal() != metal_after_craft:
+			failures.append("Fire insulation can be researched more than once.")
 		close_crafting_table_menu()
 		crew[active_crew] = craft_saved_actor
 		ship_storage = craft_saved_storage
 		crafting_table_input = craft_saved_crafting_input
 		fire_insulation_built = craft_saved_fire_insulation
+		crafting_research_active = craft_saved_research_active
+		crafting_research_progress = craft_saved_research_progress
 		current_task = craft_saved_task
 	if standalone_pilot_power_menu_enabled():
 		if not hud_power_buttons.is_empty():
