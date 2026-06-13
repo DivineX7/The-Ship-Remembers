@@ -2,6 +2,17 @@
 
 Diese Datei ist die zentrale Aenderungshistorie fuer Build-Versionen. Neue Eintraege kommen oben dazu.
 
+## `0.1025` - Audio Defaults Muted
+
+Commit: noch nicht erstellt
+Datum: `2026-06-14`
+
+- Music startet standardmaessig mit `0%`.
+- SFX startet standardmaessig mit `0%`.
+- `Unmute` springt weiterhin auf den letzten Nicht-Null-Wert zurueck.
+- Smoke-Test prueft die neuen `0%`-Audio-Defaults.
+- Godot-Build-Version auf `0.1025`.
+
 ## `0.1024` - Inventory Doubleclick Transfers
 
 Commit: noch nicht erstellt

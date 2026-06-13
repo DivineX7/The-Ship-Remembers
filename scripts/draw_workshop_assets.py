@@ -55,17 +55,20 @@ def ingot(g, x, y, w=16, h=7):
 
 def scrap_bits(g, x, y, scale=1):
     s = scale
-    g.rect(x + 2 * s, y + 19 * s, 24 * s, 3 * s, color("#070a0d", 190))
-    g.poly(((x + 3 * s, y + 15 * s), (x + 11 * s, y + 11 * s), (x + 15 * s, y + 18 * s), (x + 6 * s, y + 21 * s)), color("#8b5736"))
-    g.poly(((x + 10 * s, y + 7 * s), (x + 23 * s, y + 9 * s), (x + 20 * s, y + 17 * s), (x + 8 * s, y + 15 * s)), color("#66727a"))
-    g.rect(x + 17 * s, y + 13 * s, 10 * s, 4 * s, color("#9a4f35"))
+    g.rect(x + 2 * s, y + 22 * s, 25 * s, 3 * s, color("#070a0d", 190))
+    g.poly(((x + 3 * s, y + 15 * s), (x + 11 * s, y + 9 * s), (x + 16 * s, y + 19 * s), (x + 5 * s, y + 25 * s)), color("#8b5736"))
+    g.poly(((x + 9 * s, y + 5 * s), (x + 25 * s, y + 8 * s), (x + 21 * s, y + 19 * s), (x + 7 * s, y + 15 * s)), color("#66727a"))
+    g.rect(x + 17 * s, y + 13 * s, 10 * s, 5 * s, color("#9a4f35"))
     g.circle(x + 18 * s, y + 15 * s, max(1, 2 * s), color("#171b20"))
     g.circle(x + 26 * s, y + 15 * s, max(1, 2 * s), color("#171b20"))
-    g.line(x + 5 * s, y + 7 * s, x + 20 * s, y + 21 * s, color("#10161b"), max(1, s))
-    g.line(x + 3 * s, y + 18 * s, x + 13 * s, y + 14 * s, color(ORANGE), max(1, 2 * s))
-    g.line(x + 13 * s, y + 14 * s, x + 21 * s, y + 21 * s, color(ORANGE), max(1, s))
-    g.rect(x + 15 * s, y + 18 * s, 6 * s, 3 * s, color("#c6cdd1"))
-    g.rect(x + 23 * s, y + 7 * s, 2 * s, 2 * s, color("#a9b2b8"))
+    g.rect(x + 20 * s, y + 3 * s, 4 * s, 9 * s, color("#48535c"))
+    g.rect(x + 21 * s, y + 2 * s, 2 * s, 10 * s, color("#9da8ae"))
+    g.rect(x + 4 * s, y + 20 * s, 8 * s, 4 * s, color("#a95e39"))
+    g.line(x + 5 * s, y + 5 * s, x + 19 * s, y + 24 * s, color("#10161b"), max(1, s))
+    g.line(x + 3 * s, y + 20 * s, x + 13 * s, y + 15 * s, color(ORANGE), max(1, 2 * s))
+    g.line(x + 13 * s, y + 15 * s, x + 23 * s, y + 25 * s, color(ORANGE), max(1, s))
+    g.rect(x + 15 * s, y + 21 * s, 6 * s, 3 * s, color("#c6cdd1"))
+    g.rect(x + 23 * s, y + 5 * s, 2 * s, 2 * s, color("#a9b2b8"))
 
 
 def processor_body(g, x, y, state):

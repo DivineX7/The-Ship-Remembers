@@ -2,7 +2,7 @@ extends Node2D
 
 const BreachRepairRigScript := preload("res://scripts/ui/breach_repair_rig.gd")
 const PopupWindowManagerScript := preload("res://scripts/ui/popup_window_manager.gd")
-const BUILD_VERSION := "0.1024"
+const BUILD_VERSION := "0.1025"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
@@ -294,9 +294,9 @@ var sound_players: Dictionary = {}
 var music_player: AudioStreamPlayer
 var music_tracks: Dictionary = {}
 var current_music_key := ""
-var music_volume_percent := 10
+var music_volume_percent := 0
 var music_last_nonzero_percent := 10
-var sfx_volume_percent := 10
+var sfx_volume_percent := 0
 var sfx_last_nonzero_percent := 10
 var oxygen_low_alarm_active := false
 var hull_critical_alarm_active := false
@@ -7988,19 +7988,19 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("Music player did not start.")
 	elif current_music_key != "peace":
 		failures.append("Standby should start peace music, not " + current_music_key + ".")
-	if music_volume_percent != 10:
-		failures.append("Music should default to 10%.")
-	if sfx_volume_percent != 10:
-		failures.append("SFX should default to 10%.")
+	if music_volume_percent != 0:
+		failures.append("Music should default to 0%.")
+	if sfx_volume_percent != 0:
+		failures.append("SFX should default to 0%.")
 	if sfx_volume_slider == null or sfx_volume_label == null or sfx_mute_button == null:
 		failures.append("SFX volume controls are missing.")
-	elif not String(sfx_volume_label.text).contains("10%"):
-		failures.append("SFX volume label does not show the 10% default.")
+	elif not String(sfx_volume_label.text).contains("0%"):
+		failures.append("SFX volume label does not show the 0% default.")
 	if not sound_players.is_empty():
-		var expected_sfx_db := linear_to_db(0.1)
+		var expected_sfx_db := -80.0
 		var first_sfx: AudioStreamPlayer = sound_players.values()[0]
 		if absf(first_sfx.volume_db - expected_sfx_db) > 0.01:
-			failures.append("SFX player volume is not set to the 10% default.")
+			failures.append("SFX player volume is not set to the 0% default.")
 	if game_mode != GAME_MODE_MENU:
 		failures.append("Game should boot into the mode selection screen.")
 	if start_overlay == null or not start_overlay.visible:

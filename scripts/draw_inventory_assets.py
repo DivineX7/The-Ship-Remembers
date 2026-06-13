@@ -91,23 +91,26 @@ def ingot(g, x, y, w=17, h=8):
 
 
 def draw_scrap(g, x, y):
-    g.rect(x + 5, y + 23, 23, 3, color("#070a0d", 190))
-    g.poly(((x + 5, y + 18), (x + 13, y + 14), (x + 16, y + 21), (x + 8, y + 24)), color("#8b5736"))
-    g.line(x + 7, y + 19, x + 14, y + 16, color("#d08948"), 1)
-    g.poly(((x + 12, y + 10), (x + 25, y + 12), (x + 22, y + 20), (x + 10, y + 18)), color("#66727a"))
-    g.line(x + 14, y + 12, x + 23, y + 13, color("#aab4ba"), 1)
-    g.line(x + 12, y + 18, x + 22, y + 20, color("#333d44"), 1)
-    g.rect(x + 18, y + 16, 10, 4, color("#9a4f35"))
+    g.rect(x + 4, y + 26, 25, 3, color("#070a0d", 190))
+    g.poly(((x + 4, y + 18), (x + 13, y + 12), (x + 18, y + 22), (x + 7, y + 28)), color("#8b5736"))
+    g.line(x + 7, y + 20, x + 15, y + 14, color("#d08948"), 1)
+    g.poly(((x + 11, y + 7), (x + 27, y + 10), (x + 23, y + 21), (x + 8, y + 17)), color("#66727a"))
+    g.line(x + 14, y + 9, x + 25, y + 11, color("#aab4ba"), 1)
+    g.line(x + 11, y + 17, x + 23, y + 21, color("#333d44"), 1)
+    g.rect(x + 18, y + 16, 10, 5, color("#9a4f35"))
     g.rect(x + 19, y + 17, 8, 2, color("#c66f3d"))
     g.circle(x + 19, y + 18, 2, color("#171b20"))
     g.circle(x + 27, y + 18, 2, color("#171b20"))
-    g.rect(x + 8, y + 12, 5, 3, color("#b57942"))
-    g.rect(x + 7, y + 11, 7, 1, color("#e1a565"))
-    g.line(x + 6, y + 10, x + 17, y + 22, color("#0f151a"), 2)
-    g.line(x + 10, y + 8, x + 23, y + 24, color("#11171c"), 1)
-    g.line(x + 4, y + 21, x + 13, y + 17, color(ORANGE), 2)
-    g.line(x + 13, y + 17, x + 21, y + 25, color(ORANGE), 1)
-    for px, py, c in ((24, 10, "#a9b2b8"), (16, 23, "#c6cdd1"), (26, 23, "#7d8790"), (9, 22, "#d08045")):
+    g.rect(x + 8, y + 10, 6, 4, color("#b57942"))
+    g.rect(x + 7, y + 9, 8, 1, color("#e1a565"))
+    g.rect(x + 21, y + 5, 4, 9, color("#48535c"))
+    g.rect(x + 22, y + 4, 2, 10, color("#9da8ae"))
+    g.rect(x + 5, y + 23, 8, 4, color("#a95e39"))
+    g.line(x + 5, y + 7, x + 18, y + 24, color("#0f151a"), 2)
+    g.line(x + 10, y + 5, x + 24, y + 27, color("#11171c"), 1)
+    g.line(x + 4, y + 23, x + 13, y + 18, color(ORANGE), 2)
+    g.line(x + 13, y + 18, x + 23, y + 28, color(ORANGE), 1)
+    for px, py, c in ((25, 7, "#a9b2b8"), (16, 26, "#c6cdd1"), (27, 25, "#7d8790"), (9, 25, "#d08045")):
         g.rect(x + px, y + py, 2, 2, color(c))
 
 
