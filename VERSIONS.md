@@ -2,6 +2,17 @@
 
 Diese Datei ist die zentrale Aenderungshistorie fuer Build-Versionen. Neue Eintraege kommen oben dazu.
 
+## `0.1017` - Inventory Drag Preview
+
+Commit: noch nicht erstellt
+Datum: `2026-06-13`
+
+- Inventory-Items zeigen beim Halten mit Linksklick jetzt eine halbtransparente Vorschau direkt an der Maus.
+- Die Vorschau nutzt dieselbe Slot-/Icon-/Stack-Zahl-Darstellung wie das Character Inventory.
+- Drag-and-drop in Maschineninventare wie den `Scrap Processor` bleibt unveraendert, ist aber visuell klarer.
+- Smoke-Test prueft, dass die Drag-Vorschau beim Ziehen von `Scrap` sichtbar wird und nach dem Drop verschwindet.
+- Godot-Build-Version auf `0.1017`.
+
 ## `0.1016` - Recycler Uses Inventory Slots
 
 Commit: noch nicht erstellt

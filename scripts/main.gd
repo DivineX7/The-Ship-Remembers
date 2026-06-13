@@ -1,6 +1,6 @@
 extends Node2D
 
-const BUILD_VERSION := "0.1016"
+const BUILD_VERSION := "0.1017"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
@@ -421,6 +421,10 @@ var inventory_device_slots: Dictionary = {}
 var inventory_device_labels: Dictionary = {}
 var inventory_device_icons: Dictionary = {}
 var inventory_device_backgrounds: Dictionary = {}
+var inventory_drag_preview: Control
+var inventory_drag_preview_background: TextureRect
+var inventory_drag_preview_icon: TextureRect
+var inventory_drag_preview_amount_label: Label
 var room_world_labels: Array = []
 var system_world_labels: Dictionary = {}
 var crew_world_labels: Array = []
@@ -535,6 +539,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	update_inventory_drag_preview()
 	if game_mode == GAME_MODE_MENU:
 		update_music_state()
 		update_hud()
@@ -1177,6 +1182,7 @@ func inventory_transfer_stack(source: Dictionary, target: Dictionary) -> bool:
 		return false
 	inventory_selected_slot = -1
 	inventory_drag_payload.clear()
+	hide_inventory_drag_preview()
 	update_resource_menus()
 	return true
 
@@ -2715,6 +2721,7 @@ func build_hud() -> void:
 	build_scrap_processor_menu()
 	build_crafting_table_menu()
 	build_inventory_menu()
+	build_inventory_drag_preview()
 	build_pause_overlay()
 	build_start_overlay()
 	connect_button_sounds(hud_layer)
@@ -3254,6 +3261,43 @@ func build_inventory_menu() -> void:
 
 	update_inventory_menu_layout()
 	update_inventory_menu_ui()
+
+
+func build_inventory_drag_preview() -> void:
+	inventory_drag_preview = Control.new()
+	inventory_drag_preview.visible = false
+	inventory_drag_preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inventory_drag_preview.custom_minimum_size = Vector2(58, 58)
+	inventory_drag_preview.size = Vector2(58, 58)
+	inventory_drag_preview.z_index = 100
+	inventory_drag_preview.modulate = Color(1.0, 1.0, 1.0, 0.58)
+	hud_layer.add_child(inventory_drag_preview)
+
+	inventory_drag_preview_background = TextureRect.new()
+	inventory_drag_preview_background.texture = make_inventory_ui_texture(INVENTORY_UI_FRAME_SELECTED)
+	inventory_drag_preview_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inventory_drag_preview_background.stretch_mode = TextureRect.STRETCH_SCALE
+	inventory_drag_preview_background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	inventory_drag_preview.add_child(inventory_drag_preview_background)
+
+	inventory_drag_preview_icon = TextureRect.new()
+	inventory_drag_preview_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inventory_drag_preview_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	inventory_drag_preview_icon.position = Vector2(13, 6)
+	inventory_drag_preview_icon.size = Vector2(32, 32)
+	inventory_drag_preview.add_child(inventory_drag_preview_icon)
+
+	inventory_drag_preview_amount_label = Label.new()
+	inventory_drag_preview_amount_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inventory_drag_preview_amount_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	inventory_drag_preview_amount_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	inventory_drag_preview_amount_label.position = Vector2(4, 36)
+	inventory_drag_preview_amount_label.size = Vector2(50, 18)
+	inventory_drag_preview_amount_label.add_theme_font_size_override("font_size", 13)
+	inventory_drag_preview_amount_label.add_theme_color_override("font_color", Color8(244, 248, 255))
+	inventory_drag_preview_amount_label.add_theme_color_override("font_outline_color", Color8(4, 6, 10))
+	inventory_drag_preview_amount_label.add_theme_constant_override("outline_size", 3)
+	inventory_drag_preview.add_child(inventory_drag_preview_amount_label)
 
 
 func make_button_style(bg_color: Color, border_color: Color) -> StyleBoxFlat:
@@ -5944,10 +5988,42 @@ func close_inventory_menu() -> bool:
 		return false
 	inventory_menu.visible = false
 	inventory_selected_slot = -1
+	inventory_drag_payload.clear()
+	hide_inventory_drag_preview()
 	update_inventory_menu_ui()
 	play_sound("inventory_close")
 	queue_redraw()
 	return true
+
+
+func hide_inventory_drag_preview() -> void:
+	if inventory_drag_preview:
+		inventory_drag_preview.visible = false
+
+
+func update_inventory_drag_preview() -> void:
+	if inventory_drag_preview == null:
+		return
+	if inventory_drag_payload.is_empty():
+		hide_inventory_drag_preview()
+		return
+	var source_item := inventory_get_source_item(inventory_drag_payload)
+	if source_item.is_empty():
+		inventory_drag_payload.clear()
+		hide_inventory_drag_preview()
+		return
+	var item_id := String(source_item.get("item_id", ""))
+	var amount: int = max(0, int(source_item.get("amount", 0)))
+	inventory_drag_preview.visible = true
+	inventory_drag_preview.size = Vector2(58, 58)
+	inventory_drag_preview.position = get_viewport().get_mouse_position() - Vector2(29, 29)
+	inventory_drag_preview.move_to_front()
+	if inventory_drag_preview_background:
+		inventory_drag_preview_background.texture = make_inventory_ui_texture(INVENTORY_UI_FRAME_SELECTED)
+	if inventory_drag_preview_icon:
+		inventory_drag_preview_icon.texture = get_item_icon(item_id)
+	if inventory_drag_preview_amount_label:
+		inventory_drag_preview_amount_label.text = str(amount) if amount > 1 else ""
 
 
 func clear_inventory_selection() -> void:
@@ -5991,11 +6067,13 @@ func start_inventory_drag(source: Dictionary) -> void:
 	var source_item := inventory_get_source_item(source)
 	if source_item.is_empty():
 		inventory_drag_payload.clear()
+		hide_inventory_drag_preview()
 		return
 	inventory_drag_payload = source.duplicate(true)
 	if String(source.get("type", "")) == "character":
 		inventory_selected_slot = int(source.get("index", -1))
 	play_sound("inventory_slot_select")
+	update_inventory_drag_preview()
 	update_inventory_menu_ui()
 
 
@@ -6008,9 +6086,11 @@ func complete_inventory_drag(global_pos: Vector2) -> void:
 			target = {"type": "character_auto"}
 		else:
 			inventory_drag_payload.clear()
+			hide_inventory_drag_preview()
 			return
 	inventory_transfer_stack(inventory_drag_payload, target)
 	inventory_drag_payload.clear()
+	hide_inventory_drag_preview()
 	update_inventory_menu_ui()
 
 
@@ -7591,8 +7671,18 @@ func run_smoke_checks() -> Dictionary:
 	inventory_test_actor = crew[active_crew].duplicate(true)
 	inventory_test_actor["inventory"] = inventory_create_starting()
 	crew[active_crew] = inventory_test_actor
-	if not inventory_transfer_stack({"type": "character", "index": 0}, {"type": DEVICE_SCRAP_PROCESSOR_INPUT, "item_id": "scrap"}):
+	var scrap_drag_source := {"type": "character", "index": 0}
+	start_inventory_drag(scrap_drag_source)
+	if inventory_drag_preview == null or not inventory_drag_preview.visible:
+		failures.append("Inventory drag preview did not appear while holding Scrap.")
+	elif inventory_drag_preview.modulate.a >= 0.8:
+		failures.append("Inventory drag preview should be semi-transparent.")
+	if inventory_drag_preview_amount_label == null or inventory_drag_preview_amount_label.text != "3":
+		failures.append("Inventory drag preview does not show the dragged Scrap stack amount.")
+	if not inventory_transfer_stack(scrap_drag_source, {"type": DEVICE_SCRAP_PROCESSOR_INPUT, "item_id": "scrap"}):
 		failures.append("Inventory drag transfer did not move Scrap into the Recycler.")
+	if inventory_drag_preview != null and inventory_drag_preview.visible:
+		failures.append("Inventory drag preview did not hide after dropping Scrap.")
 	if inventory_count_item("scrap") != 0 or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") != 3:
 		failures.append("Recycler did not receive the starting Scrap stack from inventory.")
 	device_storage_set(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal", FIRE_INSULATION_METAL_COST)

@@ -217,6 +217,7 @@ Das Basic Inventory ist in zwei Ebenen getrennt:
 - Device Slots: Maschinen wie `Scrap Processor` und `Crafting Table` haben einfache Eingabe-/Ausgabe-Slots.
 - Der `Scrap Processor` zeigt sein eigenes kleines Inventar direkt im Processor-Popup. Es hat genau `2` Slots: `Input Scrap` und `Output Metal`.
 - Maschineninventare nutzen denselben Slot-Stil wie das Character Inventory, nur mit weniger Slots.
+- Beim Ziehen eines Items mit gedrueckter linker Maustaste folgt eine halbtransparente Item-Vorschau dem Mauszeiger.
 
 Das Inventory wird mit `Tab` geöffnet und pausiert das Spiel nicht. Der erste Charakter startet mit `3 Scrap` im Character Inventory.
 
