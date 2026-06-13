@@ -2,9 +2,10 @@
 
 Diese Datei ist die zentrale Aenderungshistorie fuer Build-Versionen. Neue Eintraege kommen oben dazu.
 
-## Unreleased / naechste Version `0.1012`
+## `0.1012` - Inventory Device Transfer and Audio
 
-Aktueller Arbeitsstand nach `0.1011`, noch nicht als Build-Version gesetzt:
+Commit: noch nicht erstellt
+Datum: `2026-06-13`
 
 - Basic-Audio fuer Inventory, Ship Storage, Scrap Processor und Crafting Table erzeugt.
 - Neue kurze SFX unter `assets/audio/sfx/` abgelegt, inklusive loopbarem `scrap_processor_loop.ogg`.
@@ -12,6 +13,12 @@ Aktueller Arbeitsstand nach `0.1011`, noch nicht als Build-Version gesetzt:
 - OGG-SFX-Support und Loop-Steuerung fuer den Scrap-Processor-Loop ergaenzt.
 - Audio-Hooks fuer Inventory Open/Close, Slot-Auswahl, ungueltige Inventory-Aktionen, Item-Pickup, sichtbare Ship-Storage-Aenderungen, Scrap-Processor Start/Done/Loop und Crafting-Erfolg angebunden.
 - Smoke-Test um Basic-Audio-Datei-, Import- und Loop-Pruefungen erweitert.
+- Build startet mit `3 Scrap` im Character Inventory.
+- Eingeschraenkter Drag-and-drop-Flow im Tab-Inventory fuer Character Inventory, Ship Storage und einfache Device-Slots.
+- `Scrap Processor` nutzt jetzt eigenen Input-Slot fuer Scrap und Output-Slot fuer verarbeitetes Metal.
+- `Crafting Table` nutzt jetzt eigenen Metal-Input-Slot fuer `Fire-Retardant Insulation`.
+- Smoke-Test um Start-Scrap, Device-Transfers, Recycler-Verarbeitung und Crafting aus Device-Slots erweitert.
+- Godot-Build-Version auf `0.1012`.
 
 ## `0.1011` - Basic Inventory and Ship Storage
 

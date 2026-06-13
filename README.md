@@ -2,7 +2,7 @@
 
 Technische Projektdokumentation fuer den Godot-Prototyp.
 
-- Aktuelle Build-Version: `0.1011`
+- Aktuelle Build-Version: `0.1012`
 - Godot: `4.6.x`
 - Multiplayer-Protokoll: `2`
 - WebSocket-Server: `server` Paketversion `0.1.0`

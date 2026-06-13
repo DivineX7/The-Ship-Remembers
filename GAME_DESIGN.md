@@ -199,11 +199,20 @@ Der Crafting Table soll anfangs nur wenige Upgrades enthalten. Er ist kein groß
 Das Basic Inventory ist in zwei Ebenen getrennt:
 
 - Character Inventory: Jeder lokale Charakter hat `12` persönliche Slots für Items wie `Scrap` oder `Metal`.
-- Ship Storage: Schiffweite Ressourcen wie `Scrap` und `Metal`, die von Maschinen genutzt werden.
+- Ship Storage: Schiffweite Ressourcen wie `Scrap` und `Metal`, getrennt vom Character Inventory.
+- Device Slots: Maschinen wie `Scrap Processor` und `Crafting Table` haben einfache Eingabe-/Ausgabe-Slots.
 
-Das Inventory wird mit `Tab` geöffnet und pausiert das Spiel nicht. In der ersten Version können belegte Character-Slots nur ausgewählt werden. Drag-and-drop, Item-Dropping, Item-Benutzung und Multiplayer-Sync sind bewusst noch nicht Teil dieses Systems.
+Das Inventory wird mit `Tab` geöffnet und pausiert das Spiel nicht. Der erste Charakter startet mit `3 Scrap` im Character Inventory.
 
-Scrap Processor und Crafting Table verwenden Ship Storage. Dadurch bleiben Maschinenressourcen vom persönlichen Character Inventory getrennt, ohne bereits ein komplexes Container- oder Transfer-System einzuführen.
+Erste Interaktion:
+
+- `Scrap` kann aus dem Character Inventory per Drag-and-drop in den `Scrap Processor` gelegt werden.
+- Im `Scrap Processor`-Popup wird per Linksklick ein Scrap zu Metal verarbeitet.
+- Das fertige `Metal` liegt im Output des `Scrap Processor`.
+- `Metal` kann per Drag-and-drop in den `Crafting Table` gelegt werden.
+- Der `Crafting Table` nutzt sein geladenes Metal, um `Fire-Retardant Insulation` zu bauen.
+
+Item-Dropping in die Welt, Item-Benutzung, Drag-and-drop zwischen komplexen Containern und Multiplayer-Sync sind bewusst noch nicht Teil dieses Systems.
 
 ## Crew
 

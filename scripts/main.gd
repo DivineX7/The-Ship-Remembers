@@ -1,6 +1,6 @@
 extends Node2D
 
-const BUILD_VERSION := "0.1011"
+const BUILD_VERSION := "0.1012"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
@@ -22,6 +22,9 @@ const INVENTORY_UI_COLUMNS := 8
 const INVENTORY_UI_FRAME_EMPTY := 0
 const INVENTORY_UI_FRAME_SELECTED := 1
 const INVENTORY_UI_FRAME_STORAGE := 2
+const DEVICE_SCRAP_PROCESSOR_INPUT := "scrap_processor_input"
+const DEVICE_SCRAP_PROCESSOR_OUTPUT := "scrap_processor_output"
+const DEVICE_CRAFTING_TABLE_INPUT := "crafting_table_input"
 const BREACH_SEVERITIES := ["crack", "hole", "rupture"]
 const BREACH_POPUP_SIZE := Vector2(520, 244)
 const HULL_BREACH_ALERT_DURATION := 2.6
@@ -275,7 +278,11 @@ var reactor_boost_bonus := 0
 var pilot_evasive_active := false
 var item_definitions: Dictionary = {}
 var ship_storage: Dictionary = {"scrap": 0, "metal": 0}
+var scrap_processor_input: Dictionary = {"scrap": 0}
+var scrap_processor_output: Dictionary = {"metal": 0}
+var crafting_table_input: Dictionary = {"metal": 0}
 var inventory_selected_slot := -1
+var inventory_drag_payload: Dictionary = {}
 var scrap_processing_active := false
 var scrap_processing_progress := 0.0
 var scrap_processing_duration := 6.0
@@ -406,6 +413,10 @@ var inventory_slot_amount_labels: Array[Label] = []
 var inventory_storage_slots: Dictionary = {}
 var inventory_storage_labels: Dictionary = {}
 var inventory_storage_icons: Dictionary = {}
+var inventory_device_slots: Dictionary = {}
+var inventory_device_labels: Dictionary = {}
+var inventory_device_icons: Dictionary = {}
+var inventory_device_backgrounds: Dictionary = {}
 var room_world_labels: Array = []
 var system_world_labels: Dictionary = {}
 var crew_world_labels: Array = []
@@ -548,6 +559,16 @@ func _process(delta: float) -> void:
 	update_remote_player_motion(delta)
 	refresh_hud(delta)
 	queue_redraw()
+
+
+func _input(event: InputEvent) -> void:
+	if inventory_drag_payload.is_empty():
+		return
+	if event is InputEventMouseButton:
+		var mouse_event := event as InputEventMouseButton
+		if not mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_LEFT:
+			complete_inventory_drag(get_viewport().get_mouse_position())
+			get_viewport().set_input_as_handled()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -777,6 +798,12 @@ func inventory_create_empty() -> Array:
 	return result
 
 
+func inventory_create_starting() -> Array:
+	var result: Array = inventory_create_empty()
+	result[0] = {"item_id": "scrap", "amount": 3}
+	return result
+
+
 func ensure_crew_inventory(index: int) -> Array:
 	if index < 0 or index >= crew.size():
 		return inventory_create_empty()
@@ -906,6 +933,59 @@ func inventory_remove_item(item_id: String, amount: int) -> bool:
 	return remaining <= 0
 
 
+func inventory_add_to_slot(slot_index: int, item_id: String, amount: int) -> bool:
+	if not is_valid_item(item_id) or amount <= 0:
+		play_sound("inventory_invalid")
+		return false
+	var inventory: Array = get_active_inventory()
+	if slot_index < 0 or slot_index >= inventory.size():
+		play_sound("inventory_invalid")
+		return false
+	var definition: Dictionary = get_item_definition(item_id)
+	var max_stack: int = max(1, int(definition.get("max_stack", 1)))
+	var slot: Dictionary = inventory[slot_index]
+	var slot_item := String(slot.get("item_id", ""))
+	var slot_amount: int = max(0, int(slot.get("amount", 0)))
+	if slot_item != "" and slot_item != String(item_id):
+		play_sound("inventory_invalid")
+		return false
+	if slot_amount + amount > max_stack:
+		play_sound("inventory_invalid")
+		return false
+	inventory[slot_index] = {"item_id": String(item_id), "amount": slot_amount + amount}
+	var member: Dictionary = crew[active_crew]
+	member["inventory"] = inventory
+	crew[active_crew] = member
+	update_inventory_menu_ui()
+	play_sound("item_pickup")
+	return true
+
+
+func inventory_remove_from_slot(slot_index: int, amount: int) -> bool:
+	var inventory: Array = get_active_inventory()
+	if slot_index < 0 or slot_index >= inventory.size() or amount <= 0:
+		play_sound("inventory_invalid")
+		return false
+	var slot: Dictionary = inventory[slot_index]
+	var slot_amount: int = max(0, int(slot.get("amount", 0)))
+	if slot_amount < amount:
+		play_sound("inventory_invalid")
+		return false
+	slot_amount -= amount
+	if slot_amount <= 0:
+		inventory[slot_index] = {"item_id": "", "amount": 0}
+	else:
+		slot["amount"] = slot_amount
+		inventory[slot_index] = slot
+	var member: Dictionary = crew[active_crew]
+	member["inventory"] = inventory
+	crew[active_crew] = member
+	if inventory_selected_slot == slot_index and slot_amount <= 0:
+		inventory_selected_slot = -1
+	update_inventory_menu_ui()
+	return true
+
+
 func ship_storage_count(item_id: String) -> int:
 	if not is_valid_item(item_id):
 		return 0
@@ -929,6 +1009,147 @@ func ship_storage_remove(item_id: String, amount: int) -> bool:
 	ship_storage[String(item_id)] = ship_storage_count(item_id) - amount
 	update_resource_menus()
 	play_ship_storage_update_sound()
+	return true
+
+
+func device_storage_count(device_key: String, item_id: String) -> int:
+	if not is_valid_item(item_id):
+		return 0
+	match device_key:
+		DEVICE_SCRAP_PROCESSOR_INPUT:
+			return max(0, int(scrap_processor_input.get(String(item_id), 0)))
+		DEVICE_SCRAP_PROCESSOR_OUTPUT:
+			return max(0, int(scrap_processor_output.get(String(item_id), 0)))
+		DEVICE_CRAFTING_TABLE_INPUT:
+			return max(0, int(crafting_table_input.get(String(item_id), 0)))
+	return 0
+
+
+func device_storage_accepts(device_key: String, item_id: String) -> bool:
+	match device_key:
+		DEVICE_SCRAP_PROCESSOR_INPUT:
+			return String(item_id) == "scrap"
+		DEVICE_CRAFTING_TABLE_INPUT:
+			return String(item_id) == "metal"
+		DEVICE_SCRAP_PROCESSOR_OUTPUT:
+			return false
+	return false
+
+
+func device_storage_set(device_key: String, item_id: String, amount: int) -> bool:
+	if not is_valid_item(item_id):
+		return false
+	var safe_amount: int = max(0, amount)
+	match device_key:
+		DEVICE_SCRAP_PROCESSOR_INPUT:
+			scrap_processor_input[String(item_id)] = safe_amount
+		DEVICE_SCRAP_PROCESSOR_OUTPUT:
+			scrap_processor_output[String(item_id)] = safe_amount
+		DEVICE_CRAFTING_TABLE_INPUT:
+			crafting_table_input[String(item_id)] = safe_amount
+		_:
+			return false
+	update_resource_menus()
+	play_ship_storage_update_sound()
+	return true
+
+
+func device_storage_add(device_key: String, item_id: String, amount: int) -> bool:
+	if amount <= 0 or not is_valid_item(item_id):
+		return false
+	if not device_storage_accepts(device_key, item_id) and device_key != DEVICE_SCRAP_PROCESSOR_OUTPUT:
+		play_sound("inventory_invalid")
+		return false
+	return device_storage_set(device_key, item_id, device_storage_count(device_key, item_id) + amount)
+
+
+func device_storage_remove(device_key: String, item_id: String, amount: int) -> bool:
+	if amount <= 0 or not is_valid_item(item_id):
+		return false
+	if device_storage_count(device_key, item_id) < amount:
+		play_sound("inventory_invalid")
+		return false
+	return device_storage_set(device_key, item_id, device_storage_count(device_key, item_id) - amount)
+
+
+func inventory_get_source_item(source: Dictionary) -> Dictionary:
+	var source_type := String(source.get("type", ""))
+	match source_type:
+		"character":
+			var slot_index := int(source.get("index", -1))
+			var inventory: Array = get_active_inventory()
+			if slot_index < 0 or slot_index >= inventory.size():
+				return {}
+			var slot: Dictionary = inventory[slot_index]
+			var item_id := String(slot.get("item_id", ""))
+			var amount: int = max(0, int(slot.get("amount", 0)))
+			if not is_valid_item(item_id) or amount <= 0:
+				return {}
+			return {"item_id": item_id, "amount": amount}
+		"ship_storage":
+			var storage_item_id := String(source.get("item_id", ""))
+			var storage_amount: int = ship_storage_count(storage_item_id)
+			if storage_amount <= 0:
+				return {}
+			return {"item_id": storage_item_id, "amount": storage_amount}
+		DEVICE_SCRAP_PROCESSOR_INPUT, DEVICE_SCRAP_PROCESSOR_OUTPUT, DEVICE_CRAFTING_TABLE_INPUT:
+			var device_item_id := String(source.get("item_id", ""))
+			var device_amount: int = device_storage_count(source_type, device_item_id)
+			if device_amount <= 0:
+				return {}
+			return {"item_id": device_item_id, "amount": device_amount}
+	return {}
+
+
+func inventory_remove_from_source(source: Dictionary, item_id: String, amount: int) -> bool:
+	var source_type := String(source.get("type", ""))
+	match source_type:
+		"character":
+			return inventory_remove_from_slot(int(source.get("index", -1)), amount)
+		"ship_storage":
+			return ship_storage_remove(item_id, amount)
+		DEVICE_SCRAP_PROCESSOR_INPUT, DEVICE_SCRAP_PROCESSOR_OUTPUT, DEVICE_CRAFTING_TABLE_INPUT:
+			return device_storage_remove(source_type, item_id, amount)
+	return false
+
+
+func inventory_add_to_target(target: Dictionary, item_id: String, amount: int) -> bool:
+	var target_type := String(target.get("type", ""))
+	match target_type:
+		"character":
+			return inventory_add_to_slot(int(target.get("index", -1)), item_id, amount)
+		"ship_storage":
+			if String(target.get("item_id", "")) != String(item_id):
+				play_sound("inventory_invalid")
+				return false
+			return ship_storage_add(item_id, amount)
+		DEVICE_SCRAP_PROCESSOR_INPUT, DEVICE_CRAFTING_TABLE_INPUT:
+			return device_storage_add(target_type, item_id, amount)
+	return false
+
+
+func inventory_transfer_stack(source: Dictionary, target: Dictionary) -> bool:
+	if source.is_empty() or target.is_empty():
+		play_sound("inventory_invalid")
+		return false
+	if String(source.get("type", "")) == String(target.get("type", "")) and int(source.get("index", -1)) == int(target.get("index", -1)) and String(source.get("item_id", "")) == String(target.get("item_id", "")):
+		return false
+	var source_item := inventory_get_source_item(source)
+	if source_item.is_empty():
+		play_sound("inventory_invalid")
+		return false
+	var item_id := String(source_item.get("item_id", ""))
+	var amount: int = max(0, int(source_item.get("amount", 0)))
+	if amount <= 0:
+		play_sound("inventory_invalid")
+		return false
+	if not inventory_add_to_target(target, item_id, amount):
+		return false
+	if not inventory_remove_from_source(source, item_id, amount):
+		return false
+	inventory_selected_slot = -1
+	inventory_drag_payload.clear()
+	update_resource_menus()
 	return true
 
 
@@ -1057,7 +1278,7 @@ func make_crew_member_from_character(character_id: String, pos: Vector2) -> Dict
 		"down": false,
 		"moving": false,
 		"facing": Vector2.DOWN,
-		"inventory": inventory_create_empty()
+		"inventory": inventory_create_starting()
 	}
 
 
@@ -2727,7 +2948,7 @@ func build_inventory_menu() -> void:
 	inventory_menu = PanelContainer.new()
 	inventory_menu.visible = false
 	inventory_menu.mouse_filter = Control.MOUSE_FILTER_STOP
-	inventory_menu.custom_minimum_size = Vector2(500, 420)
+	inventory_menu.custom_minimum_size = Vector2(540, 520)
 	inventory_menu.gui_input.connect(_on_inventory_menu_gui_input)
 	hud_layer.add_child(inventory_menu)
 
@@ -2784,6 +3005,7 @@ func build_inventory_menu() -> void:
 		button.focus_mode = Control.FOCUS_NONE
 		button.custom_minimum_size = Vector2(58, 58)
 		button.pressed.connect(_on_inventory_slot_pressed.bind(slot_index))
+		button.gui_input.connect(_on_inventory_source_gui_input.bind({"type": "character", "index": slot_index}))
 		inventory_grid.add_child(button)
 		inventory_slot_buttons.append(button)
 
@@ -2831,7 +3053,9 @@ func build_inventory_menu() -> void:
 	inventory_storage_icons.clear()
 	for item_id in ["scrap", "metal"]:
 		var storage_slot := Control.new()
+		storage_slot.mouse_filter = Control.MOUSE_FILTER_STOP
 		storage_slot.custom_minimum_size = Vector2(150, 54)
+		storage_slot.gui_input.connect(_on_inventory_source_gui_input.bind({"type": "ship_storage", "item_id": item_id}))
 		storage_row.add_child(storage_slot)
 		inventory_storage_slots[item_id] = storage_slot
 
@@ -2861,6 +3085,64 @@ func build_inventory_menu() -> void:
 		storage_text.add_theme_font_size_override("font_size", 15)
 		storage_slot.add_child(storage_text)
 		inventory_storage_labels[item_id] = storage_text
+
+	var devices_label := Label.new()
+	devices_label.text = "Devices"
+	devices_label.add_theme_color_override("font_color", Color8(178, 196, 210))
+	root.add_child(devices_label)
+
+	var devices_row := HBoxContainer.new()
+	devices_row.add_theme_constant_override("separation", 10)
+	devices_row.gui_input.connect(_on_inventory_menu_gui_input)
+	root.add_child(devices_row)
+
+	inventory_device_slots.clear()
+	inventory_device_labels.clear()
+	inventory_device_icons.clear()
+	inventory_device_backgrounds.clear()
+	var device_configs := [
+		{"key": DEVICE_SCRAP_PROCESSOR_INPUT, "label": "Recycler Scrap", "item_id": "scrap"},
+		{"key": DEVICE_SCRAP_PROCESSOR_OUTPUT, "label": "Recycler Metal", "item_id": "metal"},
+		{"key": DEVICE_CRAFTING_TABLE_INPUT, "label": "Upgrade Metal", "item_id": "metal"}
+	]
+	for config in device_configs:
+		var device_key := String(config["key"])
+		var device_item_id := String(config["item_id"])
+		var device_slot := Control.new()
+		device_slot.mouse_filter = Control.MOUSE_FILTER_STOP
+		device_slot.custom_minimum_size = Vector2(156, 60)
+		device_slot.gui_input.connect(_on_inventory_source_gui_input.bind({"type": device_key, "item_id": device_item_id}))
+		devices_row.add_child(device_slot)
+		inventory_device_slots[device_key] = device_slot
+
+		var device_background := TextureRect.new()
+		device_background.texture = make_inventory_ui_texture(INVENTORY_UI_FRAME_STORAGE)
+		device_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		device_background.stretch_mode = TextureRect.STRETCH_SCALE
+		device_background.position = Vector2(0, 10)
+		device_background.size = Vector2(40, 40)
+		device_slot.add_child(device_background)
+		inventory_device_backgrounds[device_key] = device_background
+
+		var device_icon := TextureRect.new()
+		device_icon.texture = get_item_icon(device_item_id)
+		device_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		device_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		device_icon.position = Vector2(4, 14)
+		device_icon.size = Vector2(32, 32)
+		device_slot.add_child(device_icon)
+		inventory_device_icons[device_key] = device_icon
+
+		var device_text := Label.new()
+		device_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		device_text.position = Vector2(48, 7)
+		device_text.size = Vector2(102, 46)
+		device_text.clip_text = true
+		device_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		device_text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		device_text.add_theme_font_size_override("font_size", 13)
+		device_slot.add_child(device_text)
+		inventory_device_labels[device_key] = device_text
 
 	update_inventory_menu_layout()
 	update_inventory_menu_ui()
@@ -5136,7 +5418,7 @@ func update_inventory_menu_layout() -> void:
 		return
 	var view_rect := get_play_view_rect()
 	var viewport_size := get_viewport_rect().size
-	var panel_size := Vector2(min(520.0, max(330.0, view_rect.size.x - 32.0)), min(430.0, max(360.0, viewport_size.y - 32.0)))
+	var panel_size := Vector2(min(560.0, max(330.0, view_rect.size.x - 32.0)), min(540.0, max(400.0, viewport_size.y - 32.0)))
 	inventory_menu.custom_minimum_size = panel_size
 	inventory_menu.size = panel_size
 	inventory_menu.position = Vector2(
@@ -5344,7 +5626,7 @@ func update_scrap_processor_menu_ui() -> void:
 		return
 	var progress_ratio := clampf(scrap_processing_progress / maxf(0.1, scrap_processing_duration), 0.0, 1.0)
 	if scrap_processor_resource_label:
-		scrap_processor_resource_label.text = "Scrap available %d | Metal available %d" % [ship_storage_count("scrap"), ship_storage_count("metal")]
+		scrap_processor_resource_label.text = "Input Scrap %d | Output Metal %d" % [device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap"), device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal")]
 	if scrap_processor_status_label:
 		if scrap_processing_active:
 			scrap_processor_status_label.text = "Processing 1 Scrap - %d%%" % int(round(progress_ratio * 100.0))
@@ -5355,7 +5637,7 @@ func update_scrap_processor_menu_ui() -> void:
 	if scrap_processor_bonus_label:
 		scrap_processor_bonus_label.text = "Quartermaster bonus active" if is_quartermaster_scrap_bonus_active() else ""
 	if scrap_processor_button:
-		scrap_processor_button.disabled = not scrap_processor_menu_is_open() or scrap_processing_active or ship_storage_count("scrap") <= 0 or not can_use_scrap_processor_menu()
+		scrap_processor_button.disabled = not scrap_processor_menu_is_open() or scrap_processing_active or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") <= 0 or not can_use_scrap_processor_menu()
 		scrap_processor_button.text = "Processing..." if scrap_processing_active else "Process Scrap"
 
 
@@ -5367,13 +5649,13 @@ func start_scrap_processing() -> void:
 		play_sound("error_buzz")
 		add_log("Scrap Processor is already running.")
 		return
-	if ship_storage_count("scrap") <= 0:
+	if device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") <= 0:
 		play_sound("error_buzz")
-		add_log("No scrap available.")
+		add_log("Load scrap into the Scrap Processor first.")
 		return
-	if not ship_storage_remove("scrap", 1):
+	if not device_storage_remove(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap", 1):
 		play_sound("error_buzz")
-		add_log("No scrap available.")
+		add_log("Load scrap into the Scrap Processor first.")
 		return
 	scrap_processing_progress = 0.0
 	scrap_processing_active = true
@@ -5392,7 +5674,7 @@ func update_scrap_processing(delta: float) -> void:
 		update_scrap_processor_menu_ui()
 		return
 	stop_sound("scrap_processor_loop")
-	ship_storage_add("metal", 1)
+	device_storage_add(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal", 1)
 	scrap_processing_active = false
 	scrap_processing_progress = 0.0
 	play_sound("scrap_processor_done")
@@ -5452,7 +5734,7 @@ func update_crafting_table_menu_ui() -> void:
 	if crafting_table_menu == null:
 		return
 	if crafting_table_resource_label:
-		crafting_table_resource_label.text = "Metal available %d" % ship_storage_count("metal")
+		crafting_table_resource_label.text = "Loaded Metal %d" % device_storage_count(DEVICE_CRAFTING_TABLE_INPUT, "metal")
 	if crafting_table_recipe_label:
 		crafting_table_recipe_label.text = "Fire-Retardant Insulation - Cost %d Metal" % FIRE_INSULATION_METAL_COST
 	if crafting_table_status_label:
@@ -5460,7 +5742,7 @@ func update_crafting_table_menu_ui() -> void:
 	if crafting_table_effect_label:
 		crafting_table_effect_label.text = "Effect: Fire chance from hits/system damage -50%"
 	if crafting_table_button:
-		crafting_table_button.disabled = not crafting_table_menu_is_open() or fire_insulation_built or ship_storage_count("metal") < FIRE_INSULATION_METAL_COST or not can_use_crafting_table_menu()
+		crafting_table_button.disabled = not crafting_table_menu_is_open() or fire_insulation_built or device_storage_count(DEVICE_CRAFTING_TABLE_INPUT, "metal") < FIRE_INSULATION_METAL_COST or not can_use_crafting_table_menu()
 		crafting_table_button.text = "Built" if fire_insulation_built else "Craft Fire-Retardant Insulation"
 
 
@@ -5473,14 +5755,14 @@ func craft_fire_insulation() -> void:
 		add_log("Fire-Retardant Insulation already built.")
 		update_crafting_table_menu_ui()
 		return
-	if ship_storage_count("metal") < FIRE_INSULATION_METAL_COST:
+	if device_storage_count(DEVICE_CRAFTING_TABLE_INPUT, "metal") < FIRE_INSULATION_METAL_COST:
 		play_sound("error_buzz")
-		add_log("Not enough metal.")
+		add_log("Load metal into the Crafting Table first.")
 		update_crafting_table_menu_ui()
 		return
-	if not ship_storage_remove("metal", FIRE_INSULATION_METAL_COST):
+	if not device_storage_remove(DEVICE_CRAFTING_TABLE_INPUT, "metal", FIRE_INSULATION_METAL_COST):
 		play_sound("error_buzz")
-		add_log("Not enough metal.")
+		add_log("Load metal into the Crafting Table first.")
 		update_crafting_table_menu_ui()
 		return
 	fire_insulation_built = true
@@ -5555,11 +5837,88 @@ func _on_inventory_slot_pressed(slot_index: int) -> void:
 	update_inventory_menu_ui()
 
 
+func _on_inventory_source_gui_input(event: InputEvent, source: Dictionary) -> void:
+	if not inventory_menu_is_open():
+		return
+	if not (event is InputEventMouseButton):
+		return
+	var mouse_event := event as InputEventMouseButton
+	if mouse_event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if mouse_event.pressed:
+		start_inventory_drag(source)
+	else:
+		complete_inventory_drag(get_viewport().get_mouse_position())
+
+
+func start_inventory_drag(source: Dictionary) -> void:
+	var source_item := inventory_get_source_item(source)
+	if source_item.is_empty():
+		inventory_drag_payload.clear()
+		return
+	inventory_drag_payload = source.duplicate(true)
+	if String(source.get("type", "")) == "character":
+		inventory_selected_slot = int(source.get("index", -1))
+	play_sound("inventory_slot_select")
+	update_inventory_menu_ui()
+
+
+func complete_inventory_drag(global_pos: Vector2) -> void:
+	if inventory_drag_payload.is_empty():
+		return
+	var target := get_inventory_drop_target(global_pos)
+	if target.is_empty():
+		inventory_drag_payload.clear()
+		return
+	inventory_transfer_stack(inventory_drag_payload, target)
+	inventory_drag_payload.clear()
+	update_inventory_menu_ui()
+
+
+func get_inventory_drop_target(global_pos: Vector2) -> Dictionary:
+	for i in range(inventory_slot_buttons.size()):
+		if inventory_slot_buttons[i].get_global_rect().has_point(global_pos):
+			return {"type": "character", "index": i}
+	for item_id in inventory_storage_slots.keys():
+		var storage_slot: Control = inventory_storage_slots[item_id]
+		if storage_slot.get_global_rect().has_point(global_pos):
+			return {"type": "ship_storage", "item_id": String(item_id)}
+	for device_key in inventory_device_slots.keys():
+		var device_slot: Control = inventory_device_slots[device_key]
+		if device_slot.get_global_rect().has_point(global_pos):
+			return {"type": String(device_key), "item_id": inventory_device_item_id(String(device_key))}
+	return {}
+
+
+func inventory_device_item_id(device_key: String) -> String:
+	match device_key:
+		DEVICE_SCRAP_PROCESSOR_INPUT:
+			return "scrap"
+		DEVICE_SCRAP_PROCESSOR_OUTPUT:
+			return "metal"
+		DEVICE_CRAFTING_TABLE_INPUT:
+			return "metal"
+	return ""
+
+
+func inventory_device_label(device_key: String) -> String:
+	match device_key:
+		DEVICE_SCRAP_PROCESSOR_INPUT:
+			return "Recycler Scrap"
+		DEVICE_SCRAP_PROCESSOR_OUTPUT:
+			return "Recycler Metal"
+		DEVICE_CRAFTING_TABLE_INPUT:
+			return "Upgrade Metal"
+	return "Device"
+
+
 func _on_inventory_menu_gui_input(event: InputEvent) -> void:
 	if not (event is InputEventMouseButton):
 		return
 	var mouse_event := event as InputEventMouseButton
 	if not mouse_event.pressed or mouse_event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if not inventory_drag_payload.is_empty():
 		return
 	var global_pos := get_viewport().get_mouse_position()
 	for button in inventory_slot_buttons:
@@ -5593,6 +5952,14 @@ func update_inventory_menu_ui() -> void:
 		if inventory_storage_icons.has(item_id):
 			var icon: TextureRect = inventory_storage_icons[item_id]
 			icon.texture = get_item_icon(String(item_id))
+	for device_key in inventory_device_labels.keys():
+		var device_item_id := inventory_device_item_id(String(device_key))
+		var device_amount: int = device_storage_count(String(device_key), device_item_id)
+		var device_label: Label = inventory_device_labels[device_key]
+		device_label.text = inventory_device_label(String(device_key)) + "\n" + str(device_amount)
+		if inventory_device_icons.has(device_key):
+			var device_icon: TextureRect = inventory_device_icons[device_key]
+			device_icon.texture = get_item_icon(device_item_id)
 
 
 func update_pilot_power_menu_state() -> void:
@@ -7037,12 +7404,20 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("Inventory model should create exactly 12 slots.")
 	if not item_definitions.has("scrap") or not item_definitions.has("metal"):
 		failures.append("Scrap and Metal item definitions are missing.")
+	if inventory_count_item("scrap") != 3:
+		failures.append("The selected character should start with 3 Scrap in inventory.")
 	var inventory_saved_actor: Dictionary = crew[active_crew].duplicate(true)
 	var inventory_saved_storage: Dictionary = ship_storage.duplicate(true)
+	var inventory_saved_processor_input: Dictionary = scrap_processor_input.duplicate(true)
+	var inventory_saved_processor_output: Dictionary = scrap_processor_output.duplicate(true)
+	var inventory_saved_crafting_input: Dictionary = crafting_table_input.duplicate(true)
 	var inventory_test_actor: Dictionary = crew[active_crew].duplicate(true)
 	inventory_test_actor["inventory"] = inventory_create_empty()
 	crew[active_crew] = inventory_test_actor
 	ship_storage = {"scrap": 0, "metal": 0}
+	scrap_processor_input = {"scrap": 0}
+	scrap_processor_output = {"metal": 0}
+	crafting_table_input = {"metal": 0}
 	if not inventory_add_item("scrap", 5) or inventory_count_item("scrap") != 5:
 		failures.append("Inventory add/count did not add Scrap.")
 	if inventory_find_slot("scrap") == -1:
@@ -7061,6 +7436,18 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("Ship Storage remove did not subtract Scrap.")
 	if ship_storage_remove("scrap", 2):
 		failures.append("Ship Storage allowed removing more Scrap than available.")
+	inventory_test_actor = crew[active_crew].duplicate(true)
+	inventory_test_actor["inventory"] = inventory_create_starting()
+	crew[active_crew] = inventory_test_actor
+	if not inventory_transfer_stack({"type": "character", "index": 0}, {"type": DEVICE_SCRAP_PROCESSOR_INPUT, "item_id": "scrap"}):
+		failures.append("Inventory drag transfer did not move Scrap into the Recycler.")
+	if inventory_count_item("scrap") != 0 or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") != 3:
+		failures.append("Recycler did not receive the starting Scrap stack from inventory.")
+	device_storage_set(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal", FIRE_INSULATION_METAL_COST)
+	if not inventory_transfer_stack({"type": DEVICE_SCRAP_PROCESSOR_OUTPUT, "item_id": "metal"}, {"type": DEVICE_CRAFTING_TABLE_INPUT, "item_id": "metal"}):
+		failures.append("Inventory drag transfer did not move processed Metal into the Upgrade device.")
+	if device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 0 or device_storage_count(DEVICE_CRAFTING_TABLE_INPUT, "metal") != FIRE_INSULATION_METAL_COST:
+		failures.append("Upgrade device did not receive processed Metal from the Recycler.")
 	if inventory_menu == null or inventory_grid == null:
 		failures.append("Inventory menu UI was not created.")
 	else:
@@ -7071,6 +7458,12 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Inventory menu should show 12 character slots.")
 		if not inventory_storage_labels.has("scrap") or not inventory_storage_labels.has("metal"):
 			failures.append("Inventory menu does not show Ship Storage resources.")
+		if not inventory_device_slots.has(DEVICE_SCRAP_PROCESSOR_INPUT) or not inventory_device_slots.has(DEVICE_SCRAP_PROCESSOR_OUTPUT) or not inventory_device_slots.has(DEVICE_CRAFTING_TABLE_INPUT):
+			failures.append("Inventory menu does not show Recycler and Upgrade device slots.")
+		_on_inventory_slot_pressed(0)
+		if inventory_selected_slot != -1:
+			failures.append("Empty inventory slot should not remain selected.")
+		inventory_add_item("metal", 1)
 		_on_inventory_slot_pressed(0)
 		if inventory_selected_slot != 0:
 			failures.append("Clicking an occupied inventory slot did not select it.")
@@ -7082,6 +7475,9 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Tab inventory toggle did not close the menu.")
 	crew[active_crew] = inventory_saved_actor
 	ship_storage = inventory_saved_storage
+	scrap_processor_input = inventory_saved_processor_input
+	scrap_processor_output = inventory_saved_processor_output
+	crafting_table_input = inventory_saved_crafting_input
 	inventory_selected_slot = -1
 	if not systems.has("scrap_processor"):
 		failures.append("Scrap Processor system is missing.")
@@ -7092,6 +7488,8 @@ func run_smoke_checks() -> Dictionary:
 	else:
 		var scrap_saved_actor: Dictionary = crew[active_crew].duplicate(true)
 		var scrap_saved_storage: Dictionary = ship_storage.duplicate(true)
+		var scrap_saved_processor_input: Dictionary = scrap_processor_input.duplicate(true)
+		var scrap_saved_processor_output: Dictionary = scrap_processor_output.duplicate(true)
 		var scrap_saved_processing_active := scrap_processing_active
 		var scrap_saved_processing_progress := scrap_processing_progress
 		var scrap_saved_task: Dictionary = current_task.duplicate(true)
@@ -7101,23 +7499,28 @@ func run_smoke_checks() -> Dictionary:
 		use_system("scrap_processor")
 		if not scrap_processor_menu_is_open():
 			failures.append("Scrap Processor interaction did not open the popup.")
-		ship_storage = {"scrap": 2, "metal": 0}
+		ship_storage = {"scrap": 0, "metal": 0}
+		scrap_processor_input = {"scrap": 2}
+		scrap_processor_output = {"metal": 0}
 		scrap_processing_active = false
 		scrap_processing_progress = 0.0
+		update_scrap_processor_menu_ui()
 		start_scrap_processing()
-		if not scrap_processing_active or ship_storage_count("scrap") != 1 or ship_storage_count("metal") != 0:
+		if not scrap_processing_active or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") != 1 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 0:
 			failures.append("Scrap Processor did not consume exactly one scrap when starting.")
-		var scrap_after_first_start := ship_storage_count("scrap")
+		var scrap_after_first_start := device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap")
 		start_scrap_processing()
-		if ship_storage_count("scrap") != scrap_after_first_start:
+		if device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") != scrap_after_first_start:
 			failures.append("Scrap Processor allowed parallel processing.")
 		close_scrap_processor_menu()
 		update_scrap_processing(scrap_processing_duration + 0.1)
-		if scrap_processing_active or scrap_processing_progress != 0.0 or ship_storage_count("scrap") != 1 or ship_storage_count("metal") != 1:
+		if scrap_processing_active or scrap_processing_progress != 0.0 or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") != 1 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 1:
 			failures.append("Scrap Processor did not finish one scrap into one metal while popup was closed.")
 		var qm_actor: Dictionary = make_crew_member_from_character(CHARACTER_QUARTERMASTER, get_system_world_position("scrap_processor"))
 		crew[active_crew] = qm_actor
-		ship_storage = {"scrap": 1, "metal": 0}
+		ship_storage = {"scrap": 0, "metal": 0}
+		scrap_processor_input = {"scrap": 1}
+		scrap_processor_output = {"metal": 0}
 		scrap_processing_active = false
 		scrap_processing_progress = 0.0
 		open_scrap_processor_menu()
@@ -7127,11 +7530,13 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Scrap Processor popup does not show the Quartermaster bonus.")
 		start_scrap_processing()
 		update_scrap_processing((scrap_processing_duration / get_scrap_processing_speed_multiplier()) + 0.05)
-		if scrap_processing_active or ship_storage_count("metal") != 1:
+		if scrap_processing_active or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 1:
 			failures.append("Quartermaster bonus did not shorten scrap processing.")
 		close_scrap_processor_menu()
 		crew[active_crew] = scrap_saved_actor
 		ship_storage = scrap_saved_storage
+		scrap_processor_input = scrap_saved_processor_input
+		scrap_processor_output = scrap_saved_processor_output
 		scrap_processing_active = scrap_saved_processing_active
 		scrap_processing_progress = scrap_saved_processing_progress
 		current_task = scrap_saved_task
@@ -7144,6 +7549,7 @@ func run_smoke_checks() -> Dictionary:
 	else:
 		var craft_saved_actor: Dictionary = crew[active_crew].duplicate(true)
 		var craft_saved_storage: Dictionary = ship_storage.duplicate(true)
+		var craft_saved_crafting_input: Dictionary = crafting_table_input.duplicate(true)
 		var craft_saved_fire_insulation := fire_insulation_built
 		var craft_saved_task: Dictionary = current_task.duplicate(true)
 		var craft_test_actor: Dictionary = crew[active_crew].duplicate(true)
@@ -7154,24 +7560,26 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Crafting Table interaction did not open the popup.")
 		if not String(crafting_table_recipe_label.text).contains("Fire-Retardant Insulation"):
 			failures.append("Crafting Table popup does not show the fire insulation recipe.")
-		ship_storage = {"scrap": 0, "metal": FIRE_INSULATION_METAL_COST}
+		ship_storage = {"scrap": 0, "metal": 0}
+		crafting_table_input = {"metal": FIRE_INSULATION_METAL_COST}
 		fire_insulation_built = false
 		update_crafting_table_menu_ui()
 		if crafting_table_button.disabled:
 			failures.append("Crafting Table button should be enabled with enough metal.")
 		var base_fire_chance := get_fire_spawn_chance(0.55)
 		craft_fire_insulation()
-		if not fire_insulation_built or ship_storage_count("metal") != 0:
+		if not fire_insulation_built or device_storage_count(DEVICE_CRAFTING_TABLE_INPUT, "metal") != 0:
 			failures.append("Crafting fire insulation did not spend metal and mark the upgrade built.")
 		if absf(get_fire_spawn_chance(0.55) - base_fire_chance * 0.5) > 0.001:
 			failures.append("Fire insulation did not reduce fire chance by 50%.")
-		var metal_after_craft := ship_storage_count("metal")
+		var metal_after_craft := device_storage_count(DEVICE_CRAFTING_TABLE_INPUT, "metal")
 		craft_fire_insulation()
-		if ship_storage_count("metal") != metal_after_craft:
+		if device_storage_count(DEVICE_CRAFTING_TABLE_INPUT, "metal") != metal_after_craft:
 			failures.append("Fire insulation can be crafted more than once.")
 		close_crafting_table_menu()
 		crew[active_crew] = craft_saved_actor
 		ship_storage = craft_saved_storage
+		crafting_table_input = craft_saved_crafting_input
 		fire_insulation_built = craft_saved_fire_insulation
 		current_task = craft_saved_task
 	if standalone_pilot_power_menu_enabled():
