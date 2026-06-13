@@ -216,14 +216,17 @@ Das Basic Inventory ist in zwei Ebenen getrennt:
 - Ship Storage: Schiffweite Ressourcen wie `Scrap` und `Metal`, getrennt vom Character Inventory.
 - Device Slots: Maschinen wie `Scrap Processor` und `Crafting Table` haben einfache Eingabe-/Ausgabe-Slots.
 - Der `Scrap Processor` zeigt sein eigenes kleines Inventar direkt im Processor-Popup. Es hat genau `2` Slots: `Input Scrap` und `Output Metal`.
+- Maschineninventare nutzen denselben Slot-Stil wie das Character Inventory, nur mit weniger Slots.
 
 Das Inventory wird mit `Tab` geöffnet und pausiert das Spiel nicht. Der erste Charakter startet mit `3 Scrap` im Character Inventory.
 
 Erste Interaktion:
 
 - `Scrap` kann aus dem Character Inventory per Drag-and-drop in den `Scrap Processor` gelegt werden.
-- Im `Scrap Processor`-Popup wird per Linksklick ein Scrap aus `Input Scrap` zu Metal verarbeitet.
-- Das fertige `Metal` liegt in `Output Metal` und kann wieder ins Character Inventory gezogen werden.
+- Im `Scrap Processor`-Popup wird die Maschine per Linksklick an- oder ausgeschaltet.
+- Wenn der `Scrap Processor` an ist, verarbeitet er automatisch Scrap aus `Input Scrap`, bis der Input leer ist.
+- Wenn `Input Scrap` leer ist, schaltet sich der Processor automatisch aus.
+- Fertiges `Metal` liegt in `Output Metal` und kann wieder ins Character Inventory gezogen werden.
 - `Metal` kann per Drag-and-drop in den `Crafting Table` gelegt werden.
 - Der `Crafting Table` nutzt sein geladenes Metal, um `Fire-Retardant Insulation` zu bauen.
 

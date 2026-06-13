@@ -1,6 +1,6 @@
 extends Node2D
 
-const BUILD_VERSION := "0.1014"
+const BUILD_VERSION := "0.1016"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
@@ -2888,19 +2888,34 @@ func build_scrap_processor_menu() -> void:
 	for config in recycler_slot_configs:
 		var device_key := String(config["key"])
 		var device_item_id := String(config["item_id"])
-		var recycler_slot := Control.new()
+		var slot_root := VBoxContainer.new()
+		slot_root.add_theme_constant_override("separation", 3)
+		recycler_inventory_row.add_child(slot_root)
+
+		var slot_title := Label.new()
+		slot_title.text = String(config["label"])
+		slot_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		slot_title.clip_text = true
+		slot_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		slot_title.add_theme_font_size_override("font_size", 12)
+		slot_title.add_theme_color_override("font_color", Color8(178, 196, 210))
+		slot_root.add_child(slot_title)
+
+		var recycler_slot := Button.new()
+		recycler_slot.flat = true
+		recycler_slot.clip_contents = true
+		recycler_slot.focus_mode = Control.FOCUS_NONE
 		recycler_slot.mouse_filter = Control.MOUSE_FILTER_STOP
-		recycler_slot.custom_minimum_size = Vector2(150, 58)
+		recycler_slot.custom_minimum_size = Vector2(58, 58)
 		recycler_slot.gui_input.connect(_on_inventory_source_gui_input.bind({"type": device_key, "item_id": device_item_id}))
-		recycler_inventory_row.add_child(recycler_slot)
+		slot_root.add_child(recycler_slot)
 		scrap_processor_inventory_slots[device_key] = recycler_slot
 
 		var slot_background := TextureRect.new()
-		slot_background.texture = make_inventory_ui_texture(INVENTORY_UI_FRAME_STORAGE)
+		slot_background.texture = make_inventory_ui_texture(INVENTORY_UI_FRAME_EMPTY)
 		slot_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		slot_background.stretch_mode = TextureRect.STRETCH_SCALE
-		slot_background.position = Vector2(0, 9)
-		slot_background.size = Vector2(40, 40)
+		slot_background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		recycler_slot.add_child(slot_background)
 		scrap_processor_inventory_backgrounds[device_key] = slot_background
 
@@ -2908,19 +2923,23 @@ func build_scrap_processor_menu() -> void:
 		slot_icon.texture = get_item_icon(device_item_id)
 		slot_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		slot_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		slot_icon.position = Vector2(4, 13)
+		slot_icon.position = Vector2(13, 6)
 		slot_icon.size = Vector2(32, 32)
 		recycler_slot.add_child(slot_icon)
 		scrap_processor_inventory_icons[device_key] = slot_icon
 
 		var slot_label := Label.new()
 		slot_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		slot_label.position = Vector2(48, 7)
-		slot_label.size = Vector2(96, 44)
+		slot_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		slot_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		slot_label.position = Vector2(4, 36)
+		slot_label.size = Vector2(50, 18)
 		slot_label.clip_text = true
-		slot_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		slot_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		slot_label.add_theme_font_size_override("font_size", 13)
+		slot_label.add_theme_color_override("font_color", Color8(244, 248, 255))
+		slot_label.add_theme_color_override("font_outline_color", Color8(4, 6, 10))
+		slot_label.add_theme_constant_override("outline_size", 3)
 		recycler_slot.add_child(slot_label)
 		scrap_processor_inventory_labels[device_key] = slot_label
 
@@ -2942,7 +2961,7 @@ func build_scrap_processor_menu() -> void:
 	root.add_child(scrap_processor_bonus_label)
 
 	scrap_processor_button = Button.new()
-	scrap_processor_button.text = "Process Scrap"
+	scrap_processor_button.text = "Turn On"
 	scrap_processor_button.custom_minimum_size = Vector2(0, 34)
 	scrap_processor_button.pressed.connect(start_scrap_processing)
 	root.add_child(scrap_processor_button)
@@ -5719,27 +5738,30 @@ func update_scrap_processor_menu_ui() -> void:
 	for device_key in scrap_processor_inventory_labels.keys():
 		var device_item_id := inventory_device_item_id(String(device_key))
 		var device_amount: int = device_storage_count(String(device_key), device_item_id)
-		var recycler_label := "Input Scrap" if String(device_key) == DEVICE_SCRAP_PROCESSOR_INPUT else "Output Metal"
+		var occupied: bool = device_amount > 0
 		var slot_label: Label = scrap_processor_inventory_labels[device_key]
-		slot_label.text = recycler_label + "\n" + str(device_amount)
+		slot_label.text = str(device_amount) if occupied else ""
 		if scrap_processor_inventory_slots.has(device_key):
 			var slot_control: Control = scrap_processor_inventory_slots[device_key]
-			slot_control.tooltip_text = inventory_device_label(String(device_key)) + "\n" + get_item_tooltip(device_item_id, device_amount)
+			slot_control.tooltip_text = inventory_device_label(String(device_key)) + "\n" + get_item_tooltip(device_item_id, device_amount) if occupied else inventory_device_label(String(device_key))
+		if scrap_processor_inventory_backgrounds.has(device_key):
+			var slot_background: TextureRect = scrap_processor_inventory_backgrounds[device_key]
+			slot_background.texture = make_inventory_ui_texture(INVENTORY_UI_FRAME_EMPTY)
 		if scrap_processor_inventory_icons.has(device_key):
 			var slot_icon: TextureRect = scrap_processor_inventory_icons[device_key]
-			slot_icon.texture = get_item_icon(device_item_id)
+			slot_icon.texture = get_item_icon(device_item_id) if occupied else null
 	if scrap_processor_status_label:
 		if scrap_processing_active:
-			scrap_processor_status_label.text = "Processing 1 Scrap - %d%%" % int(round(progress_ratio * 100.0))
+			scrap_processor_status_label.text = "Machine on - processing scrap %d%%" % int(round(progress_ratio * 100.0))
 		else:
-			scrap_processor_status_label.text = "Machine idle"
+			scrap_processor_status_label.text = "Machine off"
 	if scrap_processor_progress_bar:
 		scrap_processor_progress_bar.value = progress_ratio * 100.0
 	if scrap_processor_bonus_label:
 		scrap_processor_bonus_label.text = "Quartermaster bonus active" if is_quartermaster_scrap_bonus_active() else ""
 	if scrap_processor_button:
-		scrap_processor_button.disabled = not scrap_processor_menu_is_open() or scrap_processing_active or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") <= 0 or not can_use_scrap_processor_menu()
-		scrap_processor_button.text = "Processing..." if scrap_processing_active else "Process Scrap"
+		scrap_processor_button.disabled = not scrap_processor_menu_is_open() or (not scrap_processing_active and device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") <= 0) or not can_use_scrap_processor_menu()
+		scrap_processor_button.text = "Turn Off" if scrap_processing_active else "Turn On"
 
 
 func start_scrap_processing() -> void:
@@ -5747,14 +5769,9 @@ func start_scrap_processing() -> void:
 		play_sound("error_buzz")
 		return
 	if scrap_processing_active:
-		play_sound("error_buzz")
-		add_log("Scrap Processor is already running.")
+		stop_scrap_processing("Scrap Processor turned off.")
 		return
 	if device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") <= 0:
-		play_sound("error_buzz")
-		add_log("Load scrap into the Scrap Processor first.")
-		return
-	if not device_storage_remove(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap", 1):
 		play_sound("error_buzz")
 		add_log("Load scrap into the Scrap Processor first.")
 		return
@@ -5763,24 +5780,42 @@ func start_scrap_processing() -> void:
 	play_sound("scrap_processor_start")
 	play_sound("scrap_processor_loop")
 	show_world_event("PROCESSING", get_system_world_position("scrap_processor"), Color8(245, 198, 88), EVENT_ICON_POWER)
-	add_log("Scrap Processor started.")
+	add_log("Scrap Processor turned on.")
+	update_scrap_processor_menu_ui()
+
+
+func stop_scrap_processing(message: String = "") -> void:
+	if not scrap_processing_active and scrap_processing_progress <= 0.0:
+		return
+	stop_sound("scrap_processor_loop")
+	scrap_processing_active = false
+	scrap_processing_progress = 0.0
+	if message != "":
+		add_log(message)
 	update_scrap_processor_menu_ui()
 
 
 func update_scrap_processing(delta: float) -> void:
 	if not scrap_processing_active:
 		return
+	if device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") <= 0:
+		stop_scrap_processing("Scrap Processor stopped: no input scrap.")
+		return
 	scrap_processing_progress += delta * get_scrap_processing_speed_multiplier()
 	if scrap_processing_progress < scrap_processing_duration:
 		update_scrap_processor_menu_ui()
 		return
-	stop_sound("scrap_processor_loop")
+	if not device_storage_remove(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap", 1):
+		stop_scrap_processing("Scrap Processor stopped: no input scrap.")
+		return
 	device_storage_add(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal", 1)
-	scrap_processing_active = false
 	scrap_processing_progress = 0.0
 	play_sound("scrap_processor_done")
 	show_world_event("+1 METAL", get_system_world_position("scrap_processor"), Color8(188, 220, 230), EVENT_ICON_CHECK)
 	add_log("Scrap processed into metal.")
+	if device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") <= 0:
+		stop_scrap_processing("Scrap Processor stopped: input empty.")
+		return
 	update_scrap_processor_menu_ui()
 
 
@@ -7621,27 +7656,34 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Scrap Processor interaction did not open the popup.")
 		if scrap_processor_inventory_slots.size() != 2 or not scrap_processor_inventory_slots.has(DEVICE_SCRAP_PROCESSOR_INPUT) or not scrap_processor_inventory_slots.has(DEVICE_SCRAP_PROCESSOR_OUTPUT):
 			failures.append("Scrap Processor popup should expose exactly 2 inventory slots.")
+		elif not (scrap_processor_inventory_slots[DEVICE_SCRAP_PROCESSOR_INPUT] is Button) or not (scrap_processor_inventory_slots[DEVICE_SCRAP_PROCESSOR_OUTPUT] is Button):
+			failures.append("Scrap Processor inventory slots should use the same button slot feature as character inventory.")
 		ship_storage = {"scrap": 0, "metal": 0}
 		scrap_processor_input = {"scrap": 2}
 		scrap_processor_output = {"metal": 0}
 		scrap_processing_active = false
 		scrap_processing_progress = 0.0
 		update_scrap_processor_menu_ui()
+		if not scrap_processor_inventory_labels.has(DEVICE_SCRAP_PROCESSOR_INPUT) or String((scrap_processor_inventory_labels[DEVICE_SCRAP_PROCESSOR_INPUT] as Label).text) != "2":
+			failures.append("Scrap Processor input slot does not show the input stack amount.")
 		start_scrap_processing()
-		if not scrap_processing_active or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") != 1 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 0:
-			failures.append("Scrap Processor did not consume exactly one scrap when starting.")
-		var scrap_after_first_start := device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap")
+		if not scrap_processing_active or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") != 2 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 0:
+			failures.append("Scrap Processor should turn on without consuming scrap immediately.")
 		start_scrap_processing()
-		if device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") != scrap_after_first_start:
-			failures.append("Scrap Processor allowed parallel processing.")
+		if scrap_processing_active:
+			failures.append("Scrap Processor button should turn the machine off while running.")
+		start_scrap_processing()
 		close_scrap_processor_menu()
 		update_scrap_processing(scrap_processing_duration + 0.1)
-		if scrap_processing_active or scrap_processing_progress != 0.0 or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") != 1 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 1:
-			failures.append("Scrap Processor did not finish one scrap into one metal while popup was closed.")
+		if not scrap_processing_active or scrap_processing_progress != 0.0 or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") != 1 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 1:
+			failures.append("Scrap Processor did not continue after processing the first scrap.")
+		update_scrap_processing(scrap_processing_duration + 0.1)
+		if scrap_processing_active or scrap_processing_progress != 0.0 or device_storage_count(DEVICE_SCRAP_PROCESSOR_INPUT, "scrap") != 0 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 2:
+			failures.append("Scrap Processor did not auto-process until input scrap was empty.")
 		var metal_before_pull: int = inventory_count_item("metal")
 		inventory_drag_payload = {"type": DEVICE_SCRAP_PROCESSOR_OUTPUT, "item_id": "metal"}
 		complete_inventory_drag(Vector2(-9999.0, -9999.0))
-		if inventory_count_item("metal") != metal_before_pull + 1 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 0:
+		if inventory_count_item("metal") != metal_before_pull + 2 or device_storage_count(DEVICE_SCRAP_PROCESSOR_OUTPUT, "metal") != 0:
 			failures.append("Scrap Processor output slot could not be pulled into character inventory.")
 		var qm_actor: Dictionary = make_crew_member_from_character(CHARACTER_QUARTERMASTER, get_system_world_position("scrap_processor"))
 		crew[active_crew] = qm_actor

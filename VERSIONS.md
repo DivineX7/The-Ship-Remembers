@@ -2,6 +2,29 @@
 
 Diese Datei ist die zentrale Aenderungshistorie fuer Build-Versionen. Neue Eintraege kommen oben dazu.
 
+## `0.1016` - Recycler Uses Inventory Slots
+
+Commit: noch nicht erstellt
+Datum: `2026-06-13`
+
+- `Scrap Processor`-Inventar nutzt jetzt dieselbe Slot-Komponente wie das Character Inventory.
+- Recycler-Popup zeigt weiterhin genau 2 Slots: `Input Scrap` und `Output Metal`.
+- Slots haben denselben Frame, Icon-Layout, Stack-Zahl und Tooltip-Stil wie Spieler-Inventory-Slots.
+- Smoke-Test prueft, dass die Recycler-Slots echte Inventory-Button-Slots sind und Stack-Zahlen anzeigen.
+- Godot-Build-Version auf `0.1016`.
+
+## `0.1015` - Scrap Processor On/Off Mode
+
+Commit: noch nicht erstellt
+Datum: `2026-06-13`
+
+- `Scrap Processor` arbeitet jetzt als On/Off-Maschine statt als Einzelklick pro Scrap.
+- Eingeschaltet verarbeitet der Processor automatisch weiter, solange `Input Scrap` vorhanden ist.
+- Bei leerem Input schaltet sich der Processor automatisch aus.
+- Ausschalten mitten im Fortschritt verbraucht kein Scrap.
+- Smoke-Test prueft Toggle-Off, automatisches Weiterverarbeiten und Auto-Stop bei leerem Input.
+- Godot-Build-Version auf `0.1015`.
+
 ## `0.1014` - Scrap Processor Inventory Slots
 
 Commit: noch nicht erstellt
