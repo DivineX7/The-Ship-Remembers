@@ -28,6 +28,20 @@ Wichtig ist nicht maximale Simulation, sondern lesbare Komplexität:
 
 Die Ingame-Sprache ist Englisch. UI-Texte, Systemnamen, Upgrades, Tooltips, Toasts, Logs und Spielerfeedback sollen im Spiel einheitlich auf Englisch formuliert sein.
 
+## UI-Popups und Tooltips
+
+Alle Popup-Fenster und interaktiven UI-Elemente sollen Hover-Tooltips haben, wenn ihre Funktion, Kosten, Dauer oder ihr Effekt nicht sofort eindeutig ist.
+
+Das gilt besonders fuer:
+
+- Inventory-Items und Item-Slots
+- Device-Slots in Maschinen wie `Scrap Processor` und `Crafting Table`
+- Upgrade-Rezepte, Research-Buttons und Effektanzeigen
+- System-Icons, Status-Icons und Warnsymbole
+- Buttons, die Ressourcen verbrauchen oder eine laengere Aktion starten
+
+Tooltips sollen kurz bleiben und immer dieselbe Struktur nutzen: Name, relevante Werte und ein kurzer Effekt-/Nutzungssatz. Sie ersetzen keine gute Grafik: Icons und Sprites muessen auch ohne Tooltip lesbar sein, Tooltips erklaeren nur Details.
+
 ## Perspektive und Grafikstil
 
 Das Spiel nutzt eine 2D-Top-down-Perspektive wie `Space Station 13/14`.
@@ -223,6 +237,7 @@ Das Basic Inventory ist in zwei Ebenen getrennt:
 - Maschineninventare nutzen denselben Slot-Stil wie das Character Inventory, nur mit weniger Slots.
 - Beim Ziehen eines Items mit gedrueckter linker Maustaste folgt eine halbtransparente Item-Vorschau dem Mauszeiger.
 - Popup-Fenster sind ueber ihre Titelzeile verschiebbar und merken ihre Position beim naechsten Oeffnen im laufenden Spiel.
+- Popup-Inhalte nutzen die globale Tooltip-Regel: Slots, Rezepte, Aktionsbuttons und Statusanzeigen erklaeren sich beim Hover.
 
 Das Inventory wird mit `Tab` geöffnet und pausiert das Spiel nicht. Der erste Charakter startet mit `3 Scrap` im Character Inventory.
 
