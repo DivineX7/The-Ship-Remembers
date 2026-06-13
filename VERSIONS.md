@@ -2,6 +2,17 @@
 
 Diese Datei ist die zentrale Aenderungshistorie fuer Build-Versionen. Neue Eintraege kommen oben dazu.
 
+## Unreleased / naechste Version `0.1012`
+
+Aktueller Arbeitsstand nach `0.1011`, noch nicht als Build-Version gesetzt:
+
+- Basic-Audio fuer Inventory, Ship Storage, Scrap Processor und Crafting Table erzeugt.
+- Neue kurze SFX unter `assets/audio/sfx/` abgelegt, inklusive loopbarem `scrap_processor_loop.ogg`.
+- Zentrale `SFX_PATHS` um die neuen Inventory-, Storage-, Processor- und Crafting-Sounds erweitert.
+- OGG-SFX-Support und Loop-Steuerung fuer den Scrap-Processor-Loop ergaenzt.
+- Audio-Hooks fuer Inventory Open/Close, Slot-Auswahl, ungueltige Inventory-Aktionen, Item-Pickup, sichtbare Ship-Storage-Aenderungen, Scrap-Processor Start/Done/Loop und Crafting-Erfolg angebunden.
+- Smoke-Test um Basic-Audio-Datei-, Import- und Loop-Pruefungen erweitert.
+
 ## `0.1011` - Basic Inventory and Ship Storage
 
 Commit: noch nicht erstellt

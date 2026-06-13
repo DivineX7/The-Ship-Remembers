@@ -475,7 +475,23 @@ const SFX_PATHS := {
 	"jump_select": "res://assets/audio/sfx/jump_select.wav",
 	"jump_execute": "res://assets/audio/sfx/jump_execute.wav",
 	"power_click": "res://assets/audio/sfx/power_click.wav",
-	"error_buzz": "res://assets/audio/sfx/error_buzz.wav"
+	"error_buzz": "res://assets/audio/sfx/error_buzz.wav",
+	"inventory_open": "res://assets/audio/sfx/inventory_open.wav",
+	"inventory_close": "res://assets/audio/sfx/inventory_close.wav",
+	"inventory_slot_select": "res://assets/audio/sfx/inventory_slot_select.wav",
+	"inventory_invalid": "res://assets/audio/sfx/inventory_invalid.wav",
+	"item_pickup": "res://assets/audio/sfx/item_pickup.wav",
+	"item_transfer": "res://assets/audio/sfx/item_transfer.wav",
+	"ship_storage_update": "res://assets/audio/sfx/ship_storage_update.wav",
+	"scrap_processor_start": "res://assets/audio/sfx/scrap_processor_start.wav",
+	"scrap_processor_loop": "res://assets/audio/sfx/scrap_processor_loop.ogg",
+	"scrap_processor_done": "res://assets/audio/sfx/scrap_processor_done.wav",
+	"crafting_open": "res://assets/audio/sfx/crafting_open.wav",
+	"crafting_success": "res://assets/audio/sfx/crafting_success.wav",
+	"upgrade_installed": "res://assets/audio/sfx/upgrade_installed.wav"
+}
+const LOOPING_SFX_KEYS := {
+	"scrap_processor_loop": true
 }
 
 
@@ -819,6 +835,7 @@ func inventory_has_space(item_id: String, amount: int) -> bool:
 
 func inventory_add_item(item_id: String, amount: int) -> bool:
 	if not inventory_has_space(item_id, amount):
+		play_sound("inventory_invalid")
 		return false
 	var definition: Dictionary = get_item_definition(item_id)
 	var max_stack: int = max(1, int(definition.get("max_stack", 1)))
@@ -850,13 +867,16 @@ func inventory_add_item(item_id: String, amount: int) -> bool:
 	member["inventory"] = inventory
 	crew[active_crew] = member
 	update_inventory_menu_ui()
+	play_sound("item_pickup")
 	return remaining <= 0
 
 
 func inventory_remove_item(item_id: String, amount: int) -> bool:
 	if not is_valid_item(item_id) or amount <= 0:
+		play_sound("inventory_invalid")
 		return false
 	if inventory_count_item(item_id) < amount:
+		play_sound("inventory_invalid")
 		return false
 	var remaining: int = amount
 	var inventory: Array = get_active_inventory()
@@ -897,6 +917,7 @@ func ship_storage_add(item_id: String, amount: int) -> bool:
 		return false
 	ship_storage[String(item_id)] = ship_storage_count(item_id) + amount
 	update_resource_menus()
+	play_ship_storage_update_sound()
 	return true
 
 
@@ -907,6 +928,7 @@ func ship_storage_remove(item_id: String, amount: int) -> bool:
 		return false
 	ship_storage[String(item_id)] = ship_storage_count(item_id) - amount
 	update_resource_menus()
+	play_ship_storage_update_sound()
 	return true
 
 
@@ -914,6 +936,11 @@ func update_resource_menus() -> void:
 	update_inventory_menu_ui()
 	update_scrap_processor_menu_ui()
 	update_crafting_table_menu_ui()
+
+
+func play_ship_storage_update_sound() -> void:
+	if inventory_menu_is_open() or scrap_processor_menu_is_open() or crafting_table_menu_is_open():
+		play_sound("ship_storage_update")
 
 
 func build_rooms() -> void:
@@ -1095,7 +1122,7 @@ func setup_audio() -> void:
 		"repair_done": make_sound_player(make_tone_stream(620.0, 0.16, 0.24, "pulse"))
 	}
 	for key in SFX_PATHS.keys():
-		var stream := load_wav_track(SFX_PATHS[key], false)
+		var stream := load_audio_track(SFX_PATHS[key], LOOPING_SFX_KEYS.has(key))
 		if stream == null:
 			push_warning("Missing SFX: " + SFX_PATHS[key])
 			continue
@@ -1156,6 +1183,13 @@ func play_sound(sound_key: String) -> void:
 	player.play()
 
 
+func stop_sound(sound_key: String) -> void:
+	if not sound_players.has(sound_key):
+		return
+	var player: AudioStreamPlayer = sound_players[sound_key]
+	player.stop()
+
+
 func setup_music() -> void:
 	music_tracks.clear()
 	for key in MUSIC_PATHS.keys():
@@ -1171,6 +1205,21 @@ func setup_music() -> void:
 	music_player.finished.connect(_on_music_finished)
 	apply_music_volume()
 	update_music_state()
+
+
+func load_audio_track(track_path: String, loop_stream := true) -> AudioStream:
+	var imported = ResourceLoader.load(track_path)
+	if imported is AudioStreamWAV:
+		var imported_wav: AudioStreamWAV = imported.duplicate(true)
+		configure_wav_loop(imported_wav, loop_stream)
+		return imported_wav
+	if imported is AudioStreamOggVorbis:
+		var imported_ogg: AudioStreamOggVorbis = imported.duplicate(true)
+		imported_ogg.loop = loop_stream
+		return imported_ogg
+	if track_path.to_lower().ends_with(".wav"):
+		return load_wav_track(track_path, loop_stream)
+	return null
 
 
 func load_wav_track(track_path: String, loop_stream := true) -> AudioStreamWAV:
@@ -5328,6 +5377,8 @@ func start_scrap_processing() -> void:
 		return
 	scrap_processing_progress = 0.0
 	scrap_processing_active = true
+	play_sound("scrap_processor_start")
+	play_sound("scrap_processor_loop")
 	show_world_event("PROCESSING", get_system_world_position("scrap_processor"), Color8(245, 198, 88), EVENT_ICON_POWER)
 	add_log("Scrap Processor started.")
 	update_scrap_processor_menu_ui()
@@ -5340,9 +5391,11 @@ func update_scrap_processing(delta: float) -> void:
 	if scrap_processing_progress < scrap_processing_duration:
 		update_scrap_processor_menu_ui()
 		return
+	stop_sound("scrap_processor_loop")
 	ship_storage_add("metal", 1)
 	scrap_processing_active = false
 	scrap_processing_progress = 0.0
+	play_sound("scrap_processor_done")
 	show_world_event("+1 METAL", get_system_world_position("scrap_processor"), Color8(188, 220, 230), EVENT_ICON_CHECK)
 	add_log("Scrap processed into metal.")
 	update_scrap_processor_menu_ui()
@@ -5370,6 +5423,7 @@ func open_crafting_table_menu() -> bool:
 		crafting_table_menu.visible = true
 		update_crafting_table_menu_layout()
 		update_crafting_table_menu_ui()
+		play_sound("crafting_open")
 		queue_redraw()
 		return true
 	return false
@@ -5430,6 +5484,8 @@ func craft_fire_insulation() -> void:
 		update_crafting_table_menu_ui()
 		return
 	fire_insulation_built = true
+	play_sound("crafting_success")
+	play_sound("upgrade_installed")
 	show_world_event("FIRE CHANCE -50%", get_system_world_position("crafting_table"), Color8(255, 206, 120), EVENT_ICON_CHECK, 2.4)
 	show_toast("Fire-Retardant Insulation built", Color8(255, 206, 120), EVENT_ICON_CHECK, 2.0)
 	add_log("Fire-Retardant Insulation built. Fire chance reduced by 50%.")
@@ -5459,6 +5515,7 @@ func open_inventory_menu() -> bool:
 		inventory_menu.visible = true
 		update_inventory_menu_layout()
 		update_inventory_menu_ui()
+		play_sound("inventory_open")
 		queue_redraw()
 		return true
 	return false
@@ -5470,6 +5527,7 @@ func close_inventory_menu() -> bool:
 	inventory_menu.visible = false
 	inventory_selected_slot = -1
 	update_inventory_menu_ui()
+	play_sound("inventory_close")
 	queue_redraw()
 	return true
 
@@ -5484,13 +5542,16 @@ func clear_inventory_selection() -> void:
 func _on_inventory_slot_pressed(slot_index: int) -> void:
 	var inventory := get_active_inventory()
 	if slot_index < 0 or slot_index >= inventory.size():
+		play_sound("inventory_invalid")
 		clear_inventory_selection()
 		return
 	var slot: Dictionary = inventory[slot_index]
 	if String(slot.get("item_id", "")) == "" or int(slot.get("amount", 0)) <= 0:
+		play_sound("inventory_invalid")
 		clear_inventory_selection()
 		return
 	inventory_selected_slot = slot_index
+	play_sound("inventory_slot_select")
 	update_inventory_menu_ui()
 
 
@@ -6873,6 +6934,37 @@ func run_smoke_checks() -> Dictionary:
 	for sound_key in SFX_PATHS.keys():
 		if not sound_players.has(sound_key):
 			failures.append("Missing SFX player: " + String(sound_key))
+	var basic_audio_sfx := {
+		"inventory_open": "res://assets/audio/sfx/inventory_open.wav",
+		"inventory_close": "res://assets/audio/sfx/inventory_close.wav",
+		"inventory_slot_select": "res://assets/audio/sfx/inventory_slot_select.wav",
+		"inventory_invalid": "res://assets/audio/sfx/inventory_invalid.wav",
+		"item_pickup": "res://assets/audio/sfx/item_pickup.wav",
+		"item_transfer": "res://assets/audio/sfx/item_transfer.wav",
+		"ship_storage_update": "res://assets/audio/sfx/ship_storage_update.wav",
+		"scrap_processor_start": "res://assets/audio/sfx/scrap_processor_start.wav",
+		"scrap_processor_loop": "res://assets/audio/sfx/scrap_processor_loop.ogg",
+		"scrap_processor_done": "res://assets/audio/sfx/scrap_processor_done.wav",
+		"crafting_open": "res://assets/audio/sfx/crafting_open.wav",
+		"crafting_success": "res://assets/audio/sfx/crafting_success.wav",
+		"upgrade_installed": "res://assets/audio/sfx/upgrade_installed.wav"
+	}
+	for sound_key in basic_audio_sfx.keys():
+		var audio_path := String(basic_audio_sfx[sound_key])
+		if not SFX_PATHS.has(sound_key):
+			failures.append("Basic audio SFX is not registered: " + String(sound_key))
+		if not FileAccess.file_exists(audio_path):
+			failures.append("Missing basic audio file: " + audio_path)
+		elif load_audio_track(audio_path, LOOPING_SFX_KEYS.has(sound_key)) == null:
+			failures.append("Basic audio file is not importable: " + audio_path)
+	if sound_players.has("scrap_processor_loop"):
+		var loop_player: AudioStreamPlayer = sound_players["scrap_processor_loop"]
+		if loop_player.stream is AudioStreamOggVorbis:
+			var ogg_loop: AudioStreamOggVorbis = loop_player.stream
+			if not ogg_loop.loop:
+				failures.append("Scrap Processor loop OGG is not configured to loop.")
+		else:
+			failures.append("Scrap Processor loop should be an OGG Vorbis stream.")
 	if music_player == null or music_player.stream == null:
 		failures.append("Music player did not start.")
 	elif current_music_key != "peace":
