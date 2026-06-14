@@ -2,7 +2,7 @@ extends Node2D
 
 const BreachRepairRigScript := preload("res://scripts/ui/breach_repair_rig.gd")
 const PopupWindowManagerScript := preload("res://scripts/ui/popup_window_manager.gd")
-const BUILD_VERSION := "0.1025"
+const BUILD_VERSION := "0.1029"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
@@ -17,8 +17,11 @@ const HUD_MIN_HEIGHT := 220.0
 const SPRITE_SOURCE_SIZE := 32.0
 const HULL_BREACH_SOURCE_SIZE := 64.0
 const REACTOR_BOOST_DURATION := 120.0
+const AUTO_FIRE_DELAY := 2.0
 const FIRE_INSULATION_METAL_COST := 3
 const INVENTORY_SLOT_COUNT := 12
+const STORAGE_CRATE_COUNT := 3
+const STORAGE_CRATE_SLOT_COUNT := INVENTORY_SLOT_COUNT * 2
 const INVENTORY_ITEM_COLUMNS := 8
 const INVENTORY_UI_COLUMNS := 8
 const INVENTORY_UI_FRAME_EMPTY := 0
@@ -43,6 +46,7 @@ const POPUP_BREACH := "breach"
 const POPUP_PILOT_POWER := "pilot_power"
 const POPUP_SCRAP_PROCESSOR := "scrap_processor"
 const POPUP_CRAFTING_TABLE := "crafting_table"
+const POPUP_STORAGE_CRATE := "storage_crate"
 const POPUP_INVENTORY := "inventory"
 const POPUP_PAUSE := "pause"
 const BREACH_SEVERITIES := ["crack", "hole", "rupture"]
@@ -111,6 +115,8 @@ var shield_max := 50.0
 var enemy_hull := 80.0
 var enemy_hull_max := 80.0
 var weapon_charge := 35.0
+var auto_fire_enabled := true
+var auto_fire_delay_timer := 0.0
 var enemy_fire_timer := 4.5
 var fire_damage_timer := 2.0
 var pilot_focus_timer := 0.0
@@ -120,6 +126,12 @@ var reactor_boost_bonus := 0
 var pilot_evasive_active := false
 var item_definitions: Dictionary = {}
 var ship_storage: Dictionary = {"scrap": 0, "metal": 0}
+var storage_crate_defs: Array = [
+	{"label": "Storage Crate 1", "grid": Vector2i(21, 8)},
+	{"label": "Storage Crate 2", "grid": Vector2i(22, 8)},
+	{"label": "Storage Crate 3", "grid": Vector2i(21, 10)}
+]
+var storage_crates: Array = []
 var scrap_processor_input: Dictionary = {
 	DEVICE_SCRAP_PROCESSOR_INPUT_1: {"scrap": 0},
 	DEVICE_SCRAP_PROCESSOR_INPUT_2: {"scrap": 0}
@@ -246,6 +258,7 @@ var pilot_power_menu: PanelContainer
 var pilot_power_summary_label: Label
 var pilot_power_hit_chance_label: Label
 var pilot_evasive_button: Button
+var pilot_auto_fire_button: Button
 var pilot_power_labels: Dictionary = {}
 var pilot_power_minus_buttons: Dictionary = {}
 var pilot_power_plus_buttons: Dictionary = {}
@@ -270,6 +283,15 @@ var crafting_table_inventory_slots: Dictionary = {}
 var crafting_table_inventory_labels: Dictionary = {}
 var crafting_table_inventory_icons: Dictionary = {}
 var crafting_table_inventory_backgrounds: Dictionary = {}
+var storage_crate_menu: PanelContainer
+var storage_crate_title_label: Label
+var storage_crate_summary_label: Label
+var storage_crate_grid: GridContainer
+var storage_crate_slot_buttons: Array[Button] = []
+var storage_crate_slot_backgrounds: Array[TextureRect] = []
+var storage_crate_slot_icons: Array[TextureRect] = []
+var storage_crate_slot_labels: Array[Label] = []
+var active_storage_crate_index := -1
 var inventory_menu: PanelContainer
 var inventory_grid: GridContainer
 var inventory_slot_buttons: Array[Button] = []
@@ -384,6 +406,7 @@ func _ready() -> void:
 	multiplayer_url = get_default_multiplayer_url()
 	load_graphics()
 	setup_item_definitions()
+	setup_storage_crates()
 	build_rooms()
 	build_map()
 	setup_room_states()
@@ -425,6 +448,7 @@ func _process(delta: float) -> void:
 	update_timers(delta)
 	update_crafting_table_menu_state()
 	update_scrap_processor_menu_state()
+	update_storage_crate_menu_state()
 	update_pilot_power_menu_state()
 	update_camera(delta)
 	update_world_labels()
@@ -457,6 +481,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 			if close_crafting_table_menu():
+				get_viewport().set_input_as_handled()
+				return
+			if close_storage_crate_menu():
 				get_viewport().set_input_as_handled()
 				return
 			if close_scrap_processor_menu():
@@ -704,6 +731,187 @@ func inventory_create_starting() -> Array:
 	var result: Array = inventory_create_empty()
 	result[0] = {"item_id": "scrap", "amount": 3}
 	return result
+
+
+func storage_crate_create_empty() -> Array:
+	var result: Array = []
+	for _i in range(STORAGE_CRATE_SLOT_COUNT):
+		result.append({"item_id": "", "amount": 0})
+	return result
+
+
+func setup_storage_crates() -> void:
+	storage_crates.clear()
+	for _i in range(STORAGE_CRATE_COUNT):
+		storage_crates.append(storage_crate_create_empty())
+
+
+func ensure_storage_crates() -> void:
+	while storage_crates.size() < STORAGE_CRATE_COUNT:
+		storage_crates.append(storage_crate_create_empty())
+	for crate_index in range(STORAGE_CRATE_COUNT):
+		if not (storage_crates[crate_index] is Array) or (storage_crates[crate_index] as Array).size() != STORAGE_CRATE_SLOT_COUNT:
+			storage_crates[crate_index] = storage_crate_create_empty()
+
+
+func storage_crate_is_valid_index(crate_index: int) -> bool:
+	return crate_index >= 0 and crate_index < STORAGE_CRATE_COUNT
+
+
+func storage_crate_get_inventory(crate_index: int) -> Array:
+	ensure_storage_crates()
+	if not storage_crate_is_valid_index(crate_index):
+		return storage_crate_create_empty()
+	return storage_crates[crate_index]
+
+
+func storage_crate_get_slot(crate_index: int, slot_index: int) -> Dictionary:
+	var inventory: Array = storage_crate_get_inventory(crate_index)
+	if slot_index < 0 or slot_index >= inventory.size():
+		return {}
+	return inventory[slot_index]
+
+
+func storage_crate_count_item(crate_index: int, item_id: String) -> int:
+	if not is_valid_item(item_id) or not storage_crate_is_valid_index(crate_index):
+		return 0
+	var total := 0
+	for slot in storage_crate_get_inventory(crate_index):
+		if String((slot as Dictionary).get("item_id", "")) == String(item_id):
+			total += max(0, int((slot as Dictionary).get("amount", 0)))
+	return total
+
+
+func storage_crates_count_item(item_id: String) -> int:
+	var total := 0
+	for crate_index in range(STORAGE_CRATE_COUNT):
+		total += storage_crate_count_item(crate_index, item_id)
+	return total
+
+
+func storage_crate_add_to_slot(crate_index: int, slot_index: int, item_id: String, amount: int) -> bool:
+	if not storage_crate_is_valid_index(crate_index) or slot_index < 0 or slot_index >= STORAGE_CRATE_SLOT_COUNT or not is_valid_item(item_id) or amount <= 0:
+		play_sound("inventory_invalid")
+		return false
+	var max_stack := get_item_max_stack(item_id)
+	var inventory: Array = storage_crate_get_inventory(crate_index)
+	var slot: Dictionary = inventory[slot_index]
+	var slot_item := String(slot.get("item_id", ""))
+	var slot_amount: int = max(0, int(slot.get("amount", 0)))
+	if slot_item != "" and slot_item != String(item_id):
+		play_sound("inventory_invalid")
+		return false
+	if slot_amount + amount > max_stack:
+		play_sound("inventory_invalid")
+		return false
+	inventory[slot_index] = {"item_id": String(item_id), "amount": slot_amount + amount}
+	storage_crates[crate_index] = inventory
+	update_resource_menus()
+	play_ship_storage_update_sound()
+	return true
+
+
+func storage_crate_add_item_partial(crate_index: int, item_id: String, amount: int) -> int:
+	if not storage_crate_is_valid_index(crate_index) or not is_valid_item(item_id) or amount <= 0:
+		return amount
+	var max_stack := get_item_max_stack(item_id)
+	var remaining := amount
+	var inventory: Array = storage_crate_get_inventory(crate_index)
+	for i in range(inventory.size()):
+		if remaining <= 0:
+			break
+		var slot: Dictionary = inventory[i]
+		if String(slot.get("item_id", "")) != String(item_id):
+			continue
+		var slot_amount: int = max(0, int(slot.get("amount", 0)))
+		var add_amount: int = min(remaining, max(0, max_stack - slot_amount))
+		if add_amount <= 0:
+			continue
+		slot["amount"] = slot_amount + add_amount
+		inventory[i] = slot
+		remaining -= add_amount
+	for i in range(inventory.size()):
+		if remaining <= 0:
+			break
+		var slot: Dictionary = inventory[i]
+		if String(slot.get("item_id", "")) != "" and int(slot.get("amount", 0)) > 0:
+			continue
+		var add_amount: int = min(remaining, max_stack)
+		inventory[i] = {"item_id": String(item_id), "amount": add_amount}
+		remaining -= add_amount
+	storage_crates[crate_index] = inventory
+	return remaining
+
+
+func storage_crate_add_item(crate_index: int, item_id: String, amount: int) -> bool:
+	var remaining := storage_crate_add_item_partial(crate_index, item_id, amount)
+	if remaining != amount:
+		update_resource_menus()
+		play_ship_storage_update_sound()
+	if remaining > 0:
+		play_sound("inventory_invalid")
+	return remaining <= 0
+
+
+func storage_crates_add_item(item_id: String, amount: int) -> bool:
+	if not is_valid_item(item_id) or amount <= 0:
+		return false
+	var remaining := amount
+	for crate_index in range(STORAGE_CRATE_COUNT):
+		remaining = storage_crate_add_item_partial(crate_index, item_id, remaining)
+		if remaining <= 0:
+			break
+	if remaining != amount:
+		update_resource_menus()
+		play_ship_storage_update_sound()
+	if remaining > 0:
+		play_sound("inventory_invalid")
+	return remaining <= 0
+
+
+func storage_crate_remove_from_slot(crate_index: int, slot_index: int, amount: int) -> bool:
+	if not storage_crate_is_valid_index(crate_index) or slot_index < 0 or slot_index >= STORAGE_CRATE_SLOT_COUNT or amount <= 0:
+		play_sound("inventory_invalid")
+		return false
+	var inventory: Array = storage_crate_get_inventory(crate_index)
+	var slot: Dictionary = inventory[slot_index]
+	var slot_amount: int = max(0, int(slot.get("amount", 0)))
+	if slot_amount < amount:
+		play_sound("inventory_invalid")
+		return false
+	slot_amount -= amount
+	if slot_amount <= 0:
+		inventory[slot_index] = {"item_id": "", "amount": 0}
+	else:
+		slot["amount"] = slot_amount
+		inventory[slot_index] = slot
+	storage_crates[crate_index] = inventory
+	update_resource_menus()
+	play_ship_storage_update_sound()
+	return true
+
+
+func get_storage_crate_grid(crate_index: int) -> Vector2i:
+	if not storage_crate_is_valid_index(crate_index):
+		return Vector2i.ZERO
+	return Vector2i(storage_crate_defs[crate_index].get("grid", Vector2i.ZERO))
+
+
+func get_storage_crate_label(crate_index: int) -> String:
+	if not storage_crate_is_valid_index(crate_index):
+		return "Storage Crate"
+	return String(storage_crate_defs[crate_index].get("label", "Storage Crate"))
+
+
+func get_storage_crate_world_position(crate_index: int) -> Vector2:
+	return cell_center(get_storage_crate_grid(crate_index))
+
+
+func active_crew_near_storage_crate(crate_index: int) -> bool:
+	if crew.is_empty() or active_crew < 0 or active_crew >= crew.size() or not storage_crate_is_valid_index(crate_index):
+		return false
+	var actor: Dictionary = crew[active_crew]
+	return Vector2(actor.get("pos", Vector2.ZERO)).distance_to(get_storage_crate_world_position(crate_index)) <= INTERACT_RANGE
 
 
 func ensure_crew_inventory(index: int) -> Array:
@@ -1150,6 +1358,13 @@ func device_storage_remove(device_key: String, item_id: String, amount: int) -> 
 	return device_storage_set(device_key, item_id, device_storage_count(device_key, item_id) - amount)
 
 
+func get_source_storage_crate_index(source: Dictionary) -> int:
+	var crate_index: int = int(source.get("crate_index", active_storage_crate_index))
+	if not storage_crate_is_valid_index(crate_index):
+		return -1
+	return crate_index
+
+
 func inventory_get_source_item(source: Dictionary) -> Dictionary:
 	var source_type := String(source.get("type", ""))
 	if is_scrap_processor_slot(source_type):
@@ -1182,6 +1397,15 @@ func inventory_get_source_item(source: Dictionary) -> Dictionary:
 			if storage_amount <= 0:
 				return {}
 			return {"item_id": storage_item_id, "amount": storage_amount}
+		"storage_crate":
+			var crate_index: int = get_source_storage_crate_index(source)
+			var slot_index: int = int(source.get("index", -1))
+			var slot: Dictionary = storage_crate_get_slot(crate_index, slot_index)
+			var crate_item_id := String(slot.get("item_id", ""))
+			var crate_amount: int = max(0, int(slot.get("amount", 0)))
+			if not is_valid_item(crate_item_id) or crate_amount <= 0:
+				return {}
+			return {"item_id": crate_item_id, "amount": crate_amount}
 		DEVICE_CRAFTING_TABLE_INPUT:
 			var device_item_id := String(source.get("item_id", ""))
 			var device_amount: int = device_storage_count(source_type, device_item_id)
@@ -1202,6 +1426,8 @@ func inventory_remove_from_source(source: Dictionary, item_id: String, amount: i
 			return inventory_remove_from_slot(int(source.get("index", -1)), amount)
 		"ship_storage":
 			return ship_storage_remove(item_id, amount)
+		"storage_crate":
+			return storage_crate_remove_from_slot(get_source_storage_crate_index(source), int(source.get("index", -1)), amount)
 		DEVICE_CRAFTING_TABLE_INPUT:
 			return device_storage_remove(source_type, item_id, amount)
 	return false
@@ -1223,6 +1449,8 @@ func inventory_add_to_target(target: Dictionary, item_id: String, amount: int) -
 				play_sound("inventory_invalid")
 				return false
 			return ship_storage_add(item_id, amount)
+		"storage_crate":
+			return storage_crate_add_to_slot(get_source_storage_crate_index(target), int(target.get("index", -1)), item_id, amount)
 		DEVICE_CRAFTING_TABLE_INPUT:
 			return device_storage_add(target_type, item_id, amount)
 	return false
@@ -1232,7 +1460,7 @@ func inventory_transfer_stack(source: Dictionary, target: Dictionary) -> bool:
 	if source.is_empty() or target.is_empty():
 		play_sound("inventory_invalid")
 		return false
-	if String(source.get("type", "")) == String(target.get("type", "")) and int(source.get("index", -1)) == int(target.get("index", -1)) and String(source.get("item_id", "")) == String(target.get("item_id", "")):
+	if String(source.get("type", "")) == String(target.get("type", "")) and int(source.get("index", -1)) == int(target.get("index", -1)) and String(source.get("item_id", "")) == String(target.get("item_id", "")) and int(source.get("crate_index", -1)) == int(target.get("crate_index", -1)):
 		return false
 	var source_item := inventory_get_source_item(source)
 	if source_item.is_empty():
@@ -1263,10 +1491,11 @@ func update_resource_menus() -> void:
 	update_inventory_menu_ui()
 	update_scrap_processor_menu_ui()
 	update_crafting_table_menu_ui()
+	update_storage_crate_menu_ui()
 
 
 func play_ship_storage_update_sound() -> void:
-	if inventory_menu_is_open() or scrap_processor_menu_is_open() or crafting_table_menu_is_open():
+	if inventory_menu_is_open() or scrap_processor_menu_is_open() or crafting_table_menu_is_open() or storage_crate_menu_is_open():
 		play_sound("ship_storage_update")
 
 
@@ -2595,7 +2824,9 @@ func build_hud() -> void:
 	update_hull_breach_alert_layout()
 
 	hud_panel = PanelContainer.new()
+	hud_panel.visible = false
 	hud_panel.clip_contents = true
+	hud_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_layer.add_child(hud_panel)
 	update_hud_panel_layout()
 
@@ -2622,13 +2853,6 @@ func build_hud() -> void:
 	phase_label = Label.new()
 	phase_label.add_theme_font_size_override("font_size", 15)
 	root.add_child(phase_label)
-
-	pause_button = Button.new()
-	pause_button.text = "Pause / Esc"
-	pause_button.custom_minimum_size = Vector2(120, 26)
-	pause_button.icon = make_atlas_icon(debug_log_texture, 0, 10)
-	pause_button.pressed.connect(toggle_pause)
-	root.add_child(pause_button)
 
 	multiplayer_row = HBoxContainer.new()
 	multiplayer_row.clip_contents = true
@@ -2681,96 +2905,6 @@ func build_hud() -> void:
 	reward_label.clip_text = true
 	root.add_child(reward_label)
 
-	var music_row := HBoxContainer.new()
-	music_row.clip_contents = true
-	music_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	music_row.add_theme_constant_override("separation", 6)
-	root.add_child(music_row)
-
-	var music_title := Label.new()
-	music_title.text = "Music"
-	music_title.custom_minimum_size = Vector2(52, 22)
-	music_row.add_child(music_title)
-
-	var music_down_button := Button.new()
-	music_down_button.text = "-"
-	music_down_button.custom_minimum_size = Vector2(28, 22)
-	music_down_button.pressed.connect(func() -> void: adjust_music_volume(-10))
-	music_row.add_child(music_down_button)
-
-	music_volume_slider = HSlider.new()
-	music_volume_slider.min_value = 0.0
-	music_volume_slider.max_value = 100.0
-	music_volume_slider.step = 5.0
-	music_volume_slider.value = music_volume_percent
-	music_volume_slider.custom_minimum_size = Vector2(96, 22)
-	music_volume_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	music_volume_slider.value_changed.connect(_on_music_volume_changed)
-	music_row.add_child(music_volume_slider)
-
-	var music_up_button := Button.new()
-	music_up_button.text = "+"
-	music_up_button.custom_minimum_size = Vector2(28, 22)
-	music_up_button.pressed.connect(func() -> void: adjust_music_volume(10))
-	music_row.add_child(music_up_button)
-
-	music_mute_button = Button.new()
-	music_mute_button.custom_minimum_size = Vector2(72, 22)
-	music_mute_button.pressed.connect(toggle_music_mute)
-	music_row.add_child(music_mute_button)
-
-	music_volume_label = Label.new()
-	music_volume_label.clip_text = true
-	music_volume_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	music_volume_label.custom_minimum_size = Vector2(76, 22)
-	music_row.add_child(music_volume_label)
-	update_music_volume_ui()
-
-	var sfx_row := HBoxContainer.new()
-	sfx_row.clip_contents = true
-	sfx_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sfx_row.add_theme_constant_override("separation", 6)
-	root.add_child(sfx_row)
-
-	var sfx_title := Label.new()
-	sfx_title.text = "SFX"
-	sfx_title.custom_minimum_size = Vector2(52, 22)
-	sfx_row.add_child(sfx_title)
-
-	var sfx_down_button := Button.new()
-	sfx_down_button.text = "-"
-	sfx_down_button.custom_minimum_size = Vector2(28, 22)
-	sfx_down_button.pressed.connect(func() -> void: adjust_sfx_volume(-10))
-	sfx_row.add_child(sfx_down_button)
-
-	sfx_volume_slider = HSlider.new()
-	sfx_volume_slider.min_value = 0.0
-	sfx_volume_slider.max_value = 100.0
-	sfx_volume_slider.step = 5.0
-	sfx_volume_slider.value = sfx_volume_percent
-	sfx_volume_slider.custom_minimum_size = Vector2(96, 22)
-	sfx_volume_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sfx_volume_slider.value_changed.connect(_on_sfx_volume_changed)
-	sfx_row.add_child(sfx_volume_slider)
-
-	var sfx_up_button := Button.new()
-	sfx_up_button.text = "+"
-	sfx_up_button.custom_minimum_size = Vector2(28, 22)
-	sfx_up_button.pressed.connect(func() -> void: adjust_sfx_volume(10))
-	sfx_row.add_child(sfx_up_button)
-
-	sfx_mute_button = Button.new()
-	sfx_mute_button.custom_minimum_size = Vector2(72, 22)
-	sfx_mute_button.pressed.connect(toggle_sfx_mute)
-	sfx_row.add_child(sfx_mute_button)
-
-	sfx_volume_label = Label.new()
-	sfx_volume_label.clip_text = true
-	sfx_volume_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	sfx_volume_label.custom_minimum_size = Vector2(76, 22)
-	sfx_row.add_child(sfx_volume_label)
-	update_sfx_volume_ui()
-
 	node_a_button = Button.new()
 	node_a_button.text = "Jump: salvage field"
 	node_a_button.visible = false
@@ -2787,6 +2921,7 @@ func build_hud() -> void:
 	build_pilot_power_menu()
 	build_scrap_processor_menu()
 	build_crafting_table_menu()
+	build_storage_crate_menu()
 	build_inventory_menu()
 	build_inventory_drag_preview()
 	build_pause_overlay()
@@ -2835,6 +2970,104 @@ func apply_popup_layout(popup_id: String, panel: Control, panel_size: Vector2, d
 	if popup_window_manager == null:
 		return
 	popup_window_manager.apply_layout(popup_id, panel, panel_size, default_position)
+
+
+func build_audio_settings_controls(parent: VBoxContainer) -> void:
+	var audio_title := Label.new()
+	audio_title.text = "Audio"
+	audio_title.add_theme_font_size_override("font_size", 18)
+	audio_title.add_theme_color_override("font_color", Color8(160, 218, 255))
+	parent.add_child(audio_title)
+
+	var music_row := HBoxContainer.new()
+	music_row.clip_contents = true
+	music_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	music_row.add_theme_constant_override("separation", 6)
+	parent.add_child(music_row)
+
+	var music_title := Label.new()
+	music_title.text = "Music"
+	music_title.custom_minimum_size = Vector2(52, 22)
+	music_row.add_child(music_title)
+
+	var music_down_button := Button.new()
+	music_down_button.text = "-"
+	music_down_button.custom_minimum_size = Vector2(28, 22)
+	music_down_button.pressed.connect(func() -> void: adjust_music_volume(-10))
+	music_row.add_child(music_down_button)
+
+	music_volume_slider = HSlider.new()
+	music_volume_slider.min_value = 0.0
+	music_volume_slider.max_value = 100.0
+	music_volume_slider.step = 5.0
+	music_volume_slider.value = music_volume_percent
+	music_volume_slider.custom_minimum_size = Vector2(160, 22)
+	music_volume_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	music_volume_slider.value_changed.connect(_on_music_volume_changed)
+	music_row.add_child(music_volume_slider)
+
+	var music_up_button := Button.new()
+	music_up_button.text = "+"
+	music_up_button.custom_minimum_size = Vector2(28, 22)
+	music_up_button.pressed.connect(func() -> void: adjust_music_volume(10))
+	music_row.add_child(music_up_button)
+
+	music_mute_button = Button.new()
+	music_mute_button.custom_minimum_size = Vector2(72, 22)
+	music_mute_button.pressed.connect(toggle_music_mute)
+	music_row.add_child(music_mute_button)
+
+	music_volume_label = Label.new()
+	music_volume_label.clip_text = true
+	music_volume_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	music_volume_label.custom_minimum_size = Vector2(90, 22)
+	music_row.add_child(music_volume_label)
+	update_music_volume_ui()
+
+	var sfx_row := HBoxContainer.new()
+	sfx_row.clip_contents = true
+	sfx_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sfx_row.add_theme_constant_override("separation", 6)
+	parent.add_child(sfx_row)
+
+	var sfx_title := Label.new()
+	sfx_title.text = "SFX"
+	sfx_title.custom_minimum_size = Vector2(52, 22)
+	sfx_row.add_child(sfx_title)
+
+	var sfx_down_button := Button.new()
+	sfx_down_button.text = "-"
+	sfx_down_button.custom_minimum_size = Vector2(28, 22)
+	sfx_down_button.pressed.connect(func() -> void: adjust_sfx_volume(-10))
+	sfx_row.add_child(sfx_down_button)
+
+	sfx_volume_slider = HSlider.new()
+	sfx_volume_slider.min_value = 0.0
+	sfx_volume_slider.max_value = 100.0
+	sfx_volume_slider.step = 5.0
+	sfx_volume_slider.value = sfx_volume_percent
+	sfx_volume_slider.custom_minimum_size = Vector2(160, 22)
+	sfx_volume_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sfx_volume_slider.value_changed.connect(_on_sfx_volume_changed)
+	sfx_row.add_child(sfx_volume_slider)
+
+	var sfx_up_button := Button.new()
+	sfx_up_button.text = "+"
+	sfx_up_button.custom_minimum_size = Vector2(28, 22)
+	sfx_up_button.pressed.connect(func() -> void: adjust_sfx_volume(10))
+	sfx_row.add_child(sfx_up_button)
+
+	sfx_mute_button = Button.new()
+	sfx_mute_button.custom_minimum_size = Vector2(72, 22)
+	sfx_mute_button.pressed.connect(toggle_sfx_mute)
+	sfx_row.add_child(sfx_mute_button)
+
+	sfx_volume_label = Label.new()
+	sfx_volume_label.clip_text = true
+	sfx_volume_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	sfx_volume_label.custom_minimum_size = Vector2(90, 22)
+	sfx_row.add_child(sfx_volume_label)
+	update_sfx_volume_ui()
 
 
 func build_pilot_power_menu() -> void:
@@ -2919,6 +3152,11 @@ func build_pilot_power_menu() -> void:
 		plus.pressed.connect(func() -> void: adjust_power_from_pilot_menu(captured_key, 1))
 		row.add_child(plus)
 		pilot_power_plus_buttons[captured_key] = plus
+
+	pilot_auto_fire_button = Button.new()
+	pilot_auto_fire_button.custom_minimum_size = Vector2(0, 34)
+	pilot_auto_fire_button.pressed.connect(func() -> void: toggle_auto_fire("pilot"))
+	root.add_child(pilot_auto_fire_button)
 
 	pilot_evasive_button = Button.new()
 	pilot_evasive_button.text = "Start evasive manoeuvres"
@@ -3242,6 +3480,111 @@ func build_crafting_table_menu() -> void:
 
 	update_crafting_table_menu_layout()
 	update_crafting_table_menu_ui()
+
+
+func build_storage_crate_menu() -> void:
+	storage_crate_menu = PanelContainer.new()
+	storage_crate_menu.visible = false
+	storage_crate_menu.mouse_filter = Control.MOUSE_FILTER_STOP
+	storage_crate_menu.custom_minimum_size = Vector2(430, 360)
+	hud_layer.add_child(storage_crate_menu)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_bottom", 12)
+	storage_crate_menu.add_child(margin)
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 8)
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	margin.add_child(root)
+
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 8)
+	root.add_child(title_row)
+
+	var icon := TextureRect.new()
+	icon.texture = make_inventory_ui_texture(INVENTORY_UI_FRAME_STORAGE)
+	icon.custom_minimum_size = Vector2(38, 38)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.stretch_mode = TextureRect.STRETCH_SCALE
+	title_row.add_child(icon)
+
+	storage_crate_title_label = Label.new()
+	storage_crate_title_label.text = "Storage Crate"
+	storage_crate_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	storage_crate_title_label.add_theme_font_size_override("font_size", 22)
+	storage_crate_title_label.add_theme_color_override("font_color", Color8(238, 246, 255))
+	storage_crate_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(storage_crate_title_label)
+	configure_popup_drag_handle(POPUP_STORAGE_CRATE, storage_crate_menu, title_row)
+
+	var close_button := Button.new()
+	close_button.text = "Close"
+	close_button.custom_minimum_size = Vector2(76, 28)
+	close_button.pressed.connect(func() -> void: close_storage_crate_menu())
+	title_row.add_child(close_button)
+
+	storage_crate_summary_label = Label.new()
+	storage_crate_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root.add_child(storage_crate_summary_label)
+
+	storage_crate_grid = GridContainer.new()
+	storage_crate_grid.columns = 6
+	storage_crate_grid.add_theme_constant_override("h_separation", 8)
+	storage_crate_grid.add_theme_constant_override("v_separation", 8)
+	root.add_child(storage_crate_grid)
+
+	storage_crate_slot_buttons.clear()
+	storage_crate_slot_backgrounds.clear()
+	storage_crate_slot_icons.clear()
+	storage_crate_slot_labels.clear()
+	for slot_index in range(STORAGE_CRATE_SLOT_COUNT):
+		var button := Button.new()
+		button.flat = true
+		button.clip_contents = true
+		button.focus_mode = Control.FOCUS_NONE
+		button.mouse_filter = Control.MOUSE_FILTER_STOP
+		button.custom_minimum_size = Vector2(50, 50)
+		button.gui_input.connect(_on_inventory_source_gui_input.bind({"type": "storage_crate", "index": slot_index}))
+		storage_crate_grid.add_child(button)
+		storage_crate_slot_buttons.append(button)
+
+		var background := TextureRect.new()
+		background.texture = make_inventory_ui_texture(INVENTORY_UI_FRAME_STORAGE)
+		background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		background.stretch_mode = TextureRect.STRETCH_SCALE
+		background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		button.add_child(background)
+		storage_crate_slot_backgrounds.append(background)
+
+		var item_icon := TextureRect.new()
+		item_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		item_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		item_icon.position = Vector2(9, 5)
+		item_icon.size = Vector2(32, 32)
+		button.add_child(item_icon)
+		storage_crate_slot_icons.append(item_icon)
+
+		var amount_label := Label.new()
+		amount_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		amount_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		amount_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		amount_label.position = Vector2(2, 31)
+		amount_label.size = Vector2(44, 16)
+		amount_label.clip_text = true
+		amount_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		amount_label.add_theme_font_size_override("font_size", 12)
+		amount_label.add_theme_color_override("font_color", Color8(244, 248, 255))
+		amount_label.add_theme_color_override("font_outline_color", Color8(4, 6, 10))
+		amount_label.add_theme_constant_override("outline_size", 3)
+		button.add_child(amount_label)
+		storage_crate_slot_labels.append(amount_label)
+
+	update_storage_crate_menu_layout()
+	update_storage_crate_menu_ui()
 
 
 func build_inventory_menu() -> void:
@@ -3588,6 +3931,8 @@ func build_pause_overlay() -> void:
 	pause_menu_button.pressed.connect(return_to_mode_menu)
 	title_row.add_child(pause_menu_button)
 
+	build_audio_settings_controls(root)
+
 	var debug_actions_title := Label.new()
 	debug_actions_title.text = "Debug / Test"
 	debug_actions_title.add_theme_font_size_override("font_size", 18)
@@ -3917,6 +4262,11 @@ func handle_left_click(pos: Vector2) -> void:
 		queue_action_to_hazard(hazard)
 		return
 
+	var storage_crate_index := find_clicked_storage_crate_index(world_pos)
+	if storage_crate_index != -1:
+		queue_action_to_storage_crate(storage_crate_index)
+		return
+
 	var sys_key: String = find_clicked_system_key(world_pos)
 	if sys_key != "":
 		queue_action_to_system("system", sys_key)
@@ -3942,6 +4292,14 @@ func queue_action_to_hazard(hazard: Dictionary) -> void:
 	queued_action = {"type": "hazard", "target": int(hazard["id"])}
 	set_move_target_cell(hazard["grid"])
 	add_log("Moving to " + ("fire." if hazard["type"] == "fire" else "hull breach."))
+
+
+func queue_action_to_storage_crate(crate_index: int) -> void:
+	if not storage_crate_is_valid_index(crate_index):
+		return
+	queued_action = {"type": "storage_crate", "target": crate_index}
+	set_move_target_cell(get_storage_crate_grid(crate_index))
+	add_log("Moving to " + get_storage_crate_label(crate_index) + ".")
 
 
 func set_move_target_cell(cell: Vector2i) -> void:
@@ -4035,6 +4393,10 @@ func update_queued_action() -> void:
 				start_task("extinguish_fire", "Extinguish fire", hazard_id, hazard_world_position(hazard), 2.7)
 			elif hazard["type"] == "breach":
 				open_breach_minigame(hazard_id)
+		"storage_crate":
+			var crate_index: int = int(queued_action["target"])
+			queued_action.clear()
+			open_storage_crate_menu(crate_index)
 
 
 func find_clicked_system_key(pos: Vector2) -> String:
@@ -4046,6 +4408,14 @@ func find_clicked_system_key(pos: Vector2) -> String:
 		if rect.has_point(pos):
 			return key
 	return ""
+
+
+func find_clicked_storage_crate_index(pos: Vector2) -> int:
+	for crate_index in range(STORAGE_CRATE_COUNT):
+		var rect := Rect2(get_storage_crate_world_position(crate_index) - Vector2(34, 34), Vector2(68, 68))
+		if rect.has_point(pos):
+			return crate_index
+	return -1
 
 
 func find_clicked_hazard(pos: Vector2) -> Dictionary:
@@ -4076,6 +4446,11 @@ func interact_nearby() -> void:
 		toggle_bulkhead(bulkhead_index)
 		return
 
+	var storage_crate_index := find_nearest_storage_crate_index()
+	if storage_crate_index != -1:
+		open_storage_crate_menu(storage_crate_index)
+		return
+
 	var sys_key := find_nearest_system_key()
 	if sys_key == "":
 		add_log("Nothing in range.")
@@ -4092,7 +4467,7 @@ func use_system(sys_key: String) -> void:
 
 	match sys_key:
 		"weapons":
-			fire_player_weapon()
+			toggle_auto_fire("weapons")
 		"pilot":
 			if standalone_pilot_power_menu_enabled():
 				open_pilot_power_menu()
@@ -4221,8 +4596,12 @@ func get_task_efficiency(task_type: String, target) -> float:
 			return 1.0
 
 
-func get_combat_reward_scrap() -> int:
-	return 24 if crew_has_role("Quartermaster") else 18
+func get_combat_reward_scrap(variant: String = "") -> int:
+	var reward_variant: String = variant if variant != "" else enemy_variant
+	var base_reward: int = 36 if reward_variant == "heavy" else 18
+	if crew_has_role("Quartermaster"):
+		base_reward += 12 if reward_variant == "heavy" else 6
+	return base_reward
 
 
 func open_breach_minigame(hazard_id: int) -> void:
@@ -4467,8 +4846,13 @@ func update_combat(delta: float) -> void:
 		var weapon_power := float(get_effective_power("weapons"))
 		weapon_charge = min(100.0, weapon_charge + delta * (7.0 + weapon_power * 7.5) * get_station_bonus("weapons"))
 		if previous_weapon_charge < 100.0 and weapon_charge >= 100.0:
+			auto_fire_delay_timer = 0.0
 			play_sound("weapon_charged")
 			play_sound("weapon_ready")
+
+	update_auto_fire(delta)
+	if game_phase != "combat" or not enemy_active:
+		return
 
 	if system_is_online("shields") and get_effective_power("shields") > 0:
 		var shield_power := float(get_effective_power("shields"))
@@ -4483,7 +4867,40 @@ func update_combat(delta: float) -> void:
 		enemy_attack()
 
 
-func fire_player_weapon() -> void:
+func can_auto_fire_weapon() -> bool:
+	return auto_fire_enabled and game_phase == "combat" and enemy_active and system_is_online("weapons") and get_effective_power("weapons") > 0 and weapon_charge >= 100.0
+
+
+func update_auto_fire(delta: float) -> void:
+	if not can_auto_fire_weapon():
+		auto_fire_delay_timer = 0.0
+		return
+	auto_fire_delay_timer += delta
+	if pilot_power_menu_is_open():
+		update_pilot_power_menu_ui()
+	if auto_fire_delay_timer >= AUTO_FIRE_DELAY:
+		fire_player_weapon(true)
+
+
+func set_auto_fire_enabled(enabled: bool) -> void:
+	auto_fire_enabled = enabled
+	auto_fire_delay_timer = 0.0
+	update_pilot_power_menu_ui()
+	update_hud()
+	queue_redraw()
+
+
+func toggle_auto_fire(source_system: String = "weapons") -> void:
+	set_auto_fire_enabled(not auto_fire_enabled)
+	var label := "Auto-fire ON" if auto_fire_enabled else "Auto-fire OFF"
+	var color := Color8(126, 244, 148) if auto_fire_enabled else Color8(255, 206, 120)
+	var event_pos := get_system_world_position(source_system) if systems.has(source_system) else get_system_world_position("weapons")
+	show_world_event(label, event_pos, color, EVENT_ICON_POWER, 1.4)
+	show_toast(label, color, EVENT_ICON_POWER, 1.6)
+	add_log(label + ". Manual fire still has no delay.")
+
+
+func fire_player_weapon(auto_fire: bool = false) -> void:
 	if game_phase != "combat":
 		play_sound("error_buzz")
 		add_log("No active target.")
@@ -4505,10 +4922,11 @@ func fire_player_weapon() -> void:
 	var damage := 16.0 + float(power) * 5.0
 	enemy_hull = max(0.0, enemy_hull - damage)
 	weapon_charge = 0.0
+	auto_fire_delay_timer = 0.0
 	weapon_fire_flash = 0.22
 	play_sound("player_fire")
 	show_screen_event("-" + str(int(damage)), get_enemy_sprite_rect().get_center() + Vector2(64, -18), Color8(255, 160, 84), EVENT_ICON_IMPACT)
-	add_log("Weapons hit enemy hull for " + str(int(damage)) + ".")
+	add_log(("Auto-fire" if auto_fire else "Manual fire") + " hit enemy hull for " + str(int(damage)) + ".")
 
 	if enemy_hull <= 0.0:
 		win_combat()
@@ -4849,15 +5267,20 @@ func start_ship_shake(duration: float, strength: float) -> void:
 
 
 func win_combat() -> void:
+	var defeated_variant := enemy_variant
 	game_phase = "reward"
 	enemy_active = false
 	enemy_variant = "standard"
+	auto_fire_delay_timer = 0.0
 	heavy_breach_warning_timer = 0.0
 	heavy_breach_warning_sys_key = ""
-	var reward_scrap := get_combat_reward_scrap()
-	ship_storage_add("scrap", reward_scrap)
+	var reward_scrap := get_combat_reward_scrap(defeated_variant)
+	var stored_all := storage_crates_add_item("scrap", reward_scrap)
 	show_toast("Jump ready", Color8(126, 244, 148), EVENT_ICON_CHECK, 2.4)
-	add_log("Enemy disabled. Reward: " + str(reward_scrap) + " scrap.")
+	if stored_all:
+		add_log("Enemy disabled. Reward stored in Tech crates: " + str(reward_scrap) + " scrap.")
+	else:
+		add_log("Enemy disabled. Tech crates are full; some salvage could not be stored.")
 
 
 func start_enemy_encounter() -> void:
@@ -4906,6 +5329,7 @@ func start_enemy_encounter_with_variant(variant: String) -> void:
 	enemy_hull = enemy_hull_max
 	enemy_fire_timer = 3.6 if enemy_variant == "heavy" else 4.5
 	weapon_charge = min(100.0, max(weapon_charge, 35.0))
+	auto_fire_delay_timer = 0.0
 	show_toast(("Heavy raider incoming" if enemy_variant == "heavy" else "Enemy incoming"), Color8(255, 146, 92), EVENT_ICON_ENEMY, 2.3)
 	add_log(("Heavy raider" if enemy_variant == "heavy" else "Enemy raider") + " arrived. Combat started.")
 
@@ -5421,6 +5845,18 @@ func find_nearest_system_key() -> String:
 	return best_key
 
 
+func find_nearest_storage_crate_index() -> int:
+	var actor: Dictionary = crew[active_crew]
+	var best_index := -1
+	var best_dist: float = INF
+	for crate_index in range(STORAGE_CRATE_COUNT):
+		var dist: float = Vector2(actor["pos"]).distance_to(get_storage_crate_world_position(crate_index))
+		if dist <= INTERACT_RANGE and dist < best_dist:
+			best_index = crate_index
+			best_dist = dist
+	return best_index
+
+
 func system_is_actionable(sys_key: String) -> bool:
 	if not systems.has(sys_key):
 		return false
@@ -5575,30 +6011,14 @@ func get_ship_world_rect() -> Rect2:
 
 
 func get_hud_rect() -> Rect2:
-	var viewport_size := get_viewport_rect().size
-	if viewport_size.x <= HUD_SAFE_MARGIN * 2.0 or viewport_size.y <= HUD_SAFE_MARGIN * 2.0:
-		return Rect2(Vector2.ZERO, Vector2(max(0.0, viewport_size.x), max(0.0, viewport_size.y)))
-	var usable_width: float = viewport_size.x - HUD_SAFE_MARGIN * 2.0
-	var usable_height: float = viewport_size.y - HUD_SAFE_MARGIN * 2.0
-	var min_width: float = min(HUD_MIN_WIDTH, usable_width)
-	var min_height: float = min(HUD_MIN_HEIGHT, usable_height)
-	var width: float = min(HUD_RECT.size.x, usable_width)
-	if viewport_size.x < HUD_RECT.position.x + HUD_RECT.size.x + HUD_SAFE_MARGIN:
-		width = min(width, max(min_width, viewport_size.x * 0.34))
-	width = clampf(width, min_width, usable_width)
-	var x: float = clampf(viewport_size.x - width - HUD_SAFE_MARGIN, HUD_SAFE_MARGIN, viewport_size.x - width)
-	var y: float = min(HUD_RECT.position.y, max(HUD_SAFE_MARGIN, viewport_size.y - min_height - HUD_SAFE_MARGIN))
-	var height: float = min(HUD_RECT.size.y, max(min_height, viewport_size.y - y - HUD_SAFE_MARGIN))
-	height = min(height, usable_height)
-	return Rect2(Vector2(x, y), Vector2(width, height))
+	return Rect2(Vector2.ZERO, Vector2.ZERO)
 
 
 func get_play_view_rect() -> Rect2:
 	var viewport_size := get_viewport_rect().size
-	var hud_rect := get_hud_rect()
 	var left := 24.0
 	var top := 64.0
-	var right: float = min(hud_rect.position.x - 36.0, viewport_size.x - 24.0)
+	var right: float = viewport_size.x - 24.0
 	var bottom: float = viewport_size.y - 86.0
 	return Rect2(Vector2(left, top), Vector2(max(320.0, right - left), max(260.0, bottom - top)))
 
@@ -5680,10 +6100,9 @@ func update_version_label_layout() -> void:
 func update_hud_panel_layout() -> void:
 	if not hud_panel:
 		return
-	var rect := get_hud_rect()
-	hud_panel.position = rect.position
-	hud_panel.custom_minimum_size = rect.size
-	hud_panel.size = rect.size
+	hud_panel.position = Vector2.ZERO
+	hud_panel.custom_minimum_size = Vector2.ZERO
+	hud_panel.size = Vector2.ZERO
 
 
 func update_pilot_power_menu_layout() -> void:
@@ -5737,6 +6156,28 @@ func update_crafting_table_menu_layout() -> void:
 		clampf(anchor.y, min_pos.y, max_pos.y)
 	)
 	apply_popup_layout(POPUP_CRAFTING_TABLE, crafting_table_menu, panel_size, default_position)
+
+
+func update_storage_crate_menu_layout() -> void:
+	if not storage_crate_menu:
+		return
+	var view_rect := get_play_view_rect()
+	var viewport_size := get_viewport_rect().size
+	var panel_size := Vector2(min(450.0, max(340.0, view_rect.size.x - 32.0)), min(390.0, max(340.0, viewport_size.y - 32.0)))
+	var anchor := get_viewport_rect().size * 0.5
+	if storage_crate_is_valid_index(active_storage_crate_index):
+		anchor = world_to_screen(get_storage_crate_world_position(active_storage_crate_index)) + Vector2(34, -130)
+	var min_pos := Vector2(view_rect.position.x + 12.0, 16.0)
+	var max_pos := Vector2(view_rect.end.x - panel_size.x - 12.0, viewport_size.y - panel_size.y - 16.0)
+	if max_pos.x < min_pos.x:
+		max_pos.x = min_pos.x
+	if max_pos.y < min_pos.y:
+		max_pos.y = min_pos.y
+	var default_position := Vector2(
+		clampf(anchor.x, min_pos.x, max_pos.x),
+		clampf(anchor.y, min_pos.y, max_pos.y)
+	)
+	apply_popup_layout(POPUP_STORAGE_CRATE, storage_crate_menu, panel_size, default_position)
 
 
 func update_inventory_menu_layout() -> void:
@@ -6111,6 +6552,74 @@ func close_crafting_table_menu() -> bool:
 	return true
 
 
+func storage_crate_menu_is_open() -> bool:
+	return storage_crate_menu != null and storage_crate_menu.visible
+
+
+func can_use_storage_crate_menu(crate_index: int) -> bool:
+	if game_mode == GAME_MODE_MENU or game_paused or game_phase == "finished" or game_phase == "lost":
+		return false
+	return active_crew_near_storage_crate(crate_index)
+
+
+func open_storage_crate_menu(crate_index: int) -> bool:
+	if not can_use_storage_crate_menu(crate_index):
+		return false
+	active_storage_crate_index = crate_index
+	if storage_crate_menu:
+		storage_crate_menu.visible = true
+		update_storage_crate_menu_layout()
+		update_storage_crate_menu_ui()
+		play_sound("inventory_open")
+		queue_redraw()
+		return true
+	return false
+
+
+func close_storage_crate_menu() -> bool:
+	if not storage_crate_menu_is_open():
+		return false
+	storage_crate_menu.visible = false
+	active_storage_crate_index = -1
+	update_storage_crate_menu_ui()
+	play_sound("inventory_close")
+	queue_redraw()
+	return true
+
+
+func update_storage_crate_menu_state() -> void:
+	if not storage_crate_menu_is_open():
+		return
+	if not can_use_storage_crate_menu(active_storage_crate_index):
+		close_storage_crate_menu()
+		return
+	update_storage_crate_menu_layout()
+	update_storage_crate_menu_ui()
+
+
+func update_storage_crate_menu_ui() -> void:
+	if storage_crate_menu == null:
+		return
+	var crate_inventory: Array = storage_crate_get_inventory(active_storage_crate_index) if storage_crate_is_valid_index(active_storage_crate_index) else storage_crate_create_empty()
+	if storage_crate_title_label:
+		storage_crate_title_label.text = get_storage_crate_label(active_storage_crate_index)
+	if storage_crate_summary_label:
+		storage_crate_summary_label.text = "24 slots | Scrap %d | Metal %d" % [storage_crate_count_item(active_storage_crate_index, "scrap"), storage_crate_count_item(active_storage_crate_index, "metal")]
+	for i in range(storage_crate_slot_buttons.size()):
+		var slot: Dictionary = crate_inventory[i] if i < crate_inventory.size() else {"item_id": "", "amount": 0}
+		var item_id := String(slot.get("item_id", ""))
+		var amount: int = max(0, int(slot.get("amount", 0)))
+		var occupied: bool = is_valid_item(item_id) and amount > 0
+		if storage_crate_slot_buttons[i]:
+			storage_crate_slot_buttons[i].tooltip_text = get_item_tooltip(item_id, amount) if occupied else "Storage slot"
+		if storage_crate_slot_backgrounds[i]:
+			storage_crate_slot_backgrounds[i].texture = make_inventory_ui_texture(INVENTORY_UI_FRAME_STORAGE)
+		if storage_crate_slot_icons[i]:
+			storage_crate_slot_icons[i].texture = get_item_icon(item_id) if occupied else null
+		if storage_crate_slot_labels[i]:
+			storage_crate_slot_labels[i].text = str(amount) if occupied and amount > 1 else ""
+
+
 func update_crafting_table_menu_state() -> void:
 	if not crafting_table_menu_is_open():
 		return
@@ -6331,13 +6840,16 @@ func _on_inventory_source_gui_input(event: InputEvent, source: Dictionary) -> vo
 	var mouse_event := event as InputEventMouseButton
 	if mouse_event.button_index != MOUSE_BUTTON_LEFT:
 		return
+	var resolved_source := source.duplicate(true)
+	if String(resolved_source.get("type", "")) == "storage_crate" and not resolved_source.has("crate_index"):
+		resolved_source["crate_index"] = active_storage_crate_index
 	if mouse_event.pressed and mouse_event.double_click:
-		handle_inventory_source_double_click(source)
+		handle_inventory_source_double_click(resolved_source)
 		return
 	if not inventory_menu_is_open():
 		return
 	if mouse_event.pressed:
-		start_inventory_drag(source)
+		start_inventory_drag(resolved_source)
 	else:
 		complete_inventory_drag(get_viewport().get_mouse_position())
 
@@ -6393,6 +6905,10 @@ func get_inventory_drop_target(global_pos: Vector2) -> Dictionary:
 		var crafting_slot: Control = crafting_table_inventory_slots[crafting_device_key]
 		if crafting_slot.get_global_rect().has_point(global_pos):
 			return {"type": String(crafting_device_key), "item_id": inventory_device_item_id(String(crafting_device_key))}
+	if storage_crate_menu_is_open():
+		for i in range(storage_crate_slot_buttons.size()):
+			if storage_crate_slot_buttons[i].get_global_rect().has_point(global_pos):
+				return {"type": "storage_crate", "crate_index": active_storage_crate_index, "index": i}
 	return {}
 
 
@@ -6428,6 +6944,8 @@ func get_open_device_inventory_popup_ids() -> Array:
 		result.append(POPUP_SCRAP_PROCESSOR)
 	if crafting_table_menu_is_open():
 		result.append(POPUP_CRAFTING_TABLE)
+	if storage_crate_menu_is_open():
+		result.append(POPUP_STORAGE_CRATE)
 	return result
 
 
@@ -6437,6 +6955,26 @@ func get_device_inventory_double_click_target(popup_id: String, item_id: String,
 			return get_first_device_slot_target_with_space(SCRAP_PROCESSOR_INPUT_SLOT_KEYS, item_id, amount)
 		POPUP_CRAFTING_TABLE:
 			return get_first_device_slot_target_with_space(CRAFTING_TABLE_INPUT_SLOT_KEYS, item_id, amount)
+		POPUP_STORAGE_CRATE:
+			return get_first_storage_crate_slot_target_with_space(active_storage_crate_index, item_id, amount)
+	return {}
+
+
+func get_first_storage_crate_slot_target_with_space(crate_index: int, item_id: String, amount: int) -> Dictionary:
+	if amount <= 0 or not is_valid_item(item_id) or not storage_crate_is_valid_index(crate_index):
+		return {}
+	var max_stack := get_item_max_stack(item_id)
+	var inventory: Array = storage_crate_get_inventory(crate_index)
+	for i in range(inventory.size()):
+		var slot: Dictionary = inventory[i]
+		var slot_item := String(slot.get("item_id", ""))
+		var slot_amount: int = max(0, int(slot.get("amount", 0)))
+		if slot_item == String(item_id) and slot_amount + amount <= max_stack:
+			return {"type": "storage_crate", "crate_index": crate_index, "index": i}
+	for i in range(inventory.size()):
+		var slot: Dictionary = inventory[i]
+		if String(slot.get("item_id", "")) == "" or int(slot.get("amount", 0)) <= 0:
+			return {"type": "storage_crate", "crate_index": crate_index, "index": i}
 	return {}
 
 
@@ -6459,6 +6997,8 @@ func get_inventory_popup_panel(popup_id: String) -> PanelContainer:
 			return scrap_processor_menu
 		POPUP_CRAFTING_TABLE:
 			return crafting_table_menu
+		POPUP_STORAGE_CRATE:
+			return storage_crate_menu
 	return null
 
 
@@ -6493,7 +7033,7 @@ func update_inventory_target_popup_flashes(delta: float) -> void:
 
 
 func update_inventory_target_popup_flash_styles() -> void:
-	for popup_id in [POPUP_SCRAP_PROCESSOR, POPUP_CRAFTING_TABLE]:
+	for popup_id in [POPUP_SCRAP_PROCESSOR, POPUP_CRAFTING_TABLE, POPUP_STORAGE_CRATE]:
 		var panel := get_inventory_popup_panel(String(popup_id))
 		if panel == null:
 			continue
@@ -6635,6 +7175,13 @@ func update_pilot_power_menu_ui() -> void:
 	if pilot_power_hit_chance_label:
 		pilot_power_hit_chance_label.text = "Enemy hit chance %d%% | Dodge %d%%" % [get_enemy_hit_chance_percent(), get_dodge_chance_percent()]
 
+	if pilot_auto_fire_button:
+		var auto_fire_text := "Auto-fire: ON (2s delay)" if auto_fire_enabled else "Auto-fire: OFF"
+		if auto_fire_enabled and can_auto_fire_weapon() and auto_fire_delay_timer > 0.0:
+			auto_fire_text = "Auto-fire: ON (fires in %.1fs)" % maxf(0.0, AUTO_FIRE_DELAY - auto_fire_delay_timer)
+		pilot_auto_fire_button.text = auto_fire_text
+		pilot_auto_fire_button.disabled = not pilot_power_menu_is_open()
+
 	for key in power_order:
 		if not power_alloc.has(key) or not systems.has(key):
 			continue
@@ -6698,8 +7245,6 @@ func set_game_paused(paused: bool) -> void:
 		close_scrap_processor_menu()
 		close_crafting_table_menu()
 	game_paused = paused
-	if pause_button:
-		pause_button.text = "Resume / Esc" if game_paused else "Pause / Esc"
 	update_pause_overlay_ui()
 	queue_redraw()
 
@@ -7141,12 +7686,18 @@ func get_nearby_prompt() -> String:
 		var bulkhead: Dictionary = bulkheads[bulkhead_index]
 		return "Nearby: " + String(bulkhead["label"]) + (" sealed" if bool(bulkhead.get("closed", false)) else " open") + " bulkhead - press E"
 
+	var storage_crate_index := find_nearest_storage_crate_index()
+	if storage_crate_index != -1:
+		return "Nearby: " + get_storage_crate_label(storage_crate_index) + " - press E"
+
 	var sys_key: String = find_nearest_system_key()
 	if sys_key == "":
 		return ""
 	var sys: Dictionary = systems[sys_key]
 	if float(sys["hp"]) < float(sys["max_hp"]):
 		return "Nearby: damaged " + String(sys["label"]) + " - press E to repair"
+	if sys_key == "weapons":
+		return "Nearby: Weapons auto-fire " + ("ON" if auto_fire_enabled else "OFF") + " - press E to toggle"
 	return "Nearby: " + String(sys["label"]) + " - press E to use"
 
 
@@ -7157,6 +7708,7 @@ func _draw() -> void:
 	draw_decorations()
 	draw_bulkheads()
 	draw_systems()
+	draw_storage_crates()
 	draw_status_bars()
 	draw_hazards()
 	draw_containment_feedback()
@@ -7398,6 +7950,72 @@ func draw_warning_stripes(start: Vector2i, end: Vector2i) -> void:
 		var r := cell_rect(Vector2i(x, start.y), 8.0)
 		draw_rect(Rect2(r.position + Vector2(0, r.size.y - screen_length(5.0)), Vector2(r.size.x, screen_length(5.0))), Color8(175, 135, 42))
 		draw_line(r.position + Vector2(screen_length(2.0), r.size.y - screen_length(1.0)), r.position + Vector2(screen_length(10.0), r.size.y - screen_length(5.0)), Color8(28, 28, 24), screen_stroke(2.0))
+
+
+func draw_storage_crates() -> void:
+	for crate_index in range(STORAGE_CRATE_COUNT):
+		var grid := get_storage_crate_grid(crate_index)
+		var rect := cell_rect(grid, 12.0)
+		var total_items: int = storage_crate_count_item(crate_index, "scrap") + storage_crate_count_item(crate_index, "metal")
+		var has_items := total_items > 0
+		var body_color := Color8(70, 58, 44)
+		var panel_color := Color8(45, 55, 63)
+		var trim_color := Color8(188, 142, 67)
+		var light_color := Color8(95, 212, 255)
+		if not has_items:
+			body_color = Color8(50, 53, 54)
+			panel_color = Color8(37, 44, 49)
+			trim_color = Color8(108, 102, 91)
+			light_color = Color8(92, 100, 106)
+
+		var body := rect.grow(-screen_length(5.0))
+		draw_rect(Rect2(body.position + screen_vector(Vector2(3, 4)), body.size), Color8(0, 0, 0, 70))
+		draw_rect(body, Color8(15, 20, 25))
+		draw_rect(body.grow(-screen_length(2.0)), body_color)
+		draw_rect(body.grow(-screen_length(2.0)), trim_color, false, screen_stroke(2.0))
+
+		var lid_panel := Rect2(body.position + screen_vector(Vector2(8, 6)), Vector2(body.size.x - screen_length(16.0), screen_length(17.0)))
+		draw_rect(lid_panel, panel_color)
+		draw_rect(lid_panel, Color8(13, 18, 23), false, screen_stroke(2.0))
+		draw_line(Vector2(lid_panel.position.x + screen_length(4.0), lid_panel.position.y + lid_panel.size.y * 0.5), Vector2(lid_panel.end.x - screen_length(4.0), lid_panel.position.y + lid_panel.size.y * 0.5), Color8(122, 137, 146), screen_stroke(2.0))
+
+		var cap_size := screen_vector(Vector2(12, 12))
+		var cap_positions := [
+			body.position,
+			body.position + Vector2(body.size.x - cap_size.x, 0),
+			body.position + Vector2(0, body.size.y - cap_size.y),
+			body.position + body.size - cap_size
+		]
+		for cap_pos in cap_positions:
+			var cap_rect := Rect2(cap_pos, cap_size)
+			draw_rect(cap_rect, Color8(127, 139, 148))
+			draw_rect(cap_rect.grow(-screen_length(3.0)), Color8(32, 41, 49))
+
+		var seam_x := body.position.x + body.size.x * 0.5
+		draw_line(Vector2(seam_x, body.position.y + screen_length(5.0)), Vector2(seam_x, body.end.y - screen_length(5.0)), Color8(24, 20, 17), screen_stroke(2.0))
+		var handle_rect := Rect2(Vector2(seam_x - screen_length(13.0), body.position.y + screen_length(13.0)), screen_vector(Vector2(26, 7)))
+		draw_rect(handle_rect, Color8(24, 30, 36))
+		draw_rect(handle_rect.grow(-screen_length(2.0)), Color8(128, 143, 152), false, screen_stroke(2.0))
+		var latch_rect := Rect2(Vector2(seam_x - screen_length(6.0), body.position.y + body.size.y * 0.52), screen_vector(Vector2(12, 10)))
+		draw_rect(latch_rect, Color8(145, 98, 39))
+		draw_rect(latch_rect.grow(-screen_length(3.0)), Color8(245, 154, 66))
+
+		var stripe_rect := Rect2(body.position + Vector2(screen_length(9.0), body.size.y - screen_length(17.0)), Vector2(body.size.x - screen_length(18.0), screen_length(8.0)))
+		draw_rect(stripe_rect, Color8(23, 28, 31))
+		for stripe_index in range(4):
+			var stripe_x := stripe_rect.position.x + screen_length(3.0 + float(stripe_index) * 9.0)
+			draw_line(Vector2(stripe_x, stripe_rect.end.y), Vector2(stripe_x + screen_length(7.0), stripe_rect.position.y), Color8(218, 157, 65), screen_stroke(2.0))
+
+		var light_center := body.position + Vector2(body.size.x - screen_length(9.0), screen_length(9.0))
+		draw_circle(light_center, max(2.0, screen_length(3.2)), Color8(10, 18, 22))
+		draw_circle(light_center, max(1.0, screen_length(1.8)), light_color)
+		if total_items > 0:
+			draw_feedback_icon(EVENT_ICON_CHECK, rect.position + Vector2(rect.size.x - screen_length(12.0), screen_length(12.0)), max(14.0, screen_length(16.0)), 0.9)
+			var count_text := str(min(total_items, 99))
+			var badge_rect := Rect2(body.position + Vector2(screen_length(7.0), body.size.y - screen_length(17.0)), screen_vector(Vector2(22, 12)))
+			draw_rect(badge_rect, Color8(16, 20, 24, 220))
+			draw_rect(badge_rect, Color8(209, 157, 74), false, screen_stroke(1.0))
+			draw_string(ThemeDB.fallback_font, badge_rect.position + screen_vector(Vector2(4, 9)), count_text, HORIZONTAL_ALIGNMENT_LEFT, -1, max(9.0, screen_length(11.0)), Color8(244, 230, 190))
 
 
 func draw_systems() -> void:
@@ -7934,8 +8552,8 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("HUD panel rect can overflow the viewport.")
 	if hud_panel == null:
 		failures.append("HUD panel was not created.")
-	elif not hud_panel.clip_contents:
-		failures.append("HUD panel is not clipping overflowing content.")
+	elif hud_panel.visible or hud_panel.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+		failures.append("Legacy right HUD panel should be hidden and non-blocking.")
 	if version_label == null:
 		failures.append("Version label was not created.")
 	elif version_label.text != "v" + BUILD_VERSION:
@@ -7995,6 +8613,13 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("SFX volume controls are missing.")
 	elif not String(sfx_volume_label.text).contains("0%"):
 		failures.append("SFX volume label does not show the 0% default.")
+	if pause_button != null:
+		failures.append("Main HUD should not create a Pause button; ESC opens the pause menu.")
+	if pause_panel != null:
+		if music_volume_slider == null or not pause_panel.is_ancestor_of(music_volume_slider):
+			failures.append("Music controls should live in the ESC pause menu.")
+		if sfx_volume_slider == null or not pause_panel.is_ancestor_of(sfx_volume_slider):
+			failures.append("SFX controls should live in the ESC pause menu.")
 	if not sound_players.is_empty():
 		var expected_sfx_db := -80.0
 		var first_sfx: AudioStreamPlayer = sound_players.values()[0]
@@ -8051,6 +8676,26 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("Singleplayer should not show the multiplayer UI.")
 	if not remote_players.is_empty():
 		failures.append("Singleplayer should not keep remote players.")
+	var reward_saved_phase := game_phase
+	var reward_saved_enemy_active := enemy_active
+	var reward_saved_enemy_variant := enemy_variant
+	var reward_saved_storage_crates: Array = storage_crates.duplicate(true)
+	setup_storage_crates()
+	enemy_variant = "standard"
+	win_combat()
+	var standard_reward_stored: int = storage_crates_count_item("scrap")
+	setup_storage_crates()
+	enemy_variant = "heavy"
+	win_combat()
+	var heavy_reward_stored: int = storage_crates_count_item("scrap")
+	if standard_reward_stored != get_combat_reward_scrap("standard"):
+		failures.append("Standard combat reward should be stored in Tech Storage crates.")
+	if heavy_reward_stored <= standard_reward_stored:
+		failures.append("Heavy enemies should store more Scrap in Tech Storage than standard enemies.")
+	game_phase = reward_saved_phase
+	enemy_active = reward_saved_enemy_active
+	enemy_variant = reward_saved_enemy_variant
+	storage_crates = reward_saved_storage_crates
 	if inventory_create_empty().size() != INVENTORY_SLOT_COUNT:
 		failures.append("Inventory model should create exactly 12 slots.")
 	if not item_definitions.has("scrap") or not item_definitions.has("metal"):
@@ -8059,6 +8704,7 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("The selected character should start with 3 Scrap in inventory.")
 	var inventory_saved_actor: Dictionary = crew[active_crew].duplicate(true)
 	var inventory_saved_storage: Dictionary = ship_storage.duplicate(true)
+	var inventory_saved_storage_crates: Array = storage_crates.duplicate(true)
 	var inventory_saved_processor_input: Dictionary = scrap_processor_input.duplicate(true)
 	var inventory_saved_processor_output: Dictionary = scrap_processor_output.duplicate(true)
 	var inventory_saved_crafting_input: Dictionary = crafting_table_input.duplicate(true)
@@ -8089,6 +8735,17 @@ func run_smoke_checks() -> Dictionary:
 		failures.append("Ship Storage remove did not subtract Scrap.")
 	if ship_storage_remove("scrap", 2):
 		failures.append("Ship Storage allowed removing more Scrap than available.")
+	if storage_crates.size() != STORAGE_CRATE_COUNT:
+		failures.append("Tech Storage should create exactly 3 storage crates.")
+	for crate_index in range(STORAGE_CRATE_COUNT):
+		if storage_crate_get_inventory(crate_index).size() != STORAGE_CRATE_SLOT_COUNT:
+			failures.append("Each Tech Storage crate should expose 24 slots.")
+			break
+	setup_storage_crates()
+	if not storage_crate_add_item(0, "scrap", 5) or storage_crate_count_item(0, "scrap") != 5 or storage_crates_count_item("scrap") != 5:
+		failures.append("Tech Storage crate add/count did not add Scrap.")
+	if not storage_crate_remove_from_slot(0, 0, 2) or storage_crate_count_item(0, "scrap") != 3:
+		failures.append("Tech Storage crate remove did not subtract Scrap.")
 	inventory_test_actor = crew[active_crew].duplicate(true)
 	inventory_test_actor["inventory"] = inventory_create_starting()
 	crew[active_crew] = inventory_test_actor
@@ -8170,7 +8827,31 @@ func run_smoke_checks() -> Dictionary:
 		scrap_processor_menu.visible = false
 	if crafting_table_menu:
 		crafting_table_menu.visible = false
+	if storage_crate_menu:
+		storage_crate_menu.visible = false
 	close_inventory_menu()
+	inventory_test_actor = crew[active_crew].duplicate(true)
+	inventory_test_actor["inventory"] = inventory_create_empty()
+	inventory_test_actor["pos"] = get_storage_crate_world_position(0)
+	crew[active_crew] = inventory_test_actor
+	setup_storage_crates()
+	storage_crate_add_item(0, "scrap", 4)
+	if not open_storage_crate_menu(0) or not storage_crate_menu_is_open():
+		failures.append("Tech Storage crate interaction did not open the popup.")
+	if storage_crate_slot_buttons.size() != STORAGE_CRATE_SLOT_COUNT:
+		failures.append("Tech Storage popup should show 24 inventory slots.")
+	handle_inventory_source_double_click({"type": "storage_crate", "crate_index": 0, "index": 0})
+	if inventory_count_item("scrap") != 4 or storage_crate_count_item(0, "scrap") != 0:
+		failures.append("Double-clicking a Tech Storage item should pull it into character inventory.")
+	inventory_test_actor = crew[active_crew].duplicate(true)
+	inventory_test_actor["inventory"] = inventory_create_starting()
+	crew[active_crew] = inventory_test_actor
+	setup_storage_crates()
+	if not inventory_transfer_stack({"type": "character", "index": 0}, {"type": "storage_crate", "crate_index": 1, "index": 0}):
+		failures.append("Inventory transfer did not move Scrap into a Tech Storage crate.")
+	if inventory_count_item("scrap") != 0 or storage_crate_count_item(1, "scrap") != 3:
+		failures.append("Tech Storage crate did not receive Scrap from character inventory.")
+	close_storage_crate_menu()
 	inventory_test_actor = crew[active_crew].duplicate(true)
 	inventory_test_actor["inventory"] = inventory_create_empty()
 	crew[active_crew] = inventory_test_actor
@@ -8215,6 +8896,7 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Tab inventory toggle did not close the menu.")
 	crew[active_crew] = inventory_saved_actor
 	ship_storage = inventory_saved_storage
+	storage_crates = inventory_saved_storage_crates
 	scrap_processor_input = inventory_saved_processor_input
 	scrap_processor_output = inventory_saved_processor_output
 	crafting_table_input = inventory_saved_crafting_input
@@ -8418,6 +9100,8 @@ func run_smoke_checks() -> Dictionary:
 		var saved_task: Dictionary = current_task.duplicate(true)
 		var saved_pilot_evasive := pilot_evasive_active
 		var saved_pilot_focus := pilot_focus_timer
+		var saved_auto_fire_enabled := auto_fire_enabled
+		var saved_auto_fire_delay_timer := auto_fire_delay_timer
 		var pilot_test_actor: Dictionary = crew[active_crew]
 		pilot_test_actor["pos"] = get_system_world_position("pilot")
 		crew[active_crew] = pilot_test_actor
@@ -8426,6 +9110,16 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Pilot Console did not open the standalone power menu.")
 		elif pilot_power_labels.size() != power_order.size():
 			failures.append("Pilot power menu is missing power rows.")
+		if pilot_auto_fire_button == null:
+			failures.append("Pilot power menu is missing the auto-fire toggle.")
+		elif not auto_fire_enabled or not String(pilot_auto_fire_button.text).contains("ON"):
+			failures.append("Auto-fire should be enabled by default in the Pilot Console.")
+		toggle_auto_fire("pilot")
+		if auto_fire_enabled:
+			failures.append("Pilot Console auto-fire toggle did not turn auto-fire off.")
+		toggle_auto_fire("pilot")
+		if not auto_fire_enabled:
+			failures.append("Pilot Console auto-fire toggle did not turn auto-fire back on.")
 		close_pilot_power_menu()
 		open_pilot_power_menu()
 		for key in power_alloc.keys():
@@ -8469,6 +9163,8 @@ func run_smoke_checks() -> Dictionary:
 		current_task = saved_task
 		pilot_evasive_active = saved_pilot_evasive
 		pilot_focus_timer = saved_pilot_focus
+		auto_fire_enabled = saved_auto_fire_enabled
+		auto_fire_delay_timer = saved_auto_fire_delay_timer
 	var saved_fire_hazards: Array = hazards.duplicate(true)
 	var saved_fire_systems: Dictionary = systems.duplicate(true)
 	var saved_fire_room_states: Dictionary = room_states.duplicate(true)
@@ -8941,6 +9637,27 @@ func run_smoke_checks() -> Dictionary:
 	fire_player_weapon()
 	if enemy_hull >= enemy_before:
 		failures.append("Weapon smoke check did not damage enemy.")
+	var saved_combat_auto_fire_enabled := auto_fire_enabled
+	var saved_combat_auto_fire_delay_timer := auto_fire_delay_timer
+	auto_fire_enabled = false
+	use_system("weapons")
+	if not auto_fire_enabled:
+		failures.append("Weapons station did not toggle auto-fire on.")
+	use_system("weapons")
+	if auto_fire_enabled:
+		failures.append("Weapons station did not toggle auto-fire off.")
+	auto_fire_enabled = true
+	auto_fire_delay_timer = 0.0
+	enemy_before = enemy_hull
+	weapon_charge = 100.0
+	update_combat(AUTO_FIRE_DELAY - 0.1)
+	if enemy_hull != enemy_before:
+		failures.append("Auto-fire should not fire before its 2 second delay.")
+	update_combat(0.2)
+	if enemy_hull >= enemy_before:
+		failures.append("Auto-fire did not fire after its 2 second delay.")
+	auto_fire_enabled = saved_combat_auto_fire_enabled
+	auto_fire_delay_timer = saved_combat_auto_fire_delay_timer
 
 	var breach_id: int = create_hazard_at(Vector2i(10, 10), "breach", "Medbay")
 	active_crew = 0

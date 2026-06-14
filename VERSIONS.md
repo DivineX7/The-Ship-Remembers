@@ -2,6 +2,50 @@
 
 Diese Datei ist die zentrale Aenderungshistorie fuer Build-Versionen. Neue Eintraege kommen oben dazu.
 
+## `0.1029` - Auto Fire Toggle
+
+Commit: noch nicht erstellt
+Datum: `2026-06-14`
+
+- Auto-fire fuer die Weapons ist standardmaessig eingeschaltet.
+- Auto-fire kann in der Pilot Console und an der Weapons Station an- oder ausgeschaltet werden.
+- Automatisches Feuer wartet nach voller Waffenladung `2` Sekunden, damit manuelles Feuer effizienter bleibt.
+- Smoke-Test prueft Default-On, beide Toggle-Orte und den Auto-fire Delay.
+- Godot-Build-Version auf `0.1029`.
+
+## `0.1028` - Remove Right HUD Panel
+
+Commit: noch nicht erstellt
+Datum: `2026-06-14`
+
+- Leere rechte HUD-Box aus der sichtbaren Spielansicht entfernt.
+- Rechte HUD-Flaeche blockiert keine Klicks mehr und wird nicht mehr als Play-View-Grenze reserviert.
+- Smoke-Test prueft, dass das alte HUD-Panel unsichtbar und non-blocking bleibt.
+- Godot-Build-Version auf `0.1028`.
+
+## `0.1027` - Pause Audio Menu
+
+Commit: noch nicht erstellt
+Datum: `2026-06-14`
+
+- Main-HUD-Pause-Button entfernt; Pause bleibt ueber `Esc` erreichbar.
+- Music- und SFX-Regler aus dem normalen HUD ins `Esc`-Pause-Menue verschoben.
+- Smoke-Test prueft, dass Audio-Controls im Pause-Menue liegen und kein HUD-Pause-Button gebaut wird.
+- Godot-Build-Version auf `0.1027`.
+
+## `0.1026` - Tech Storage Crates
+
+Commit: noch nicht erstellt
+Datum: `2026-06-14`
+
+- Drei grosse `Storage Crates` im Tech-Raum hinzugefuegt.
+- Jede Storage Crate hat `24` Slots und nutzt dieselbe Inventory-Transferlogik wie Character Inventory und Maschinen-Slots.
+- Gewonnene Kaempfe legen Scrap-Loot in die Tech Storage Crates statt direkt in abstrakten Ship Storage.
+- Heavy Enemies geben mehr Scrap-Loot als Standard Enemies.
+- Character koennen Scrap aus Storage Crates ins Inventory ziehen und von dort in den `Scrap Processor` legen.
+- Smoke-Test um Storage-Crate-Datenmodell, Popup, Transfers und Kampfloot erweitert.
+- Godot-Build-Version auf `0.1026`.
+
 ## `0.1025` - Audio Defaults Muted
 
 Commit: noch nicht erstellt

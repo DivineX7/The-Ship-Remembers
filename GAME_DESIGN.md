@@ -231,6 +231,9 @@ Das Basic Inventory ist in zwei Ebenen getrennt:
 
 - Character Inventory: Jeder lokale Charakter hat `12` persönliche Slots für Items wie `Scrap` oder `Metal`.
 - Ship Storage: Schiffweite Ressourcen wie `Scrap` und `Metal`, getrennt vom Character Inventory.
+- Tech Storage Crates: Im Tech-Raum stehen `3` grosse Storage-Kisten mit je `24` Slots. Sie sind die sichtbare, begehbare Form des Schiffslagers.
+- Kampfloot landet nach gewonnenen Kämpfen als Scrap in den Tech Storage Crates. Stärkere Gegner geben mehr Scrap als leichte Gegner.
+- Charaktere nehmen Scrap aus den Storage Crates in ihr Character Inventory und legen es danach in den `Scrap Processor`.
 - Device Slots: Maschinen wie `Scrap Processor` und `Crafting Table` haben einfache Eingabe-/Ausgabe-Slots.
 - Der `Scrap Processor` zeigt sein eigenes kleines Inventar direkt im Processor-Popup. Es hat genau `4` Slots: `Input 1`, `Input 2`, `Output 1` und `Output 2`.
 - Der `Scrap Processor` ist standardmaessig eingeschaltet. Sein Button ist ein echter Power-Toggle: Er kann auch ohne geladenes Scrap an bleiben und verarbeitet automatisch, sobald Scrap im Input und Platz im Output vorhanden ist.
@@ -327,6 +330,8 @@ Der Spieler sieht:
 ### Kampfaktionen
 
 - Waffen auf gegnerische Systeme zielen.
+- Auto-fire ist standardmaessig aktiv und feuert geladene Waffen automatisch nach `2` Sekunden Verzögerung. Manuelles Feuer bleibt effizienter, weil es sofort bei voller Ladung auslösen kann.
+- Auto-fire kann an der `Weapons Station` oder in der `Pilot Console` umgeschaltet werden.
 - Energie zwischen Systemen umverteilen.
 - Crew an Stationen schicken.
 - Schäden reparieren.
@@ -342,6 +347,58 @@ Kampf soll Druck erzeugen, aber Raum für Entscheidungen lassen. Waffen laden in
 
 Die Sternenkarte ist sektorbasiert wie bei `FTL`.
 
+### Sternenkarten-Layout
+
+Die Sternenkarte ist ein verzweigter Knotenplan von links nach rechts. Der aktuelle Standort liegt links oder mittig, das naechste Sektorziel liegt rechts. Der Spieler sieht immer die direkt erreichbaren naechsten Knoten und zusaetzlich eine zweite Ebene im Voraus. Dadurch kann er kurzfristig taktisch entscheiden, ohne die komplette Route perfekt vorauszuplanen.
+
+Designregel:
+
+- Es gibt meistens `2` waehbare Wege vom aktuellen Knoten aus.
+- Hinter jedem waehbaren Weg sind die naechsten moeglichen Folgeknoten sichtbar.
+- Weiter entfernte Knoten bleiben leer, unbekannt oder nur grob als Silhouette sichtbar.
+- Verbindungen zeigen klar, welche Knoten nach der aktuellen Wahl noch erreichbar bleiben.
+- Ein gewaehlter Weg sperrt alternative Pfade dieser Ebene, damit Entscheidungen Gewicht haben.
+
+Jeder sichtbare Knoten zeigt einen klaren Typ ueber Icon, Farbe und Tooltip. Die Anzeige soll genug Information fuer eine Entscheidung geben, aber nicht jedes Detail verraten. Ein Knoten kann zum Beispiel als `Distress Signal` sichtbar sein, aber erst beim Betreten stellt sich heraus, ob es eine Rettung, ein Wrack, eine Falle oder ein Hinterhalt ist.
+
+Knotentypen fuer die erste Version:
+
+- `Small Enemy`: kurzer Kampf gegen ein leichtes Schiff, niedrigeres Risiko, kleine Belohnung.
+- `Heavy Enemy`: staerkerer Gegner mit hoeherem Schaden, hoehere Belohnung.
+- `Elite Enemy`: optionaler sehr schwerer Kampf mit klar sichtbarem Risiko und deutlich besserer Beute.
+- `Event`: Entscheidungsszene, z. B. helfen, pluendern, handeln, fliehen oder untersuchen.
+- `Distress Signal`: Notsignal mit unklarem Ausgang. Es kann echte Hilfe, ein Wrack, eine Falle, ein Hinterhalt oder eine Crew-/Ruf-Chance sein.
+- `Ambush`: wird oft als normales Event oder Notsignal getarnt und startet einen Kampf unter schlechteren Bedingungen.
+- `Shop`: sicherer Knoten zum Kaufen, Verkaufen, Reparieren, Treibstoff auffuellen und eventuell Crew/Upgrades finden. `Shop`, `Fuel Depot` und `Repair/Safe Node` werden fuer die erste Version als ein Knotentyp zusammengefasst.
+- `Wreck`: Ressourcenfund mit Risiko auf Feuer, Breach, Verletzung oder Hinterhalt.
+- `Upgrade Cache`: seltener Belohnungsknoten mit Blueprint, Upgrade Part, Modul-Hinweis oder besonderem Crafting-Material.
+- `Faction Checkpoint`: Fraktionskontrolle mit Dialog-, Zoll-, Bestechungs-, Kampf- oder Hilfsoptionen.
+- `Anomaly`: gefaehrlicher Raumsektor mit Systemstoerungen, Sensorrauschen oder ungewoehnlicher Beute.
+- `Sector Exit/Boss`: Abschluss eines Sektorabschnitts. Meist ein schwerer Kampf, eine Blockade oder eine harte Entscheidung vor dem naechsten Sektor.
+
+### Fraktionen
+
+Fuer Fraktionsknoten und Fraktionsereignisse gibt es zunaechst drei Hauptgruppen:
+
+- `Pirates`: immer feindlich. Piraten stehen fuer Ueberfaelle, Erpressung, Hinterhalte, Pluenderung und riskante Schwarzmarktangebote. Ein Piratenknoten soll selten sicher sein; selbst Handel kann in Gewalt kippen.
+- `Alliance`: die Hauptfraktion. Sie kaempft ums Ueberleben, seit der Padisah gestorben ist. Ein Regent versucht, die zerfallende Ordnung zu retten. Die Alliance ist an ein imperiales Machtgefuege mit vielen Haeusern, Verwaltungen, Militaergruppen und konkurrierenden Unterfraktionen angelehnt. Sie ist nicht rein gut, aber sie ist die groesste organisierte Kraft gegen Chaos und Piraterie.
+- `The Alternative`: freie Guerillakaempfer und Grenzsektor-Crews. Sie sind dezentral, arm an Ressourcen und stark auf Improvisation angewiesen. Sie sind an die Belt-Fraktionen aus `The Expanse` angelehnt: unabhaengig, misstrauisch gegenueber grossen Machtbloecken und bereit, fuer Freiheit harte Mittel einzusetzen. Sie koennen Verbündete, Rivalen oder moralisch schwierige Auftraggeber sein.
+
+`Faction Checkpoint`-Knoten nutzen diese Gruppen fuer konkrete Entscheidungen:
+
+- Pirates verlangen Tribut, starten einen Hinterhalt oder bieten riskante Beuteinformationen an.
+- Alliance kann Papiere pruefen, Reparaturhilfe geben, Ressourcen beschlagnahmen, Schutz anbieten oder einen Auftrag vergeben.
+- The Alternative kann Schmuggelhilfe, Sabotageauftraege, improvisierte Upgrades oder politische Entscheidungen anbieten.
+
+Sinnvolle Zusatzinformationen auf der Karte:
+
+- Risikostufe: niedrig, mittel, hoch.
+- Erwartete Belohnungsart: Scrap, Metal, Fuel, Med Supplies, Upgrade Part oder Crew-Hinweis.
+- Fraktions- oder Gefahrensymbol, wenn Sensoren genug Informationen liefern.
+- Warnung, wenn der Schiffszustand eine Option gefaehrlicher macht, z. B. niedriger Sauerstoff bei Rettungsmissionen.
+
+Die Karte soll keine reine Menue-Auswahl sein. Sie ist Teil des Ressourcenloops: Der Spieler entscheidet, ob er sicher spielt, einen schweren Kampf fuer bessere Beute riskiert, einen Shop ansteuert oder ein Event nimmt, das je nach Crewrolle besser geloest werden kann.
+
 Jeder Knoten kann enthalten:
 
 - Kampf
@@ -353,6 +410,7 @@ Jeder Knoten kann enthalten:
 - Fraktionsereignis
 - Ressourcenfund
 - Story-Entscheidung
+- Sektorabschluss oder Boss
 
 Entscheidungen sollen häufiger auf Schiffszustand und Crewrollen reagieren:
 

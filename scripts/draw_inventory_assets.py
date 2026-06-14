@@ -149,12 +149,24 @@ def draw_empty_container(g, x, y):
 
 
 def draw_storage(g, x, y):
-    rim_box(g, x + 5, y + 9, 22, 18, "#2d353b", "#a27a3f", True)
-    g.rect(x + 8, y + 12, 16, 4, color("#151b20"))
-    g.rect(x + 9, y + 18, 5, 5, color("#52606a"))
-    g.rect(x + 18, y + 18, 5, 5, color("#52606a"))
-    g.line(x + 16, y + 10, x + 16, y + 26, color("#151b20"), 1)
-    tiny_light(g, x + 23, y + 10, ORANGE)
+    rim_box(g, x + 4, y + 7, 24, 21, "#2b343c", "#b28343", True)
+    g.rect(x + 6, y + 9, 20, 17, color("#303943"))
+    g.stroke(x + 6, y + 9, 20, 17, color("#111820"), 1)
+    g.rect(x + 8, y + 11, 16, 5, color("#172029"))
+    g.line(x + 9, y + 16, x + 23, y + 16, color("#6a7882"), 1)
+    g.line(x + 16, y + 9, x + 16, y + 25, color("#151b20"), 1)
+
+    for px, py in ((6, 9), (22, 9), (6, 22), (22, 22)):
+        g.rect(x + px, y + py, 4, 4, color("#7b8790"))
+        g.rect(x + px + 1, y + py + 1, 2, 2, color("#25303a"))
+
+    g.rect(x + 12, y + 12, 8, 2, color("#8fa0aa"))
+    g.rect(x + 14, y + 17, 4, 6, color("#9c6f33"))
+    g.rect(x + 15, y + 18, 2, 3, color(ORANGE))
+    g.rect(x + 8, y + 23, 16, 3, color("#1c252d"))
+    for stripe_x in (9, 15, 21):
+        g.line(x + stripe_x, y + 25, x + stripe_x + 3, y + 23, color("#d29b45"), 1)
+    tiny_light(g, x + 23, y + 10, CYAN)
 
 
 def draw_pack(g, x, y):
