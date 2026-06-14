@@ -2,7 +2,7 @@ extends Node2D
 
 const BreachRepairRigScript := preload("res://scripts/ui/breach_repair_rig.gd")
 const PopupWindowManagerScript := preload("res://scripts/ui/popup_window_manager.gd")
-const BUILD_VERSION := "0.1029"
+const BUILD_VERSION := "0.1030"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
@@ -55,6 +55,7 @@ const HULL_BREACH_ALERT_DURATION := 2.6
 const HEAVY_BREACH_WARNING_DURATION := 1.15
 const FLOATING_EVENT_DURATION := 1.8
 const TOAST_DURATION := 2.0
+const REWARD_POPUP_DURATION := 3.0
 const SYSTEM_FLASH_DURATION := 0.65
 const CREW_INJURY_SOUND_THRESHOLDS := [75.0, 50.0, 25.0]
 const MULTIPLAYER_DEFAULT_URL := "ws://localhost:8080/ws"
@@ -173,6 +174,7 @@ var hull_breach_alert_timer := 0.0
 var event_log: Array = []
 var floating_events: Array = []
 var toast_events: Array = []
+var reward_popup_events: Array = []
 var system_flash_timers: Dictionary = {}
 var atlas_icon_cache: Dictionary = {}
 var multiplayer_socket: WebSocketPeer
@@ -5276,6 +5278,7 @@ func win_combat() -> void:
 	heavy_breach_warning_sys_key = ""
 	var reward_scrap := get_combat_reward_scrap(defeated_variant)
 	var stored_all := storage_crates_add_item("scrap", reward_scrap)
+	show_reward_popup("Enemy defeated", [{"item_id": "scrap", "amount": reward_scrap}])
 	show_toast("Jump ready", Color8(126, 244, 148), EVENT_ICON_CHECK, 2.4)
 	if stored_all:
 		add_log("Enemy disabled. Reward stored in Tech crates: " + str(reward_scrap) + " scrap.")
@@ -5341,6 +5344,7 @@ func finish_run(node_name: String) -> void:
 	enemy_variant = "standard"
 	heavy_breach_warning_timer = 0.0
 	heavy_breach_warning_sys_key = ""
+	show_reward_popup("Event complete", [])
 	add_log("Jumped to " + node_name + ". Prototype ends here.")
 
 
@@ -7338,6 +7342,33 @@ func show_toast(text: String, color: Color = Color.WHITE, icon_frame: int = -1, 
 		toast_events.pop_front()
 
 
+func format_reward_line(reward: Dictionary) -> String:
+	var amount: int = max(0, int(reward.get("amount", 0)))
+	var item_id := String(reward.get("item_id", ""))
+	if not is_valid_item(item_id):
+		return String(reward.get("text", "No reward"))
+	var definition := get_item_definition(item_id)
+	var item_name := String(definition.get("name", item_id.capitalize()))
+	return "+" + str(amount) + " " + item_name
+
+
+func show_reward_popup(title: String, rewards: Array, duration: float = REWARD_POPUP_DURATION) -> void:
+	var lines: Array[String] = []
+	for reward in rewards:
+		if reward is Dictionary:
+			lines.append(format_reward_line(reward))
+	if lines.is_empty():
+		lines.append("No reward")
+	reward_popup_events.append({
+		"title": title,
+		"lines": lines,
+		"timer": duration,
+		"duration": duration
+	})
+	while reward_popup_events.size() > 2:
+		reward_popup_events.pop_front()
+
+
 func flash_system(sys_key: String, duration: float = SYSTEM_FLASH_DURATION) -> void:
 	system_flash_timers[sys_key] = max(float(system_flash_timers.get(sys_key, 0.0)), duration)
 
@@ -7352,6 +7383,11 @@ func update_feedback_timers(delta: float) -> void:
 		toast_events[i]["timer"] = float(toast_events[i]["timer"]) - delta
 		if float(toast_events[i]["timer"]) <= 0.0:
 			toast_events.remove_at(i)
+
+	for i in range(reward_popup_events.size() - 1, -1, -1):
+		reward_popup_events[i]["timer"] = float(reward_popup_events[i]["timer"]) - delta
+		if float(reward_popup_events[i]["timer"]) <= 0.0:
+			reward_popup_events.remove_at(i)
 
 	for key in system_flash_timers.keys():
 		system_flash_timers[key] = max(0.0, float(system_flash_timers[key]) - delta)
@@ -7718,6 +7754,7 @@ func _draw() -> void:
 	draw_enemy()
 	draw_action_feedback()
 	draw_floating_events()
+	draw_reward_popups()
 	draw_toasts()
 
 
@@ -8417,6 +8454,32 @@ func draw_floating_events() -> void:
 		draw_feedback_text(String(event["text"]), pos, 18, color, 230.0)
 
 
+func draw_reward_popups() -> void:
+	if reward_popup_events.is_empty():
+		return
+	var view_rect := get_play_view_rect()
+	var popup_width: float = minf(520.0, view_rect.size.x - 48.0)
+	for i in range(reward_popup_events.size()):
+		var event: Dictionary = reward_popup_events[i]
+		var timer: float = float(event["timer"])
+		var alpha: float = clampf(minf(timer / 0.38, 1.0), 0.0, 1.0)
+		var rect := Rect2(
+			Vector2(view_rect.get_center().x - popup_width * 0.5, view_rect.position.y + 14.0 + float(i) * 72.0),
+			Vector2(popup_width, 62.0)
+		)
+		draw_rect(rect, Color(0.07, 0.075, 0.055, 0.90 * alpha))
+		draw_rect(rect, Color(0.95, 0.74, 0.28, 0.95 * alpha), false, screen_stroke(2.0))
+		draw_feedback_icon(EVENT_ICON_CHECK, rect.position + Vector2(32.0, 31.0), 30.0, alpha)
+		var title_color := Color8(255, 232, 160)
+		title_color.a *= alpha
+		draw_feedback_text(String(event.get("title", "Rewards")), rect.position + Vector2(68.0, 24.0), 17, title_color, popup_width - 92.0)
+		var lines: Array = event.get("lines", [])
+		var reward_text := "No reward" if lines.is_empty() else " | ".join(PackedStringArray(lines))
+		var reward_color := Color8(238, 246, 255)
+		reward_color.a *= alpha
+		draw_feedback_text(reward_text, rect.position + Vector2(68.0, 48.0), 16, reward_color, popup_width - 92.0)
+
+
 func get_toast_frame(icon_frame: int) -> int:
 	if icon_frame == EVENT_ICON_WARNING or icon_frame == EVENT_ICON_DAMAGE or icon_frame == EVENT_ICON_ENEMY:
 		return 1
@@ -8432,13 +8495,14 @@ func draw_toasts() -> void:
 		return
 	var view_rect := get_play_view_rect()
 	var toast_width: float = minf(420.0, view_rect.size.x - 48.0)
+	var y_offset := 16.0 if reward_popup_events.is_empty() else 92.0
 	for i in range(toast_events.size()):
 		var event: Dictionary = toast_events[i]
 		var timer: float = float(event["timer"])
 		var alpha: float = clampf(minf(timer / 0.38, 1.0), 0.0, 1.0)
 		var icon_frame := int(event.get("icon", -1))
 		var rect := Rect2(
-			Vector2(view_rect.get_center().x - toast_width * 0.5, view_rect.position.y + 16.0 + float(i) * 46.0),
+			Vector2(view_rect.get_center().x - toast_width * 0.5, view_rect.position.y + y_offset + float(i) * 46.0),
 			Vector2(toast_width, 40.0)
 		)
 		if not draw_toast_panel(get_toast_frame(icon_frame), rect, alpha):
@@ -8680,10 +8744,14 @@ func run_smoke_checks() -> Dictionary:
 	var reward_saved_enemy_active := enemy_active
 	var reward_saved_enemy_variant := enemy_variant
 	var reward_saved_storage_crates: Array = storage_crates.duplicate(true)
+	var reward_saved_popups: Array = reward_popup_events.duplicate(true)
 	setup_storage_crates()
+	reward_popup_events.clear()
 	enemy_variant = "standard"
 	win_combat()
 	var standard_reward_stored: int = storage_crates_count_item("scrap")
+	if reward_popup_events.is_empty() or not String(reward_popup_events.back().get("title", "")).contains("Enemy defeated"):
+		failures.append("Combat win should show a reward popup.")
 	setup_storage_crates()
 	enemy_variant = "heavy"
 	win_combat()
@@ -8696,6 +8764,7 @@ func run_smoke_checks() -> Dictionary:
 	enemy_active = reward_saved_enemy_active
 	enemy_variant = reward_saved_enemy_variant
 	storage_crates = reward_saved_storage_crates
+	reward_popup_events = reward_saved_popups
 	if inventory_create_empty().size() != INVENTORY_SLOT_COUNT:
 		failures.append("Inventory model should create exactly 12 slots.")
 	if not item_definitions.has("scrap") or not item_definitions.has("metal"):
@@ -9427,6 +9496,7 @@ func run_smoke_checks() -> Dictionary:
 	update_hud()
 	floating_events.clear()
 	toast_events.clear()
+	reward_popup_events.clear()
 	system_flash_timers.clear()
 	toggle_pause()
 	return_to_mode_menu()
@@ -9441,11 +9511,12 @@ func run_smoke_checks() -> Dictionary:
 	select_singleplayer_mode()
 	show_world_event("TEST", cell_center(Vector2i(4, 4)), Color.WHITE, EVENT_ICON_CHECK, 0.2)
 	show_toast("TEST TOAST", Color.WHITE, EVENT_ICON_WARNING, 0.2)
+	show_reward_popup("TEST REWARD", [{"item_id": "scrap", "amount": 2}], 0.2)
 	flash_system("weapons", 0.2)
-	if floating_events.is_empty() or toast_events.is_empty() or not system_flash_timers.has("weapons"):
+	if floating_events.is_empty() or toast_events.is_empty() or reward_popup_events.is_empty() or not system_flash_timers.has("weapons"):
 		failures.append("Feedback queues did not capture events.")
 	update_feedback_timers(0.3)
-	if not floating_events.is_empty() or not toast_events.is_empty() or system_flash_timers.has("weapons"):
+	if not floating_events.is_empty() or not toast_events.is_empty() or not reward_popup_events.is_empty() or system_flash_timers.has("weapons"):
 		failures.append("Feedback queues did not expire.")
 	if TILE_SIZE != 100:
 		failures.append("Tile size is not 100.")

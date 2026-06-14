@@ -42,6 +42,8 @@ Das gilt besonders fuer:
 
 Tooltips sollen kurz bleiben und immer dieselbe Struktur nutzen: Name, relevante Werte und ein kurzer Effekt-/Nutzungssatz. Sie ersetzen keine gute Grafik: Icons und Sprites muessen auch ohne Tooltip lesbar sein, Tooltips erklaeren nur Details.
 
+Rewards sollen nach abgeschlossenen Kaempfen oder Events kurz oben im Spiel als eigenes Popup erscheinen. Das Popup zeigt die konkrete Belohnung, z. B. `+18 Scrap`, ohne dass der Spieler ins Debug-Log schauen muss.
+
 ## Perspektive und Grafikstil
 
 Das Spiel nutzt eine 2D-Top-down-Perspektive wie `Space Station 13/14`.

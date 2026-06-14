@@ -2,6 +2,17 @@
 
 Diese Datei ist die zentrale Aenderungshistorie fuer Build-Versionen. Neue Eintraege kommen oben dazu.
 
+## `0.1030` - Reward Popups
+
+Commit: noch nicht erstellt
+Datum: `2026-06-14`
+
+- Kurze Reward-Popups oben im Spiel hinzugefuegt.
+- Besiegte Gegner zeigen ihre Scrap-Belohnung als Popup, waehrend der Loot in den Tech Storage Crates landet.
+- Event-/Run-Abschluesse koennen dieselbe Reward-Popup-Funktion nutzen.
+- Smoke-Test prueft Reward-Popup-Erzeugung und Ablauf ueber die Feedback-Timer.
+- Godot-Build-Version auf `0.1030`.
+
 ## `0.1029` - Auto Fire Toggle
 
 Commit: noch nicht erstellt
