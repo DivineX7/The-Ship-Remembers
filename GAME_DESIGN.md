@@ -392,6 +392,104 @@ Fuer Fraktionsknoten und Fraktionsereignisse gibt es zunaechst drei Hauptgruppen
 - Alliance kann Papiere pruefen, Reparaturhilfe geben, Ressourcen beschlagnahmen, Schutz anbieten oder einen Auftrag vergeben.
 - The Alternative kann Schmuggelhilfe, Sabotageauftraege, improvisierte Upgrades oder politische Entscheidungen anbieten.
 
+### Erster Galaxy-Map-Loop
+
+Der erste spielbare Reise-Loop ist ein kurzer Mini-Sektor:
+
+1. `Start Run` im ESC-Menue.
+2. Kurzer Story-Text.
+3. Warnung vor einem ankommenden Gegner.
+4. Intro-Kampf gegen einen einfachen Gegner.
+5. Reward-Popup nach dem Sieg.
+6. Galaxy Map wird freigeschaltet.
+7. `Level 1`: Der Spieler waehlt aus `3` sichtbaren Optionen.
+8. `Level 2`: Danach waehlt der Spieler aus `5` sichtbaren Optionen.
+9. `Sector Exit/Boss`: Abschlusskampf oder harte Sektorentscheidung.
+10. Nach Sieg endet der erste Prototyp-Run mit einem `Sector Cleared`-Popup.
+
+Das ESC-Menue dient im Prototyp als schneller Zugriffspunkt:
+
+- `Start Run`: startet den ersten Galaxy-Map-Loop.
+- `Galaxy Map`: oeffnet jederzeit die Karte, damit der Spieler aktuelle Position, erledigte Knoten, naechste Optionen und den Boss-Pfad sehen kann.
+
+Langfristig sollte die Galaxy Map ueber Bruecke, Pilotpult oder Navigationskonsole erreichbar sein. Das ESC-Menue bleibt fuer den Prototyp bewusst pragmatisch.
+
+Story-Setup fuer den ersten Run:
+
+```text
+The Padisah is dead.
+
+The Alliance is breaking apart while the Regent tries to hold the surviving systems together. Pirate crews are raiding the outer lanes, and The Alternative is turning forgotten stations into free territory.
+
+Your crew holds an Alliance Warrant: a contract that gives your ship broad autonomy to salvage, trade, negotiate, fight, and decide its own methods as long as the jump lanes stay open. The fantasy is inspired by Rogue Trader stories from 40k: a small ship with legal freedom, dangerous authority, and unclear loyalties at the edge of collapsing space.
+
+Your ship is small, underpowered, and officially expendable. But the lanes are failing, and someone has to keep them open.
+
+A hostile contact is closing in.
+Keep the reactor alive. Survive the first fight. Choose where the crew jumps next.
+```
+
+Warnung nach dem Story-Text:
+
+```text
+WARNING: Unidentified raider on intercept vector.
+Combat imminent.
+```
+
+Map-Struktur fuer den ersten Prototyp:
+
+- `Intro Fight`: einfacher Pirate Scout, startet direkt nach der Warnung.
+- `Level 1`: `3` Optionen mit niedrigem bis mittlerem Risiko.
+- `Level 2`: `5` Optionen mit hoeherem Risiko und besseren Rewards.
+- `Sector Exit/Boss`: Pirate Blockade, Elite Raider oder Fraktionsblockade als Abschluss.
+
+Moegliche `Level 1`-Knoten:
+
+- `Small Enemy`: Pirate Scout.
+- `Distress Signal`: beschaedigtes Alliance-Schiff, echte Rettung oder versteckte Gefahr.
+- `Wreck`: verlassenes Wrack mit Scrap, aber Chance auf Breach, Feuer oder Verletzung.
+- `Shop`: Reparatur, Fuel und einfache Items.
+- `Faction Checkpoint`: kleine Alliance-Kontrolle oder Kontakt mit The Alternative.
+
+Pro Run werden daraus `3` Optionen gezeigt.
+
+Moegliche `Level 2`-Knoten:
+
+- `Heavy Enemy`: Pirate Raider.
+- `Anomaly`: Systemstoerung mit Chance auf Upgrade Part.
+- `Upgrade Cache`: Blueprint, Upgrade Part oder besonderes Crafting-Material.
+- `Faction Checkpoint`: Alliance, Pirates oder The Alternative.
+- `Distress Signal`: echte Rettung, Ambush oder moralische Entscheidung.
+- `Shop`: bessere Waren, Reparatur, Fuel und eventuell Upgrades.
+- `Wreck`: bessere Salvage, aber hoeheres Hazard-Risiko.
+
+Pro Run werden daraus `5` Optionen gezeigt.
+
+Reward-Regeln fuer den ersten Prototyp:
+
+- `Intro Fight`: kleine sichere Belohnung, hauptsaechlich Scrap.
+- `Level 1`: kleine Belohnungen, wenig Risiko, gute Einstiegsauswahl.
+- `Level 2`: bessere Belohnungen, mehr Risiko, mehr Hazards oder staerkere Gegner.
+- `Boss`: grosse Belohnung oder Run-Abschluss.
+
+Reward-Arten:
+
+- `Scrap`
+- `Metal`
+- `Fuel`
+- `Med Supplies`
+- `Upgrade Part`
+- `Blueprint`
+- Crew- oder Faction-Hinweis
+
+Der Spass des ersten Loops entsteht aus sichtbaren Tradeoffs:
+
+- sicherer Shop oder riskanter Kampf fuer bessere Beute
+- Wrack-Salvage trotz Breach-/Feuergefahr
+- Distress Signal als Chance auf Ruf, Crew oder Falle
+- Faction Checkpoint als moralische oder politische Entscheidung
+- Upgrade Cache als Lockmittel fuer riskantere Routen
+
 Sinnvolle Zusatzinformationen auf der Karte:
 
 - Risikostufe: niedrig, mittel, hoch.
