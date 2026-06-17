@@ -27,6 +27,11 @@ const TILE = 1;
 const GRID_W = 24;
 const GRID_H = 15;
 const HUD_WIDTH_WORLD = 6.2;
+const GAME_ZOOM_STORAGE_KEY = "routine-drift-game-zoom";
+const GAME_ZOOM_DEFAULT = 1;
+const GAME_ZOOM_MIN = 0.75;
+const GAME_ZOOM_MAX = 1.45;
+const GAME_ZOOM_STEP = 0.05;
 const ENEMY_VIEW_X = 23.15;
 const ENEMY_VIEW_Y = 10.65;
 const BUILD = "v0.1030";
@@ -185,6 +190,7 @@ let lastHudSignature = "";
 let lastHudUpdate = -1;
 let cameraWorldPos = vec2(12.85, 7.5);
 let cameraWorldScale = 44;
+let gameZoom = readStoredGameZoom();
 const pressedKeys = new Set();
 const heldKeys = new Set();
 let audioContext = null;
@@ -216,6 +222,7 @@ let inventoryDragCandidate = null;
 let inventoryDragging = null;
 let suppressInventoryClick = false;
 let popupDragState = null;
+let zoomDragState = null;
 
 const itemMeta = {
   scrap: {
@@ -310,6 +317,66 @@ const AUDIO_SFX = {
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
+}
+
+function normalizeGameZoom(value) {
+  const number = Number.parseFloat(value);
+  if (!Number.isFinite(number)) return GAME_ZOOM_DEFAULT;
+  const stepped = Math.round(number / GAME_ZOOM_STEP) * GAME_ZOOM_STEP;
+  return Math.round(clamp(stepped, GAME_ZOOM_MIN, GAME_ZOOM_MAX) * 100) / 100;
+}
+
+function readStoredGameZoom() {
+  if (typeof window === "undefined") return GAME_ZOOM_DEFAULT;
+  try {
+    const storage = window.localStorage;
+    return storage ? normalizeGameZoom(storage.getItem(GAME_ZOOM_STORAGE_KEY)) : GAME_ZOOM_DEFAULT;
+  } catch {
+    return GAME_ZOOM_DEFAULT;
+  }
+}
+
+function saveGameZoom() {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage?.setItem(GAME_ZOOM_STORAGE_KEY, String(gameZoom));
+  } catch {
+    // Local storage can be unavailable in privacy-restricted browser contexts.
+  }
+}
+
+function invalidateHud() {
+  lastHudSignature = "";
+  lastHudUpdate = -1;
+}
+
+function gameZoomPercent() {
+  return Math.round(gameZoom * 100);
+}
+
+function gameZoomRatio() {
+  return clamp((gameZoom - GAME_ZOOM_MIN) / (GAME_ZOOM_MAX - GAME_ZOOM_MIN), 0, 1);
+}
+
+function updateGameZoomReadout() {
+  if (!hud) return;
+  hud.querySelectorAll("[data-zoom-value]").forEach((element) => {
+    element.textContent = `${gameZoomPercent()}%`;
+  });
+  hud.querySelectorAll("[data-zoom-track]").forEach((element) => {
+    element.style.setProperty("--zoom-ratio", gameZoomRatio().toFixed(3));
+    element.setAttribute("aria-valuenow", String(gameZoomPercent()));
+  });
+}
+
+function setGameZoom(value, refreshHud = false) {
+  const next = normalizeGameZoom(value);
+  gameZoom = next;
+  saveGameZoom();
+  applyCamera();
+  clampOpenPopupsToViewport();
+  updateGameZoomReadout();
+  if (refreshHud) invalidateHud();
 }
 
 function hexColor(hex, alpha = 1) {
@@ -2797,9 +2864,12 @@ function roomHazardSummary(roomName) {
 }
 
 function popupStyle(id) {
+  const attr = `data-popup-id="${id}"`;
   const pos = state.popupPositions?.[id];
-  if (!pos) return "";
-  return `style="left:${Math.round(pos.x)}px; top:${Math.round(pos.y)}px; right:auto; bottom:auto; transform:none"`;
+  if (!pos) return attr;
+  const clamped = clampPopupPosition(pos.x, pos.y, null, popupFallbackSize(id));
+  state.popupPositions[id] = clamped;
+  return `${attr} style="left:${Math.round(clamped.x)}px; top:${Math.round(clamped.y)}px; right:auto; bottom:auto; transform:none"`;
 }
 
 function draggableHeader(id, label, detail = "") {
@@ -2897,15 +2967,51 @@ function applyHudTooltips() {
   });
 }
 
-function clampPopupPosition(x, y, panel) {
+function popupFallbackSize(id) {
+  const maxWidth = Math.max(240, window.innerWidth - 16);
+  const maxHeight = Math.max(180, window.innerHeight - 16);
+  const sizes = {
+    breach: { width: 320, height: 190 },
+    map: { width: 320, height: 420 },
+    galaxy: { width: 460, height: 520 },
+    power: { width: 300, height: 280 },
+    processor: { width: 430, height: 270 },
+    crafting: { width: 430, height: 330 },
+    inventory: { width: 390, height: Math.min(620, window.innerHeight - 128) },
+    storage_crate: { width: 430, height: 430 },
+  };
+  const size = sizes[id] ?? { width: 280, height: 220 };
+  return {
+    width: Math.min(size.width, maxWidth),
+    height: Math.min(size.height, maxHeight),
+  };
+}
+
+function clampPopupPosition(x, y, panel, fallbackSize = null) {
   const rect = panel?.getBoundingClientRect?.();
-  const width = rect?.width || 280;
-  const height = rect?.height || 220;
+  const width = rect?.width || fallbackSize?.width || 280;
+  const height = rect?.height || fallbackSize?.height || 220;
   const margin = 8;
   return {
     x: clamp(x, margin, Math.max(margin, window.innerWidth - width - margin)),
     y: clamp(y, margin, Math.max(margin, window.innerHeight - height - margin)),
   };
+}
+
+function clampOpenPopupsToViewport() {
+  if (!hud || !state?.popupPositions) return;
+  hud.querySelectorAll("[data-popup-id]").forEach((panel) => {
+    const id = panel.getAttribute("data-popup-id");
+    const pos = state.popupPositions[id];
+    if (!id || !pos) return;
+    const clamped = clampPopupPosition(pos.x, pos.y, panel, popupFallbackSize(id));
+    state.popupPositions[id] = clamped;
+    panel.style.left = `${Math.round(clamped.x)}px`;
+    panel.style.top = `${Math.round(clamped.y)}px`;
+    panel.style.right = "auto";
+    panel.style.bottom = "auto";
+    panel.style.transform = "none";
+  });
 }
 
 function atlasCssFrame(sheetFile, frame, frameSize, columns = 1, displaySize = frameSize) {
@@ -3349,6 +3455,8 @@ function updateHud() {
   const soundLabel = soundEnabled ? "SFX On" : "SFX Off";
   const musicMuteLabel = musicVolume <= 0 ? "Unmute" : "Mute";
   const sfxMuteLabel = sfxVolume <= 0 ? "Unmute" : "Mute";
+  const zoomPercent = gameZoomPercent();
+  const zoomRatio = gameZoomRatio();
   const canSpawnEnemyFromPause = state.mode === "playing" && !state.outcome && !state.enemy;
   const canTestBreachFromPause = state.mode === "playing" && !state.outcome;
   const pauseDebugActions = state.paused && !state.outcome ? `
@@ -3361,6 +3469,19 @@ function updateHud() {
         <div class="option-row"><span>Sound</span><button class="command" data-command="sound">${soundLabel}</button></div>
         <div class="option-row"><span>Music</span><span><button class="command" data-command="music-vol:down">-</button> <strong>${Math.round(musicVolume * 100)}%</strong> <button class="command" data-command="music-vol:up">+</button> <button class="command" data-command="music-mute">${musicMuteLabel}</button></span></div>
         <div class="option-row"><span>SFX</span><span><button class="command" data-command="sfx-vol:down">-</button> <strong>${Math.round(sfxVolume * 100)}%</strong> <button class="command" data-command="sfx-vol:up">+</button> <button class="command" data-command="sfx-mute">${sfxMuteLabel}</button></span></div>
+        <div class="option-row zoom-row">
+          <span>Game Zoom</span>
+          <span class="zoom-control">
+            <button class="command compact" data-command="zoom:down">-</button>
+            <span class="zoom-track" data-zoom-track role="slider" tabindex="0" aria-label="Game zoom" aria-valuemin="${Math.round(GAME_ZOOM_MIN * 100)}" aria-valuemax="${Math.round(GAME_ZOOM_MAX * 100)}" aria-valuenow="${zoomPercent}" style="--zoom-ratio:${zoomRatio.toFixed(3)}">
+              <span class="zoom-fill"></span>
+              <span class="zoom-thumb"></span>
+            </span>
+            <strong data-zoom-value>${zoomPercent}%</strong>
+            <button class="command compact" data-command="zoom:up">+</button>
+            <button class="command compact" data-command="zoom-reset">Reset</button>
+          </span>
+        </div>
         <div class="option-row"><span>Display</span><button class="command" data-command="fullscreen">Fullscreen</button></div>
         <div class="subtle">Esc closes menus or pauses.</div>
         <div class="command-row">
@@ -3415,6 +3536,7 @@ function updateHud() {
     ${optionsPanel}
     ${inventoryPanel}
   `;
+  clampOpenPopupsToViewport();
   applyHudTooltips();
 
 }
@@ -3473,6 +3595,14 @@ function handleHudCommand(command) {
   if (command.startsWith("power:")) {
     const [, key, direction] = command.split(":");
     adjustPower(key, direction === "up" ? 1 : -1);
+    return;
+  }
+  if (command.startsWith("zoom:")) {
+    setGameZoom(gameZoom + (command.endsWith("up") ? GAME_ZOOM_STEP : -GAME_ZOOM_STEP), true);
+    return;
+  }
+  if (command === "zoom-reset") {
+    setGameZoom(GAME_ZOOM_DEFAULT, true);
     return;
   }
   if (command === "processor-load") loadScrapProcessor();
@@ -3597,10 +3727,12 @@ function applyCamera() {
   const targetWidth = 28.5;
   const targetHeight = 16.5;
   const desktopScale = Math.min(window.innerWidth / targetWidth, window.innerHeight / targetHeight);
-  cameraWorldScale = narrow ? 24 : clamp(desktopScale, 38, 46);
+  const baseScale = narrow ? 24 : clamp(desktopScale, 38, 46);
+  cameraWorldScale = baseScale * gameZoom;
   cameraWorldPos = narrow ? vec2(10.6, 4.3) : vec2(12.85, 7.5);
   setCameraScale(cameraWorldScale);
   setCameraPos(cameraWorldPos);
+  clampOpenPopupsToViewport();
 }
 
 function slotRefFromElement(element) {
@@ -3780,12 +3912,70 @@ function bindPopupDragging() {
   window.addEventListener("pointerup", finishPopupDrag);
 }
 
+function handleHudInput(event) {
+  const input = event.target.closest("[data-setting='game-zoom']");
+  if (!input) return;
+  setGameZoom(Number(input.value) / 100, false);
+  event.stopPropagation();
+}
+
+function zoomValueFromTrack(track, clientX) {
+  const rect = track.getBoundingClientRect();
+  const ratio = rect.width > 0 ? clamp((clientX - rect.left) / rect.width, 0, 1) : gameZoomRatio();
+  return GAME_ZOOM_MIN + ratio * (GAME_ZOOM_MAX - GAME_ZOOM_MIN);
+}
+
+function updateZoomFromPointer(track, clientX) {
+  setGameZoom(zoomValueFromTrack(track, clientX), false);
+}
+
+function startZoomDrag(event) {
+  const track = event.target.closest("[data-zoom-track]");
+  if (!track) return;
+  zoomDragState = { track, pointerId: event.pointerId };
+  track.setPointerCapture?.(event.pointerId);
+  updateZoomFromPointer(track, event.clientX);
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+function updateZoomDrag(event) {
+  if (!zoomDragState || event.pointerId !== zoomDragState.pointerId) return;
+  updateZoomFromPointer(zoomDragState.track, event.clientX);
+  event.preventDefault();
+}
+
+function finishZoomDrag(event) {
+  if (!zoomDragState || event.pointerId !== zoomDragState.pointerId) return;
+  zoomDragState.track.releasePointerCapture?.(event.pointerId);
+  zoomDragState = null;
+  invalidateHud();
+}
+
+function handleZoomKeydown(event) {
+  const track = event.target.closest("[data-zoom-track]");
+  if (!track) return;
+  if (event.key === "ArrowLeft" || event.key === "ArrowDown") setGameZoom(gameZoom - GAME_ZOOM_STEP, true);
+  else if (event.key === "ArrowRight" || event.key === "ArrowUp") setGameZoom(gameZoom + GAME_ZOOM_STEP, true);
+  else if (event.key === "Home") setGameZoom(GAME_ZOOM_MIN, true);
+  else if (event.key === "End") setGameZoom(GAME_ZOOM_MAX, true);
+  else return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+
 function gameInit() {
   hud = document.querySelector("#hud");
   setGLEnable(false);
   bindKeyboard();
   bindInventoryInteractions();
   bindPopupDragging();
+  hud.addEventListener("input", handleHudInput);
+  hud.addEventListener("pointerdown", startZoomDrag);
+  window.addEventListener("pointermove", updateZoomDrag);
+  window.addEventListener("pointerup", finishZoomDrag);
+  window.addEventListener("pointercancel", finishZoomDrag);
+  hud.addEventListener("keydown", handleZoomKeydown);
   hud.addEventListener("click", (event) => {
     if (event.target.closest(".inventory-slot")) return;
     const button = event.target.closest("[data-command]");
@@ -3836,6 +4026,11 @@ function gameInit() {
       activeStorageCrate: state.activeStorageCrate,
       popupPositions: JSON.parse(JSON.stringify(state.popupPositions)),
       optionsOpen: state.optionsOpen,
+      display: {
+        gameZoom,
+        gameZoomPercent: gameZoomPercent(),
+        cameraWorldScale,
+      },
       galaxyOpen: state.galaxyOpen,
       powerOpen: state.powerOpen,
       power: {
@@ -3977,10 +4172,14 @@ function gameInit() {
     doubleClickSlot: (source, index) => handleInventoryDoubleClick(source, index),
     setPopupPosition: (id, x, y) => {
       state.popupPositions[id] = { x, y };
-      lastHudSignature = "";
-      lastHudUpdate = -1;
+      invalidateHud();
       updateHud();
       return true;
+    },
+    setGameZoom: (value) => {
+      setGameZoom(value, true);
+      updateHud();
+      return { gameZoom, gameZoomPercent: gameZoomPercent(), cameraWorldScale };
     },
     loadProcessor: () => loadScrapProcessor(),
     startProcessor: () => startScrapProcessor(),
