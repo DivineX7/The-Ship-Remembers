@@ -205,7 +205,9 @@ let alarmPulseTimer = 0;
 let processorLoopTimer = 0;
 let musicPlayer = null;
 let currentMusicKey = "";
-const AUDIO_PROFILE = "godot-audio-assets-1";
+let currentMusicSource = "";
+const lastMusicSourceByKey = {};
+const AUDIO_PROFILE = "suno-music-assets-1";
 const UI_SCREEN = {
   title: "title",
   playing: "playing",
@@ -258,9 +260,17 @@ const itemMeta = {
 };
 
 const AUDIO_MUSIC = {
-  peace: "/assets/audio/music/clean/01_peace_machine_chapel.wav",
-  battle: "/assets/audio/music/clean/02_battle_iron_liturgy.wav",
-  win: "/assets/audio/music/clean/03_win_ritual_ascent.wav",
+  peace: [
+    "/assets/audio/music/clean/Starship Chapel 2 peace.mp3",
+    "/assets/audio/music/clean/Starship Chapel peace 3.mp3",
+  ],
+  battle: [
+    "/assets/audio/music/clean/Cathedral Kill Battle.mp3",
+    "/assets/audio/music/clean/Cathedral Kill Battle 2.mp3",
+  ],
+  win: [
+    "/assets/audio/music/clean/Iron Reliquary Win.mp3",
+  ],
 };
 
 const AUDIO_SFX = {
@@ -970,11 +980,21 @@ function targetMusicKey() {
   return "peace";
 }
 
+function pickMusicSource(key) {
+  const sources = AUDIO_MUSIC[key] ?? [];
+  if (!sources.length) return "";
+  if (sources.length === 1) return sources[0];
+  const lastSource = lastMusicSourceByKey[key];
+  const choices = sources.filter((source) => source !== lastSource);
+  return choices[Math.floor(Math.random() * choices.length)] ?? sources[0];
+}
+
 function stopMusicAsset() {
   if (!musicPlayer) return;
   musicPlayer.pause();
   musicPlayer = null;
   currentMusicKey = "";
+  currentMusicSource = "";
 }
 
 function updateMusicAsset() {
@@ -983,15 +1003,18 @@ function updateMusicAsset() {
     return false;
   }
   const key = targetMusicKey();
-  const source = AUDIO_MUSIC[key];
-  if (!source) return false;
+  if (!AUDIO_MUSIC[key]?.length) return false;
   try {
     if (currentMusicKey !== key || !musicPlayer) {
+      const source = pickMusicSource(key);
+      if (!source) return false;
       stopMusicAsset();
       musicPlayer = new Audio(source);
       musicPlayer.loop = key !== "win";
       musicPlayer.preload = "auto";
       currentMusicKey = key;
+      currentMusicSource = source;
+      lastMusicSourceByKey[key] = source;
       musicPlayer.play().catch(() => {});
     }
     musicPlayer.volume = clamp(musicVolume, 0, 1);
@@ -4260,8 +4283,10 @@ function gameInit() {
       contextState: audioContext?.state ?? "none",
       profile: AUDIO_PROFILE,
       hasAssetAudio: Boolean(AUDIO_MUSIC.peace && AUDIO_SFX.click),
+      musicCatalog: AUDIO_MUSIC,
       sfxCatalog: Object.keys(AUDIO_SFX),
       currentMusicKey,
+      currentMusicSource,
       sfxVolume,
       musicVolume,
       sfxLastNonzeroVolume,
