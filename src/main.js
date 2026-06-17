@@ -3406,7 +3406,6 @@ function updateHud() {
   const meters = [
     ["Hull", state.hull, "#ff6666"],
     ["Shield", state.shield, "#62b7ff"],
-    ["Oxygen", state.oxygen, "#72e4d1"],
     ["Weapon", state.weaponCharge, "#f59f62"],
   ];
 

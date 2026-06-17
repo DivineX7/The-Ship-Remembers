@@ -62,7 +62,7 @@ body {
   right: 12px;
   top: 10px;
   display: grid;
-  grid-template-columns: repeat(4, minmax(112px, 1fr));
+  grid-template-columns: repeat(3, minmax(112px, 1fr));
   gap: 7px;
   padding: 7px;
 }
@@ -1079,7 +1079,7 @@ body {
   .topbar {
     right: auto;
     width: min(360px, calc(100vw - 24px));
-    grid-template-columns: repeat(4, minmax(56px, 1fr));
+    grid-template-columns: repeat(3, minmax(56px, 1fr));
     gap: 5px;
     padding: 6px;
   }
