@@ -1,6 +1,6 @@
-# Familiar Signal
+# Routine Drift
 
-LittleJS port of the former Godot `SpaceShipCrewSimulator` prototype.
+Browser version of the former Godot `SpaceShipCrewSimulator` prototype, rebuilt on LittleJS.
 
 The original Godot project was moved to:
 
@@ -21,11 +21,16 @@ Open the local Vite URL shown by the command.
 
 - `WASD` / arrow keys: move
 - `E`: use nearby station
-- `1-5`: switch familiar crew role
+- `1-5`: switch active crew role
 - `M`: toggle tactical map
 - `Space`: fire weapons when in combat
 - `Esc`: pause
 
 ## Jam Scope
 
-This is a focused LittleJS rewrite, not a full one-to-one Godot migration. It keeps the core promise: a familiar crew keeps a battered ship alive under pressure.
+This is now the active web build. The player routes a small crew through ship systems, bulkheads, hazards, salvage, and raider pressure until the jump vector locks.
+
+## Credits
+
+- LittleJS engine by Frank Force.
+- Live tuning and lightweight game-feel patterns were adapted for this Vite build after reviewing `KilledByAPixel/LittleJS-AI` (MIT).

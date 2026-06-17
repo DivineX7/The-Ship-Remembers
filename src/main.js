@@ -1,4 +1,5 @@
 import "./style.css";
+import { ASSET_SOURCES, FRAME, SHEET_META } from "./assets.js";
 import {
   Color,
   drawLine,
@@ -26,52 +27,286 @@ const TILE = 1;
 const GRID_W = 24;
 const GRID_H = 15;
 const HUD_WIDTH_WORLD = 6.2;
-const BUILD = "LittleJS 0.1.0";
-const ASSETS = [
-  "/assets/graphics/crew_roles_32.png",
-  "/assets/graphics/enemy_raider_256x160.png",
-  "/assets/graphics/systems_ship_32.png",
-  "/assets/graphics/hull_breach_states_64.png",
-  "/assets/graphics/event_feedback_icons_32.png",
-];
-const TEX = {
-  crew: 0,
-  enemy: 1,
-  systems: 2,
-  breach: 3,
-  icons: 4,
+const ENEMY_VIEW_X = 23.15;
+const ENEMY_VIEW_Y = 10.65;
+const BUILD = "v0.1030";
+const AUTO_FIRE_DELAY = 2;
+const AUX_BOOST_DURATION = 60;
+const HEAVY_BREACH_WARNING_DURATION = 1.15;
+const BREACH_SEVERITIES = ["crack", "hole", "rupture"];
+const balance = {
+  breachPressureDrain: 7.2,
+  breachOxygenDrain: 4.4,
+  fireOxygenDrain: 1.8,
+  fireSystemDamage: 2.2,
+  weaponChargeBase: 20,
+  weaponChargeSecurity: 28,
+  enemyStandardDamage: 9,
+  enemyHeavyDamage: 14,
+  starfield: true,
 };
+
+const galaxyNodeTemplates = [
+  { type: "wreck", label: "Wreck", detail: "Salvage with hazard risk" },
+  { type: "distress", label: "Distress", detail: "Known signal, uncertain source" },
+  { type: "raider", label: "Raider", detail: "Standard combat contact" },
+  { type: "shop", label: "Free Shop", detail: "Trade route cache" },
+  { type: "faction", label: "Faction", detail: "Old Accord checkpoint" },
+  { type: "heavy", label: "Heavy Raider", detail: "High-risk combat" },
+];
 
 const crewRoles = [
   { key: "engineer", name: "Mara", role: "Engineer", color: "#58d68d", skill: "Repairs and seals breaches faster" },
   { key: "pilot", name: "Ivo", role: "Pilot", color: "#61a8ff", skill: "Improves evade and jump readiness" },
-  { key: "doctor", name: "Nia", role: "Medical Doctor", color: "#69f0d2", skill: "Keeps the crew familiar and alive" },
+  { key: "doctor", name: "Nia", role: "Medical Doctor", color: "#69f0d2", skill: "Stabilizes injured crew under pressure" },
   { key: "security", name: "Rook", role: "Security Officer", color: "#ff8b64", skill: "Charges weapons faster" },
   { key: "quartermaster", name: "Sera", role: "Quartermaster", color: "#f0c45a", skill: "Finds extra salvage" },
 ];
 
+const roomColors = {
+  Bridge: "#273e49",
+  Weapons: "#323a47",
+  Medbay: "#304642",
+  "Main Corridor": "#2d333a",
+  Workshop: "#3e3930",
+  Engineering: "#3a3a4e",
+  Engines: "#343746",
+};
+
 const rooms = [
-  { name: "Weapons", x: 1, y: 3, w: 6, h: 5, color: "#243047" },
-  { name: "Pilot", x: 8, y: 1, w: 8, h: 5, color: "#243b42" },
-  { name: "Corridor", x: 7, y: 6, w: 10, h: 3, color: "#2b3140" },
-  { name: "Medbay", x: 8, y: 9, w: 8, h: 5, color: "#203a3b" },
-  { name: "Tech", x: 17, y: 3, w: 6, h: 8, color: "#352f22" },
+  { name: "Bridge", x: 10, y: 1, w: 4, h: 3 },
+  { name: "Weapons", x: 5, y: 4, w: 5, h: 4 },
+  { name: "Medbay", x: 14, y: 3, w: 5, h: 4 },
+  { name: "Main Corridor", x: 10, y: 4, w: 4, h: 7 },
+  { name: "Workshop", x: 4, y: 10, w: 6, h: 4 },
+  { name: "Engineering", x: 14, y: 8, w: 6, h: 5 },
+  { name: "Engines", x: 10, y: 11, w: 4, h: 3 },
 ];
 
 const systems = [
-  { key: "reactor", label: "Reactor", room: "Tech", x: 19, y: 6, kind: "power" },
-  { key: "weapons", label: "Weapons", room: "Weapons", x: 4, y: 5, kind: "weapon" },
-  { key: "pilot", label: "Pilot Console", room: "Pilot", x: 12, y: 3, kind: "pilot" },
-  { key: "medbay", label: "Medbay", room: "Medbay", x: 12, y: 11, kind: "heal" },
-  { key: "processor", label: "Scrap Processor", room: "Tech", x: 20, y: 8, kind: "craft" },
+  { key: "reactor", label: "Reactor", room: "Engineering", x: 16, y: 10, kind: "power" },
+  { key: "scrap_processor", label: "Scrap Processor", room: "Workshop", x: 6, y: 11, kind: "craft" },
+  { key: "crafting_table", label: "Crafting Table", room: "Workshop", x: 8, y: 12, kind: "craft" },
+  { key: "pilot", label: "Pilot Console", room: "Bridge", x: 11, y: 2, kind: "pilot" },
+  { key: "weapons", label: "Weapons", room: "Weapons", x: 7, y: 5, kind: "weapon" },
+  { key: "shields", label: "Shields", room: "Engineering", x: 18, y: 9, kind: "power" },
+  { key: "life_support", label: "Life Support", room: "Medbay", x: 17, y: 4, kind: "power" },
+  { key: "engines", label: "Engines", room: "Engines", x: 11, y: 12, kind: "power" },
+  { key: "medbay", label: "Med Device", room: "Medbay", x: 15, y: 5, kind: "heal" },
 ];
+
+const bulkheads = [
+  { id: "bridge_corridor", label: "Bridge/Corridor", rooms: ["Bridge", "Main Corridor"], cells: [{ x: 11, y: 3 }, { x: 12, y: 3 }], closed: false },
+  { id: "weapons_corridor", label: "Weapons/Corridor", rooms: ["Weapons", "Main Corridor"], cells: [{ x: 9, y: 5 }], closed: false },
+  { id: "corridor_medbay", label: "Corridor/Medbay", rooms: ["Main Corridor", "Medbay"], cells: [{ x: 14, y: 5 }], closed: false },
+  { id: "corridor_workshop", label: "Corridor/Workshop", rooms: ["Main Corridor", "Workshop"], cells: [{ x: 9, y: 10 }], closed: false },
+  { id: "corridor_engineering", label: "Corridor/Engineering", rooms: ["Main Corridor", "Engineering"], cells: [{ x: 14, y: 9 }], closed: false },
+  { id: "corridor_engines", label: "Corridor/Engines", rooms: ["Main Corridor", "Engines"], cells: [{ x: 11, y: 11 }, { x: 12, y: 11 }], closed: false },
+];
+
+const chairs = [
+  { x: 11, y: 2, facing: "up" },
+  { x: 12, y: 2, facing: "up" },
+  { x: 6, y: 6, facing: "right" },
+  { x: 8, y: 6, facing: "left" },
+  { x: 15, y: 6, facing: "right" },
+  { x: 18, y: 10, facing: "left" },
+];
+
+const storageCrateDefs = [
+  { label: "Workshop Crate 1", x: 4, y: 12 },
+  { label: "Workshop Crate 2", x: 5, y: 13 },
+  { label: "Workshop Crate 3", x: 8, y: 10 },
+];
+
+const crateStacks = [
+  ...storageCrateDefs.map((crate, index) => ({
+    x: crate.x,
+    y: crate.y,
+    color: ["#5c6876", "#60567a", "#745636"][index],
+    storageIndex: index,
+  })),
+  { x: 15, y: 12, color: "#5c6876" },
+  { x: 18, y: 11, color: "#745636" },
+];
+
+const vents = [
+  { x: 10, y: 2 },
+  { x: 6, y: 4 },
+  { x: 18, y: 3 },
+  { x: 11, y: 8 },
+  { x: 19, y: 12 },
+];
+
+const pipeRuns = [
+  { from: { x: 11, y: 4 }, to: { x: 11, y: 10 }, color: "#9e7436" },
+  { from: { x: 12, y: 4 }, to: { x: 12, y: 12 }, color: "#4a88d2" },
+  { from: { x: 14, y: 4 }, to: { x: 17, y: 4 }, color: "#43917d" },
+  { from: { x: 14, y: 10 }, to: { x: 18, y: 10 }, color: "#46aabe" },
+  { from: { x: 6, y: 11 }, to: { x: 8, y: 11 }, color: "#8a6a3d" },
+];
+
+const warningStripes = [
+  { from: { x: 10, y: 7 }, to: { x: 13, y: 7 } },
+  { from: { x: 15, y: 10 }, to: { x: 18, y: 10 } },
+  { from: { x: 10, y: 12 }, to: { x: 13, y: 12 } },
+];
+
+const repairPlates = [
+  { x: 14, y: 4, w: 0.74, h: 0.42, color: "#69717a" },
+  { x: 5, y: 10, w: 0.82, h: 0.5, color: "#5a646c" },
+  { x: 18, y: 8, w: 0.86, h: 0.42, color: "#6d5f4a" },
+  { x: 10, y: 3, w: 0.78, h: 0.46, color: "#4f5d68" },
+];
+
+const scorchMarks = [
+  { x: 17, y: 10, w: 1.2, h: 0.78 },
+  { x: 11, y: 12, w: 1.0, h: 0.7 },
+  { x: 8, y: 5, w: 0.84, h: 0.62 },
+];
+
+const sealedPanels = [
+  { x: 18, y: 3 },
+  { x: 4, y: 13 },
+];
+
+const fadedMarkings = [
+  { text: "L-73", x: 11.5, y: 4.65, size: 0.22 },
+  { text: "OLD WATCH", x: 6.8, y: 10.55, size: 0.16 },
+];
+
+const SHIP_MAP = buildShipMap();
+const WALKABLE_CELLS = buildWalkableCells();
+const STARFIELD = buildStarfield(96);
 
 let state;
 let hud;
 let lastHudSignature = "";
 let lastHudUpdate = -1;
+let cameraWorldPos = vec2(12.85, 7.5);
+let cameraWorldScale = 44;
 const pressedKeys = new Set();
 const heldKeys = new Set();
+let audioContext = null;
+let soundEnabled = true;
+let audioUnlocked = false;
+let sfxVolume = 0;
+let musicVolume = 0;
+let sfxLastNonzeroVolume = 0.5;
+let musicLastNonzeroVolume = 0.5;
+let musicPulseTimer = 0;
+let alarmPulseTimer = 0;
+let processorLoopTimer = 0;
+let musicPlayer = null;
+let currentMusicKey = "";
+const AUDIO_PROFILE = "godot-audio-assets-1";
+const UI_SCREEN = {
+  title: "title",
+  playing: "playing",
+  paused: "paused",
+  options: "options",
+  gameover: "gameover",
+};
+const INVENTORY_MAX_STACK = 99;
+const INVENTORY_CLICK_DELAY = 180;
+const INVENTORY_DRAG_THRESHOLD = 6;
+
+let inventorySlotClickTimer = 0;
+let inventoryDragCandidate = null;
+let inventoryDragging = null;
+let suppressInventoryClick = false;
+let popupDragState = null;
+
+const itemMeta = {
+  scrap: {
+    label: "Scrap",
+    frame: FRAME.inventoryItems.scrap,
+    tooltip: "Scrap - raw salvage. Drag to Scrap Processor input or store in a Workshop Crate.",
+  },
+  metal: {
+    label: "Metal",
+    frame: FRAME.inventoryItems.metal,
+    tooltip: "Metal - processed crafting material. Drag to Crafting Table input for upgrades.",
+  },
+  parts: {
+    label: "Parts",
+    frame: FRAME.inventoryItems.parts,
+    tooltip: "Parts - machine components used for repairs and emergency fabrication.",
+  },
+  patch_kit: {
+    label: "Patch Kit",
+    frame: FRAME.inventoryItems.patchKit,
+    tooltip: "Patch Kit - emergency hull repair kit. Use near a breach or from the inventory.",
+  },
+  med_gel: {
+    label: "Med-Gel",
+    frame: FRAME.inventoryItems.medGel,
+    tooltip: "Med-Gel - stabilizes injured crew in the Medbay loop.",
+  },
+  capacitor: {
+    label: "Capacitor",
+    frame: FRAME.inventoryItems.capacitor,
+    tooltip: "Capacitor - stored power component for later system upgrades.",
+  },
+};
+
+const AUDIO_MUSIC = {
+  peace: "/assets/audio/music/clean/01_peace_machine_chapel.wav",
+  battle: "/assets/audio/music/clean/02_battle_iron_liturgy.wav",
+  win: "/assets/audio/music/clean/03_win_ritual_ascent.wav",
+};
+
+const AUDIO_SFX = {
+  click: "/assets/audio/sfx/next_pack/01_ui_click.wav",
+  start: "/assets/audio/sfx/jump_execute.wav",
+  map: "/assets/audio/sfx/galaxy_map_open.wav",
+  mapClose: "/assets/audio/sfx/galaxy_map_close.wav",
+  bulkheadClose: "/assets/audio/sfx/power_click.wav",
+  bulkheadOpen: "/assets/audio/sfx/next_pack/02_map_open.wav",
+  weapon: "/assets/audio/sfx/weapon_ready.wav",
+  shield: "/assets/audio/sfx/next_pack/08_shield_recharge_complete.wav",
+  hullHit: "/assets/audio/sfx/next_pack/10_hull_critical_alarm.wav",
+  breach: "/assets/audio/sfx/breach_start.wav",
+  breachSealed: "/assets/audio/sfx/breach_sealed.wav",
+  fire: "/assets/audio/sfx/fire_start.wav",
+  fireOut: "/assets/audio/sfx/fire_out.wav",
+  spark: "/assets/audio/sfx/anomaly_pulse.wav",
+  critical: "/assets/audio/sfx/error_buzz.wav",
+  processor: "/assets/audio/sfx/scrap_processor_start.wav",
+  processorDone: "/assets/audio/sfx/scrap_processor_done.wav",
+  crewHit: "/assets/audio/sfx/crew_injured.wav",
+  crewHealed: "/assets/audio/sfx/crew_healed.wav",
+  repair: "/assets/audio/sfx/repair_done.wav",
+  craft: "/assets/audio/sfx/crafting_success.wav",
+  reward: "/assets/audio/sfx/reward_popup.wav",
+  win: "/assets/audio/sfx/sector_cleared.wav",
+  loss: "/assets/audio/sfx/boss_warning.wav",
+  bossReveal: "/assets/audio/sfx/boss_node_reveal.wav",
+  warningIncomingEnemy: "/assets/audio/sfx/warning_incoming_enemy.wav",
+  galaxySelect: "/assets/audio/sfx/galaxy_node_select.wav",
+  galaxyHover: "/assets/audio/sfx/galaxy_node_hover.wav",
+  galaxyJumpStart: "/assets/audio/sfx/galaxy_jump_start.wav",
+  galaxyJumpArrive: "/assets/audio/sfx/galaxy_jump_arrive.wav",
+  jumpSelect: "/assets/audio/sfx/jump_select.wav",
+  jumpExecute: "/assets/audio/sfx/jump_execute.wav",
+  shop: "/assets/audio/sfx/shop_open.wav",
+  distress: "/assets/audio/sfx/distress_signal.wav",
+  faction: "/assets/audio/sfx/faction_checkpoint.wav",
+  upgrade: "/assets/audio/sfx/upgrade_installed.wav",
+  inventoryOpen: "/assets/audio/sfx/inventory_open.wav",
+  inventoryClose: "/assets/audio/sfx/inventory_close.wav",
+  inventoryInvalid: "/assets/audio/sfx/inventory_invalid.wav",
+  inventorySlot: "/assets/audio/sfx/inventory_slot_select.wav",
+  itemPickup: "/assets/audio/sfx/item_pickup.wav",
+  itemTransfer: "/assets/audio/sfx/item_transfer.wav",
+  shipStorage: "/assets/audio/sfx/ship_storage_update.wav",
+  craftingOpen: "/assets/audio/sfx/crafting_open.wav",
+  storyPopup: "/assets/audio/sfx/story_popup_open.wav",
+  crewSelected: "/assets/audio/sfx/next_pack/04_crew_selected.wav",
+  taskStarted: "/assets/audio/sfx/next_pack/05_task_started.wav",
+  taskCancelled: "/assets/audio/sfx/next_pack/06_task_cancelled.wav",
+  oxygenAlarm: "/assets/audio/sfx/next_pack/09_oxygen_low_alarm.wav",
+};
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -85,13 +320,801 @@ function hexColor(hex, alpha = 1) {
   return new Color(r, g, b, alpha);
 }
 
+function createSlots(count) {
+  return Array.from({ length: count }, () => ({ item: "", amount: 0 }));
+}
+
+function addItemToSlots(slots, item, amount, maxStack = 99) {
+  let remaining = amount;
+  for (const slot of slots) {
+    if (slot.item === item && slot.amount < maxStack) {
+      const moved = Math.min(remaining, maxStack - slot.amount);
+      slot.amount += moved;
+      remaining -= moved;
+      if (remaining <= 0) return 0;
+    }
+  }
+  for (const slot of slots) {
+    if (!slot.item || slot.amount <= 0) {
+      const moved = Math.min(remaining, maxStack);
+      slot.item = item;
+      slot.amount = moved;
+      remaining -= moved;
+      if (remaining <= 0) return 0;
+    }
+  }
+  return remaining;
+}
+
+function removeItemFromSlots(slots, item, amount) {
+  let remaining = amount;
+  for (const slot of slots) {
+    if (slot.item !== item) continue;
+    const moved = Math.min(remaining, slot.amount);
+    slot.amount -= moved;
+    remaining -= moved;
+    if (slot.amount <= 0) {
+      slot.item = "";
+      slot.amount = 0;
+    }
+    if (remaining <= 0) return true;
+  }
+  return false;
+}
+
+function countItemInSlots(slots, item) {
+  return slots.reduce((sum, slot) => sum + (slot.item === item ? slot.amount : 0), 0);
+}
+
+function slotsHaveSpace(slots, item, maxStack = 99) {
+  return slots.some((slot) => !slot.item || slot.amount <= 0 || (slot.item === item && slot.amount < maxStack));
+}
+
+function inventoryItemLabel(item) {
+  return itemMeta[item]?.label ?? item;
+}
+
+function inventoryItemFrame(item) {
+  return itemMeta[item]?.frame ?? FRAME.inventoryItems.scrap;
+}
+
+function inventoryItemTooltip(item) {
+  return itemMeta[item]?.tooltip ?? `${inventoryItemLabel(item)} - inventory item.`;
+}
+
+function inventoryItemStyle(item, size = 24) {
+  const frame = inventoryItemFrame(item);
+  return `background-position:-${frame * size}px 0; background-size:${size * 8}px ${size}px`;
+}
+
+function createStorageCrates() {
+  return [
+    { name: "Workshop Crate A", slots: createSlots(24) },
+    { name: "Workshop Crate B", slots: createSlots(24) },
+    { name: "Workshop Crate C", slots: createSlots(24) },
+  ];
+}
+
+function createCrewStatus() {
+  return crewRoles.map((role) => ({
+    key: role.key,
+    hp: 100,
+    stress: 0,
+    fatigue: 0,
+    inventory: createSlots(12),
+  }));
+}
+
+function buildShipMap() {
+  const map = Array.from({ length: GRID_H }, () => Array.from({ length: GRID_W }, () => " "));
+  const setWall = (x, y) => {
+    if (x >= 0 && x < GRID_W && y >= 0 && y < GRID_H) map[y][x] = "#";
+  };
+  const setFloor = (x, y) => {
+    if (x >= 0 && x < GRID_W && y >= 0 && y < GRID_H) map[y][x] = ".";
+  };
+  const fillRoom = (room) => {
+    for (let y = room.y; y < room.y + room.h; y += 1) {
+      for (let x = room.x; x < room.x + room.w; x += 1) setFloor(x, y);
+    }
+  };
+  const setWallRun = (from, to, doors = []) => {
+    const xStep = Math.sign(to.x - from.x);
+    const yStep = Math.sign(to.y - from.y);
+    const steps = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y));
+    for (let i = 0; i <= steps; i += 1) {
+      const x = from.x + xStep * i;
+      const y = from.y + yStep * i;
+      if (doors.some((door) => door.x === x && door.y === y)) setFloor(x, y);
+      else setWall(x, y);
+    }
+  };
+
+  for (const room of rooms) fillRoom(room);
+
+  setWallRun({ x: 10, y: 3 }, { x: 13, y: 3 }, [{ x: 11, y: 3 }, { x: 12, y: 3 }]);
+  setWallRun({ x: 9, y: 4 }, { x: 9, y: 7 }, [{ x: 9, y: 5 }]);
+  setWallRun({ x: 14, y: 3 }, { x: 14, y: 6 }, [{ x: 14, y: 5 }]);
+  setWallRun({ x: 9, y: 10 }, { x: 9, y: 13 }, [{ x: 9, y: 10 }]);
+  setWallRun({ x: 14, y: 8 }, { x: 14, y: 12 }, [{ x: 14, y: 9 }]);
+  setWallRun({ x: 10, y: 11 }, { x: 13, y: 11 }, [{ x: 11, y: 11 }, { x: 12, y: 11 }]);
+
+  const floorCells = [];
+  for (let y = 0; y < GRID_H; y += 1) {
+    for (let x = 0; x < GRID_W; x += 1) {
+      if (map[y][x] === ".") floorCells.push({ x, y });
+    }
+  }
+  for (const cell of floorCells) {
+    for (const dir of [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }]) {
+      const x = cell.x + dir.x;
+      const y = cell.y + dir.y;
+      if (x >= 0 && x < GRID_W && y >= 0 && y < GRID_H && map[y][x] === " ") setWall(x, y);
+    }
+  }
+
+  return map;
+}
+
+function buildWalkableCells() {
+  const result = [];
+  for (let y = 0; y < GRID_H; y += 1) {
+    for (let x = 0; x < GRID_W; x += 1) {
+      if (SHIP_MAP[y][x] === ".") result.push({ x, y, room: getRoomAtCell(x, y) });
+    }
+  }
+  return result;
+}
+
+function buildStarfield(count) {
+  let seed = 1931;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  return Array.from({ length: count }, () => ({
+    x: rand() * 38 - 7,
+    y: rand() * 23 - 4,
+    size: 0.012 + rand() * 0.035,
+    alpha: 0.18 + rand() * 0.48,
+    twinkle: 0.7 + rand() * 1.9,
+  }));
+}
+
+function cellCenter(x, y) {
+  return vec2(x + 0.5, y + 0.5);
+}
+
+function currentPlayerCell() {
+  return { x: Math.floor(state.player.x), y: Math.floor(state.player.y) };
+}
+
+function renderPos(pos) {
+  return vec2(pos.x, GRID_H - pos.y);
+}
+
+function renderPoint(x, y) {
+  return vec2(x, GRID_H - y);
+}
+
+function renderCellCenter(x, y) {
+  return renderPos(cellCenter(x, y));
+}
+
+function getRoomAtCell(x, y) {
+  for (const room of rooms) {
+    if (x >= room.x && x < room.x + room.w && y >= room.y && y < room.y + room.h) return room.name;
+  }
+  return "";
+}
+
+function normalizeRoomName(roomName) {
+  if (roomName === "Pilot") return "Bridge";
+  if (roomName === "Corridor") return "Main Corridor";
+  if (roomName === "Tech") return "Engineering";
+  return roomName;
+}
+
+function isWalkableCell(x, y) {
+  if (x < 0 || x >= GRID_W || y < 0 || y >= GRID_H) return false;
+  return SHIP_MAP[y][x] === "." && !isClosedBulkheadCell(x, y);
+}
+
+function randomRange(min, max) {
+  return min + Math.random() * (max - min);
+}
+
+function createGalaxyMap() {
+  const nodes = [
+    { id: "start", depth: 0, type: "start", label: "Start", detail: "Current drift lane", risk: "safe", reward: "route", status: "visited" },
+    { id: "d1_wreck", depth: 1, type: "wreck", label: "Old Wreck", detail: "Known hull markings. Scrap with fire or breach risk.", risk: "low", reward: "scrap", status: "available" },
+    { id: "d1_distress", depth: 1, type: "distress", label: "Distress Signal", detail: "An old call sign repeats through static.", risk: "medium", reward: "parts", status: "available" },
+    { id: "d1_raider", depth: 1, type: "raider", label: "Pirate Scout", detail: "Short combat contact. Clean salvage if you win.", risk: "medium", reward: "scrap", status: "available" },
+    { id: "d2_shop", depth: 2, type: "shop", label: "Free Shop", detail: "A station that remembers the ship's old registry.", risk: "safe", reward: "repair", status: "locked" },
+    { id: "d2_faction", depth: 2, type: "faction", label: "Accord Checkpoint", detail: "Old warrant code: aid, inspection, or a political debt.", risk: "medium", reward: "shield", status: "locked" },
+    { id: "d2_anomaly", depth: 2, type: "anomaly", label: "Static Anomaly", detail: "Sensor noise hides a cache and system interference.", risk: "high", reward: "parts", status: "locked" },
+    { id: "d2_upgrade", depth: 2, type: "upgrade", label: "Upgrade Cache", detail: "Sealed crate keyed to an obsolete patrol frequency.", risk: "medium", reward: "blueprint", status: "locked" },
+    { id: "d2_heavy", depth: 2, type: "heavy", label: "Heavy Raider", detail: "Hard contact before the sector lock.", risk: "high", reward: "scrap+", status: "locked" },
+    { id: "boss", depth: 3, type: "boss", label: "Pirate Blockade", detail: "Sector exit. The route collapses behind this fight.", risk: "boss", reward: "clear", status: "locked" },
+  ];
+  return { depth: 0, current: "start", nodes, lastChoice: "", sector: "Outer Accord Lane" };
+}
+
+function unlockGalaxyDepth(depth) {
+  const galaxy = state.galaxy;
+  for (const node of galaxy.nodes) {
+    if (node.status !== "visited") node.status = node.depth === depth ? "available" : "locked";
+  }
+}
+
+function applyGalaxyNode(node) {
+  state.galaxy.lastChoice = node.label;
+  log(`Jumped to ${node.label}.`);
+  sfx("galaxyJumpArrive");
+  if (node.type === "wreck") {
+    const reward = currentCrew().key === "quartermaster" ? 5 : 3;
+    addInventoryItem("scrap", reward, "storage");
+    showReward(`+${reward} scrap`, state.player);
+    if (Math.random() < 0.45) spawnFire("Engineering");
+    else if (!state.breach && Math.random() < 0.35) spawnBreach();
+  } else if (node.type === "distress") {
+    sfx("distress");
+    addInventoryItem("parts", 1, "storage");
+    addInventoryItem("med_gel", 1, "character");
+    showReward("+parts +med-gel", state.player);
+    if (!state.breach && Math.random() < 0.6) spawnBreach();
+  } else if (node.type === "shop") {
+    sfx("shop");
+    addInventoryItem("metal", 2, "storage");
+    addInventoryItem("patch_kit", 1, "storage");
+    state.hull = clamp(state.hull + 12, 0, 100);
+    showReward("+shop cache +repair", state.player);
+  } else if (node.type === "faction") {
+    sfx("faction");
+    state.shield = clamp(state.shield + 14, 0, 60);
+    addInventoryItem("parts", 2, "storage");
+    showReward("+faction aid", state.player);
+  } else if (node.type === "anomaly") {
+    sfx("spark");
+    addInventoryItem("parts", 3, "storage");
+    damageRandomSystem(12);
+    showReward("+3 parts", state.player);
+  } else if (node.type === "upgrade") {
+    sfx("upgrade");
+    addInventoryItem("metal", 3, "storage");
+    addInventoryItem("parts", 1, "storage");
+    showReward("+blueprint cache", state.player);
+  } else if (node.type === "raider") {
+    startCombat(false);
+  } else if (node.type === "heavy" || node.type === "boss") {
+    if (node.type === "boss") sfx("bossReveal");
+    startCombat(true);
+  }
+}
+
+function selectGalaxyNode(id) {
+  const galaxy = state.galaxy;
+  const node = galaxy.nodes.find((entry) => entry.id === id);
+  if (!node || node.status !== "available") return false;
+  node.status = "visited";
+  galaxy.current = node.id;
+  galaxy.depth = node.depth;
+  state.galaxyOpen = false;
+  sfx("galaxyJumpStart");
+  applyGalaxyNode(node);
+  unlockGalaxyDepth(Math.min(node.depth + 1, 3));
+  return true;
+}
+
+function chooseWalkableCell(filter = () => true) {
+  const options = WALKABLE_CELLS.filter((cell) => filter(cell));
+  return options[Math.floor(Math.random() * options.length)] ?? WALKABLE_CELLS[0];
+}
+
+function cellKey(x, y) {
+  return `${x},${y}`;
+}
+
+function findPath(start, goal) {
+  if (!isWalkableCell(goal.x, goal.y)) return [];
+  const queue = [start];
+  const cameFrom = new Map([[cellKey(start.x, start.y), null]]);
+  const dirs = [
+    { x: 1, y: 0 },
+    { x: -1, y: 0 },
+    { x: 0, y: 1 },
+    { x: 0, y: -1 },
+  ];
+  while (queue.length) {
+    const cell = queue.shift();
+    if (cell.x === goal.x && cell.y === goal.y) break;
+    for (const dir of dirs) {
+      const next = { x: cell.x + dir.x, y: cell.y + dir.y };
+      const key = cellKey(next.x, next.y);
+      if (cameFrom.has(key) || !isWalkableCell(next.x, next.y)) continue;
+      cameFrom.set(key, cell);
+      queue.push(next);
+    }
+  }
+  const goalKey = cellKey(goal.x, goal.y);
+  if (!cameFrom.has(goalKey)) return [];
+  const path = [];
+  let current = goal;
+  while (current && !(current.x === start.x && current.y === start.y)) {
+    path.push(current);
+    current = cameFrom.get(cellKey(current.x, current.y));
+  }
+  return path.reverse();
+}
+
+function screenToLogic(clientX, clientY) {
+  const worldX = cameraWorldPos.x + (clientX - window.innerWidth / 2) / cameraWorldScale;
+  const worldY = cameraWorldPos.y - (clientY - window.innerHeight / 2) / cameraWorldScale;
+  return vec2(worldX, GRID_H - worldY);
+}
+
+function bulkheadAtCell(x, y) {
+  return bulkheads.find((bulkhead) => bulkhead.cells.some((cell) => cell.x === x && cell.y === y));
+}
+
+function systemAtCell(x, y) {
+  return systems.find((system) => Math.abs(system.x - x) <= 0 && Math.abs(system.y - y) <= 0);
+}
+
+function storageCrateAtCell(x, y) {
+  return storageCrateDefs.findIndex((crate) => crate.x === x && crate.y === y);
+}
+
+function setPathToCell(goal, pendingAction = "") {
+  const start = currentPlayerCell();
+  const path = findPath(start, goal);
+  if (!path.length && !(start.x === goal.x && start.y === goal.y)) {
+    log("No clear route.");
+    return false;
+  }
+  state.path = path.map((cell) => cellCenter(cell.x, cell.y));
+  state.pendingAction = pendingAction;
+  state.moveTarget = goal;
+  return true;
+}
+
+function toggleBulkhead(bulkhead) {
+  const nextClosed = !bulkheadIsClosed(bulkhead);
+  state.bulkheadClosed[bulkhead.id] = nextClosed;
+  sfx(nextClosed ? "bulkheadClose" : "bulkheadOpen");
+  log(`${bulkhead.label} ${nextClosed ? "sealed" : "opened"}.`);
+}
+
+function handleWorldClick(event) {
+  if (event.isTrusted) unlockAudio();
+  if (!state || state.mode !== "playing" || state.paused) return;
+  const logic = screenToLogic(event.clientX, event.clientY);
+  const cell = { x: Math.floor(logic.x), y: Math.floor(logic.y) };
+  const bulkhead = bulkheadAtCell(cell.x, cell.y);
+  if (bulkhead) {
+    toggleBulkhead(bulkhead);
+    return;
+  }
+  const system = systemAtCell(cell.x, cell.y);
+  if (system) {
+    setPathToCell({ x: system.x, y: system.y }, "interact");
+    return;
+  }
+  const crateIndex = storageCrateAtCell(cell.x, cell.y);
+  if (crateIndex >= 0) {
+    setPathToCell({ x: cell.x, y: cell.y }, "interact");
+    return;
+  }
+  if (state.breach && state.breach.x === cell.x && state.breach.y === cell.y) {
+    setPathToCell(cell, "interact");
+    return;
+  }
+  if (isWalkableCell(cell.x, cell.y)) setPathToCell(cell, "");
+}
+
+function isWallOrOutside(x, y) {
+  if (x < 0 || x >= GRID_W || y < 0 || y >= GRID_H) return false;
+  return SHIP_MAP[y][x] === "#";
+}
+
+function bulkheadIsClosed(bulkhead) {
+  return Boolean(state.bulkheadClosed?.[bulkhead.id]);
+}
+
+function bulkheadLinksActiveBreach(bulkhead) {
+  return Boolean(state.breach && bulkhead.rooms.includes(state.breach.room));
+}
+
+function isClosedBulkheadCell(x, y) {
+  if (!state?.bulkheadClosed) return false;
+  return bulkheads.some((bulkhead) => bulkheadIsClosed(bulkhead) && bulkhead.cells.some((cell) => cell.x === x && cell.y === y));
+}
+
+function initialRoomStates() {
+  return Object.fromEntries(rooms.map((room) => [room.name, { pressure: 100, oxygen: 100 }]));
+}
+
+function initialSystemHp() {
+  return Object.fromEntries(systems.map((system) => [system.key, 100]));
+}
+
+function getRoomState(roomName) {
+  return state.roomStates?.[roomName] ?? { pressure: 100, oxygen: 100 };
+}
+
+function setRoomState(roomName, patch) {
+  if (!state.roomStates?.[roomName]) return;
+  const current = state.roomStates[roomName];
+  state.roomStates[roomName] = {
+    pressure: clamp(patch.pressure ?? current.pressure, 0, 100),
+    oxygen: clamp(patch.oxygen ?? current.oxygen, 0, 100),
+  };
+}
+
+function averageRoomMetric(metric) {
+  const values = Object.values(state.roomStates ?? {});
+  if (!values.length) return 100;
+  return values.reduce((sum, room) => sum + room[metric], 0) / values.length;
+}
+
+function damageSystem(key, amount) {
+  if (!state.systemHp || !(key in state.systemHp)) return;
+  const before = state.systemHp[key];
+  state.systemHp[key] = clamp(before - amount, 0, 100);
+  if (before > 0 && state.systemHp[key] <= 0) {
+    const system = systems.find((entry) => entry.key === key);
+    log(`${system?.label ?? key} offline.`);
+  }
+}
+
+function damageRandomSystem(amount) {
+  const candidates = systems.filter((system) => systemHealth(system.key) > 0);
+  if (!candidates.length) return;
+  const system = candidates[Math.floor(Math.random() * candidates.length)];
+  damageSystem(system.key, amount);
+  addFloatingText("INTERFERENCE", cellCenter(system.x, system.y), "#ffcf7a");
+}
+
+function repairSystem(key, amount) {
+  if (!state.systemHp || !(key in state.systemHp)) return;
+  state.systemHp[key] = clamp(state.systemHp[key] + amount, 0, 100);
+}
+
+function systemHealth(key) {
+  return state.systemHp?.[key] ?? 100;
+}
+
+function atlasTileSize(meta) {
+  return Array.isArray(meta.tile) ? vec2(meta.tile[0], meta.tile[1]) : meta.tile;
+}
+
+function atlasFrame(sheetKey, frame = 0) {
+  const meta = SHEET_META[sheetKey];
+  return tile(frame, atlasTileSize(meta), meta.sheet);
+}
+
+function atlasFrameAt(sheetKey, column = 0, row = 0) {
+  const meta = SHEET_META[sheetKey];
+  return atlasFrame(sheetKey, row * meta.columns + column);
+}
+
+function drawAtlasFrame(sheetKey, frame, pos, size, tint) {
+  if (tint) drawTile(pos, size, atlasFrame(sheetKey, frame), tint);
+  else drawTile(pos, size, atlasFrame(sheetKey, frame));
+}
+
+function drawAtlasFrameAt(sheetKey, column, row, pos, size, tint) {
+  if (tint) drawTile(pos, size, atlasFrameAt(sheetKey, column, row), tint);
+  else drawTile(pos, size, atlasFrameAt(sheetKey, column, row));
+}
+
+function crewRow(roleKey) {
+  return FRAME.crewRows[roleKey] ?? FRAME.crewRows.engineer;
+}
+
+function crewPortraitStyle(role) {
+  return `--crew-color:${role.color}; --portrait-y:${-crewRow(role.key) * 32}px`;
+}
+
+function crewAnimFrame(roleKey) {
+  const walkFrame = Math.floor(time * 7) % 2 ? FRAME.crew.walkA : FRAME.crew.walkB;
+  const column = state.playerVelocity?.length() ? walkFrame : FRAME.crew.idle;
+  return { column, row: crewRow(roleKey) };
+}
+
+function actionProgressFrame(ratio) {
+  return clamp(Math.round(clamp(ratio, 0, 1) * 7), 0, 7);
+}
+
+function breachTileFrame(breach) {
+  if (!breach) return FRAME.breachTiles.neutral;
+  if (breach.sealed) return FRAME.breachTiles.sealed;
+  if (breach.patched) return FRAME.breachTiles.patched;
+  if (breach.severity === "crack") return FRAME.breachTiles.crack;
+  if (breach.severity === "rupture") return FRAME.breachTiles.rupture;
+  return FRAME.breachTiles.hole;
+}
+
+function systemDamageFrame(systemKey, hp) {
+  const columns = {
+    reactor: 0,
+    pilot: 1,
+    weapons: 2,
+    shields: 3,
+    life_support: 4,
+    engines: 5,
+    medbay: 6,
+  };
+  const column = columns[systemKey] ?? 0;
+  const repairingReactor = state.task?.type === "reactor" && systemKey === "reactor";
+  const rowOffset = repairingReactor
+    ? FRAME.systemDamage.repairing
+    : hp <= 0
+      ? FRAME.systemDamage.broken
+      : hp < 100
+        ? FRAME.systemDamage.damaged
+        : FRAME.systemDamage.ok;
+  return rowOffset + column;
+}
+
+function ensureAudioContext() {
+  if (!soundEnabled || typeof window === "undefined") return null;
+  const AudioCtor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtor) return null;
+  if (!audioContext) audioContext = new AudioCtor();
+  return audioContext;
+}
+
+function unlockAudio() {
+  const ctx = ensureAudioContext();
+  if (!ctx) return false;
+  audioUnlocked = true;
+  if (ctx.state === "suspended") ctx.resume().catch(() => {});
+  updateMusicAsset();
+  return true;
+}
+
+function playAssetSound(name) {
+  if (!soundEnabled || !audioUnlocked || typeof Audio === "undefined") return false;
+  const source = AUDIO_SFX[name];
+  if (!source) return false;
+  try {
+    const audio = new Audio(source);
+    audio.volume = clamp(sfxVolume, 0, 1);
+    audio.preload = "auto";
+    audio.play().catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function targetMusicKey() {
+  if (state?.outcome === "win") return "win";
+  if (state?.enemy) return "battle";
+  return "peace";
+}
+
+function stopMusicAsset() {
+  if (!musicPlayer) return;
+  musicPlayer.pause();
+  musicPlayer = null;
+  currentMusicKey = "";
+}
+
+function updateMusicAsset() {
+  if (!soundEnabled || !audioUnlocked || typeof Audio === "undefined" || state?.mode !== "playing" || (state?.paused && !state?.outcome) || musicVolume <= 0) {
+    stopMusicAsset();
+    return false;
+  }
+  const key = targetMusicKey();
+  const source = AUDIO_MUSIC[key];
+  if (!source) return false;
+  try {
+    if (currentMusicKey !== key || !musicPlayer) {
+      stopMusicAsset();
+      musicPlayer = new Audio(source);
+      musicPlayer.loop = key !== "win";
+      musicPlayer.preload = "auto";
+      currentMusicKey = key;
+      musicPlayer.play().catch(() => {});
+    }
+    musicPlayer.volume = clamp(musicVolume, 0, 1);
+    return true;
+  } catch {
+    stopMusicAsset();
+    return false;
+  }
+}
+
+function playTone(frequency, duration = 0.08, volume = 0.08, type = "square", delay = 0, endFrequency = frequency, category = "sfx") {
+  const ctx = ensureAudioContext();
+  if (!ctx) return false;
+  try {
+    const scaledVolume = volume * (category === "music" ? musicVolume : sfxVolume);
+    const start = ctx.currentTime + delay;
+    const oscillator = ctx.createOscillator();
+    const gain = ctx.createGain();
+    oscillator.type = type;
+    oscillator.frequency.setValueAtTime(frequency, start);
+    if (endFrequency !== frequency) oscillator.frequency.linearRampToValueAtTime(endFrequency, start + duration);
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, scaledVolume), start + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    oscillator.connect(gain).connect(ctx.destination);
+    oscillator.start(start);
+    oscillator.stop(start + duration + 0.03);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function playNoise(duration = 0.12, volume = 0.05, delay = 0, category = "sfx") {
+  const ctx = ensureAudioContext();
+  if (!ctx) return false;
+  try {
+    const scaledVolume = volume * (category === "music" ? musicVolume : sfxVolume);
+    const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * duration));
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i += 1) {
+      const fade = 1 - i / sampleCount;
+      data[i] = (Math.random() * 2 - 1) * fade;
+    }
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    const start = ctx.currentTime + delay;
+    source.buffer = buffer;
+    gain.gain.setValueAtTime(Math.max(0.0001, scaledVolume), start);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    source.connect(gain).connect(ctx.destination);
+    source.start(start);
+    source.stop(start + duration + 0.02);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function sfx(name) {
+  if (!soundEnabled || !audioUnlocked) return false;
+  if (playAssetSound(name)) return true;
+  switch (name) {
+    case "click":
+      playTone(740, 0.025, 0.032, "triangle");
+      return playTone(1180, 0.018, 0.02, "sine", 0.018);
+    case "start":
+      playTone(160, 0.11, 0.06, "sawtooth", 0, 240);
+      playTone(320, 0.1, 0.045, "triangle", 0.08, 520);
+      return playTone(640, 0.12, 0.035, "sine", 0.17, 740);
+    case "map":
+      playTone(540, 0.035, 0.035, "square", 0, 760);
+      return playTone(880, 0.055, 0.028, "triangle", 0.045, 580);
+    case "bulkheadClose":
+      playTone(190, 0.075, 0.065, "sawtooth", 0, 120);
+      playTone(72, 0.08, 0.045, "square", 0.055, 60);
+      return playNoise(0.08, 0.035, 0.02);
+    case "bulkheadOpen":
+      playNoise(0.045, 0.018);
+      return playTone(150, 0.09, 0.045, "triangle", 0, 310);
+    case "weapon":
+      playTone(920, 0.055, 0.075, "square", 0, 420);
+      playTone(1320, 0.035, 0.045, "triangle", 0.025, 860);
+      return playNoise(0.055, 0.028, 0.015);
+    case "shield":
+      playTone(360, 0.12, 0.06, "sine", 0, 170);
+      return playTone(720, 0.08, 0.025, "triangle", 0.015, 520);
+    case "hullHit":
+      playNoise(0.22, 0.085);
+      playTone(95, 0.18, 0.06, "sawtooth", 0, 52);
+      return playTone(48, 0.16, 0.04, "square", 0.05, 38);
+    case "breach":
+      playNoise(0.32, 0.09);
+      playTone(130, 0.18, 0.06, "sawtooth", 0, 58);
+      return playTone(420, 0.11, 0.026, "square", 0.08, 250);
+    case "fire":
+      playNoise(0.22, 0.055);
+      return playTone(72, 0.09, 0.025, "sawtooth", 0.04, 44);
+    case "spark":
+      playTone(1140, 0.026, 0.038, "square");
+      playTone(1620, 0.018, 0.024, "triangle", 0.018, 980);
+      return playNoise(0.035, 0.018, 0.01);
+    case "critical":
+      playTone(92, 0.16, 0.055, "sawtooth", 0, 44);
+      playTone(520, 0.05, 0.03, "square", 0.06, 320);
+      return playNoise(0.24, 0.06, 0.02);
+    case "processor":
+      playTone(118, 0.08, 0.03, "sawtooth", 0, 86);
+      return playNoise(0.055, 0.018, 0.02);
+    case "crewHit":
+      playTone(210, 0.08, 0.038, "triangle", 0, 150);
+      return playNoise(0.06, 0.018, 0.025);
+    case "repair":
+      playTone(340, 0.045, 0.038, "triangle");
+      playTone(520, 0.045, 0.034, "triangle", 0.045);
+      return playTone(720, 0.075, 0.032, "sine", 0.09);
+    case "craft":
+      playTone(260, 0.032, 0.042, "square");
+      playNoise(0.04, 0.018, 0.025);
+      playTone(460, 0.04, 0.036, "square", 0.05);
+      return playTone(760, 0.065, 0.032, "triangle", 0.095);
+    case "reward":
+      playTone(560, 0.055, 0.04, "triangle");
+      playTone(740, 0.055, 0.038, "triangle", 0.055);
+      return playTone(1040, 0.09, 0.036, "sine", 0.11);
+    case "win":
+      playTone(260, 0.12, 0.05, "triangle");
+      playTone(390, 0.12, 0.05, "triangle", 0.1);
+      playTone(520, 0.14, 0.05, "triangle", 0.21);
+      return playTone(780, 0.24, 0.045, "sine", 0.35);
+    case "loss":
+      playTone(170, 0.16, 0.06, "sawtooth", 0, 98);
+      playNoise(0.18, 0.035, 0.08);
+      return playTone(72, 0.28, 0.052, "sawtooth", 0.16, 42);
+    default:
+      return playTone(420, 0.04, 0.03, "square");
+  }
+}
+
+function audioAlarmActive() {
+  return state.mode === "playing" && (state.hull < 36 || state.oxygen < 46 || Boolean(state.breach));
+}
+
+function updateAudio(dt) {
+  if (!soundEnabled || !audioUnlocked || state.mode !== "playing" || state.paused) return;
+  const assetMusicActive = updateMusicAsset();
+  musicPulseTimer -= dt;
+  alarmPulseTimer -= dt;
+  processorLoopTimer -= dt;
+  if (!assetMusicActive && musicPulseTimer <= 0) {
+    musicPulseTimer = state.enemy ? 1.4 : 2.2;
+    const base = state.enemy ? 82 : 62;
+    playTone(base, 0.38, 0.018, "sine", 0, base * 1.01, "music");
+    playTone(base * 1.5, 0.32, 0.012, "triangle", 0.12, base * 1.48, "music");
+  }
+  if (audioAlarmActive() && alarmPulseTimer <= 0) {
+    alarmPulseTimer = state.breach ? 0.72 : 1.05;
+    if (!playAssetSound(state.oxygen < 46 ? "oxygenAlarm" : "hullHit")) {
+      playTone(620, 0.08, 0.035, "square");
+      playTone(360, 0.12, 0.028, "square", 0.09);
+    }
+  }
+  if (state.scrapProcessor.active && processorLoopTimer <= 0) {
+    processorLoopTimer = 0.5;
+    sfx("processor");
+  }
+}
+
+function systemAtlas(system) {
+  if (system.key === "scrap_processor") return { sheet: "workshop", frame: FRAME.workshop.processorOn, size: vec2(0.82, 0.82) };
+  if (system.key === "crafting_table") return { sheet: "workshop", frame: FRAME.workshop.craftingTable, size: vec2(0.82, 0.82) };
+  const systemFrames = {
+    reactor: FRAME.systems.reactor,
+    pilot: FRAME.systems.pilot,
+    weapons: FRAME.systems.weapons,
+    shields: FRAME.systems.shields,
+    life_support: FRAME.systems.lifeSupport,
+    engines: FRAME.systems.engines,
+    medbay: FRAME.systems.medbay,
+  };
+  const frame = systemFrames[system.key] ?? FRAME.systems.reactor;
+  return { sheet: "systems", frame, size: vec2(0.66, 0.66) };
+}
+
 function log(message) {
   state.log.unshift(message);
   state.log = state.log.slice(0, 8);
 }
 
+function addFloatingText(text, pos, color = "#f8fbff") {
+  if (!state?.floaters) return;
+  state.floaters.push({ text, x: pos.x, y: pos.y, color, timer: 1.4, duration: 1.4 });
+}
+
 function bindKeyboard() {
   window.addEventListener("keydown", (event) => {
+    if (event.isTrusted) unlockAudio();
     if (!event.repeat) {
       pressedKeys.add(event.code);
       pressedKeys.add(event.key);
@@ -117,40 +1140,811 @@ function isDown(...keys) {
 }
 
 function resetGame() {
+  const storageCrates = createStorageCrates();
   state = {
     mode: "menu",
+    uiScreen: UI_SCREEN.title,
     paused: false,
+    outcome: "",
+    runTime: 0,
+    eventCount: 0,
+    objective: "Hold the ship together until the jump vector stabilizes.",
     selectedCrew: 0,
-    player: vec2(19, 6.2),
+    crewStatus: createCrewStatus(),
+    player: cellCenter(11, 2),
     playerVelocity: vec2(),
+    path: [],
+    moveTarget: null,
+    pendingAction: "",
     hull: 100,
     shield: 48,
     oxygen: 100,
-    familiar: 100,
-    scrap: 3,
+    roomStates: initialRoomStates(),
+    systemHp: initialSystemHp(),
+    scrap: 0,
     metal: 0,
+    parts: 0,
+    inventory: {
+      patchKits: 0,
+      medGel: 0,
+      capacitors: 0,
+    },
+    storageCrates,
+    deviceSlots: {
+      scrapProcessorInput: createSlots(2),
+      scrapProcessorOutput: createSlots(2),
+      craftingInput: createSlots(2),
+    },
+    scrapProcessor: {
+      powered: true,
+      active: false,
+      progress: 0,
+      duration: 6,
+      processed: 0,
+      outputBlocked: false,
+    },
+    research: {
+      fireInsulation: {
+        unlocked: false,
+        active: false,
+        progress: 0,
+        duration: 3,
+        costMetal: 3,
+      },
+    },
     enemy: null,
+    inventoryOpen: false,
+    inventoryCrate: 0,
+    storageOpen: false,
+    activeStorageCrate: -1,
+    processorOpen: false,
+    craftingOpen: false,
+    popupPositions: {},
+    optionsOpen: false,
+    galaxyOpen: false,
+    galaxy: createGalaxyMap(),
+    powerOpen: false,
+    power: {
+      reactorOutput: 4,
+      shields: 1,
+      weapons: 1,
+      engines: 1,
+      lifeSupport: 1,
+      medbay: 0,
+      evasiveTimer: 0,
+    },
+    reactorBoostTimer: 0,
+    reactorBoostBonus: 0,
+    shieldBoostTimer: 0,
+    shieldBoostBonus: 0,
+    engineBoostTimer: 0,
+    engineBoostBonus: 0,
     weaponCharge: 34,
     autoFire: true,
+    autoFireDelayTimer: 0,
     breach: null,
     breachTimer: 0,
+    heavyBreachWarningTimer: 0,
+    heavyBreachWarningDuration: 0,
+    heavyBreachWarningSystem: "",
+    fires: [],
+    floaters: [],
+    bulkheadClosed: {},
     mapView: false,
     task: null,
     prompt: "",
     rewardText: "",
     rewardTimer: 0,
     shake: 0,
+    shieldHitFlash: 0,
+    hullHitFlash: 0,
+    weaponFlash: 0,
+    shakeProfile: { timer: 0, duration: 0, strength: 0, frequency: 80 },
+    hitStopTimer: 0,
+    impactRings: [],
+    particles: [],
     log: [
-      "The crew remembers this ship. Keep it familiar.",
+      "Autopilot memory is drifting. Keep the ship aligned.",
       "Choose a role, then start the run.",
     ],
   };
+  addItemToSlots(activeCrewInventory(), "scrap", 3);
+  addItemToSlots(activeCrewInventory(), "patch_kit", 1);
+  refreshResourceTotals();
+}
+
+function setUiScreen(screen) {
+  state.uiScreen = screen;
+  if (screen === UI_SCREEN.title) {
+    state.mode = "menu";
+    state.paused = false;
+    state.optionsOpen = false;
+    stopMusicAsset();
+    return;
+  }
+  if (screen === UI_SCREEN.playing) {
+    state.mode = "playing";
+    state.paused = false;
+    state.optionsOpen = false;
+    updateMusicAsset();
+    return;
+  }
+  if (screen === UI_SCREEN.paused) {
+    state.mode = "playing";
+    state.paused = true;
+    state.optionsOpen = false;
+    stopMusicAsset();
+    return;
+  }
+  if (screen === UI_SCREEN.options) {
+    state.mode = state.mode === "menu" ? "menu" : "playing";
+    state.paused = state.mode === "playing";
+    state.optionsOpen = true;
+    stopMusicAsset();
+    return;
+  }
+  if (screen === UI_SCREEN.gameover) {
+    state.mode = "playing";
+    state.paused = true;
+    state.optionsOpen = false;
+    updateMusicAsset();
+  }
+}
+
+function togglePauseScreen() {
+  if (state.outcome) return;
+  if (state.uiScreen === UI_SCREEN.options) {
+    setUiScreen(state.mode === "menu" ? UI_SCREEN.title : UI_SCREEN.paused);
+  } else if (state.paused) {
+    setUiScreen(UI_SCREEN.playing);
+  } else {
+    setUiScreen(UI_SCREEN.paused);
+  }
+}
+
+function returnToModeMenu() {
+  const selectedCrew = state.selectedCrew;
+  resetGame();
+  state.selectedCrew = selectedCrew;
+  setUiScreen(UI_SCREEN.title);
+  lastHudSignature = "";
+  updateHud();
+}
+
+function applyScenarioFromUrl() {
+  const scenario = new URLSearchParams(window.location.search).get("scenario");
+  if (!scenario) return;
+  if (scenario === "normal") {
+    beginRun();
+  } else if (scenario === "combat") {
+    beginRun();
+    startCombat(false);
+  } else if (scenario === "combat_hit") {
+    beginRun();
+    startCombat(true);
+    state.weaponCharge = 100;
+    fireWeapon(true);
+    state.shieldHitFlash = 1.4;
+    state.weaponFlash = 1.6;
+  } else if (scenario === "heavy") {
+    beginRun();
+    startCombat(true);
+  } else if (scenario === "breach") {
+    beginRun();
+    spawnBreach();
+  } else if (scenario === "fire") {
+    beginRun();
+    spawnFire("Engineering");
+    spawnFire("Weapons");
+  } else if (scenario === "inventory") {
+    beginRun();
+    state.inventoryOpen = true;
+  } else if (scenario === "panels") {
+    beginRun();
+    spawnBreach();
+    state.mapView = true;
+    state.inventoryOpen = true;
+    addInventoryItem("metal", 3, "character");
+    addInventoryItem("parts", 2, "storage");
+  } else if (scenario === "galaxy") {
+    beginRun();
+    state.galaxyOpen = true;
+  }
 }
 
 function beginRun() {
-  state.mode = "playing";
-  state.paused = false;
+  setUiScreen(UI_SCREEN.playing);
+  state.outcome = "";
+  sfx("start");
+  updateMusicAsset();
   log(`${crewRoles[state.selectedCrew].name} takes point.`);
+}
+
+function endRun(outcome, message) {
+  if (state.outcome) return;
+  state.outcome = outcome;
+  setUiScreen(UI_SCREEN.gameover);
+  sfx(outcome === "win" ? "win" : "loss");
+  updateMusicAsset();
+  log(message);
+}
+
+function showReward(text, pos = state.player) {
+  state.rewardText = text;
+  state.rewardTimer = 2.2;
+  sfx("reward");
+  addImpactRing(pos, "#fff0a6", 0.95, 0.55);
+  addParticles(pos, "#fff0a6", 10, 1.15, 0.7, 0.06);
+  addFloatingText(text, pos, "#fff0a6");
+}
+
+function allStorageSlots() {
+  return state.storageCrates.flatMap((crate) => crate.slots);
+}
+
+function activeStorageSlots() {
+  if (state.storageOpen && state.activeStorageCrate >= 0) {
+    return state.storageCrates[state.activeStorageCrate]?.slots ?? allStorageSlots();
+  }
+  return allStorageSlots();
+}
+
+function activeCrewInventory() {
+  return currentCrewStatus()?.inventory ?? [];
+}
+
+function slotSourceTouchesStorage(source) {
+  return source === "char" || source?.startsWith?.("crate");
+}
+
+function playInventoryMoveSound(fromSource = "", toSource = "") {
+  if (slotSourceTouchesStorage(fromSource) || slotSourceTouchesStorage(toSource)) sfx("shipStorage");
+  else sfx("itemTransfer");
+}
+
+function setInventoryOpen(open) {
+  if (state.inventoryOpen === open) return false;
+  state.inventoryOpen = open;
+  sfx(open ? "inventoryOpen" : "inventoryClose");
+  return true;
+}
+
+function toggleInventory() {
+  return setInventoryOpen(!state.inventoryOpen);
+}
+
+function setGalaxyOpen(open) {
+  if (state.galaxyOpen === open) return false;
+  state.galaxyOpen = open;
+  sfx(open ? "map" : "mapClose");
+  return true;
+}
+
+function countInventoryItem(item) {
+  return countItemInSlots(activeCrewInventory(), item)
+    + countItemInSlots(allStorageSlots(), item)
+    + countItemInSlots(state.deviceSlots.scrapProcessorInput, item)
+    + countItemInSlots(state.deviceSlots.scrapProcessorOutput, item)
+    + countItemInSlots(state.deviceSlots.craftingInput, item);
+}
+
+function refreshResourceTotals() {
+  state.scrap = countInventoryItem("scrap");
+  state.metal = countInventoryItem("metal");
+  state.parts = countInventoryItem("parts");
+  state.inventory.patchKits = countInventoryItem("patch_kit");
+  state.inventory.medGel = countInventoryItem("med_gel");
+  state.inventory.capacitors = countInventoryItem("capacitor");
+}
+
+function addInventoryItem(item, amount, target = "storage") {
+  let remaining = amount;
+  if (target === "character") remaining = addItemToSlots(activeCrewInventory(), item, remaining);
+  if (remaining > 0) remaining = addItemToSlots(allStorageSlots(), item, remaining);
+  if (remaining > 0 && target !== "character") remaining = addItemToSlots(activeCrewInventory(), item, remaining);
+  refreshResourceTotals();
+  return remaining === 0;
+}
+
+function removeInventoryItem(item, amount) {
+  const sources = [
+    activeCrewInventory(),
+    state.deviceSlots.craftingInput,
+    state.deviceSlots.scrapProcessorInput,
+    state.deviceSlots.scrapProcessorOutput,
+    allStorageSlots(),
+  ];
+  let remaining = amount;
+  for (const slots of sources) {
+    const available = countItemInSlots(slots, item);
+    if (!available) continue;
+    const take = Math.min(available, remaining);
+    removeItemFromSlots(slots, item, take);
+    remaining -= take;
+    if (remaining <= 0) {
+      refreshResourceTotals();
+      return true;
+    }
+  }
+  refreshResourceTotals();
+  return false;
+}
+
+function transferFirstItem(fromSlots, toSlots, item = "") {
+  const slot = fromSlots.find((entry) => entry.amount > 0 && (!item || entry.item === item));
+  if (!slot) return false;
+  const movedItem = slot.item;
+  if (addItemToSlots(toSlots, movedItem, 1) > 0) return false;
+  removeItemFromSlots(fromSlots, movedItem, 1);
+  refreshResourceTotals();
+  return true;
+}
+
+function loadScrapProcessor(silent = false) {
+  const input = state.deviceSlots.scrapProcessorInput;
+  if (!slotsHaveSpace(input, "scrap")) {
+    if (!silent) log("Processor input slots are full.");
+    return false;
+  }
+  const moved = transferFirstItem(activeCrewInventory(), input, "scrap")
+    || transferFirstItem(allStorageSlots(), input, "scrap");
+  if (!moved) {
+    if (!silent) log("No scrap available for processor input.");
+    return false;
+  }
+  state.scrapProcessor.outputBlocked = false;
+  if (!silent) log("Scrap loaded into processor input.");
+  return true;
+}
+
+function unloadScrapProcessor() {
+  const output = state.deviceSlots.scrapProcessorOutput;
+  const moved = transferFirstItem(output, activeCrewInventory(), "metal")
+    || transferFirstItem(output, allStorageSlots(), "metal");
+  if (!moved) {
+    log("No processor output ready.");
+    return false;
+  }
+  log("Processor output transferred.");
+  return true;
+}
+
+function startScrapProcessor() {
+  const processor = state.scrapProcessor;
+  if (!processor.powered) {
+    log("Processor power is off.");
+    return false;
+  }
+  if (systemHealth("scrap_processor") <= 0) {
+    log("Scrap Processor offline.");
+    return false;
+  }
+  if (countItemInSlots(state.deviceSlots.scrapProcessorInput, "scrap") <= 0 && !loadScrapProcessor(true)) {
+    log("Processor needs scrap in input.");
+    return false;
+  }
+  if (!slotsHaveSpace(state.deviceSlots.scrapProcessorOutput, "metal")) {
+    processor.outputBlocked = true;
+    log("Processor output slots are full.");
+    return false;
+  }
+  processor.active = true;
+  processor.progress = 0;
+  processor.outputBlocked = false;
+  sfx("processor");
+  log("Scrap Processor cycle started.");
+  return true;
+}
+
+function scrapProcessingSpeedMultiplier() {
+  return currentCrew().key === "quartermaster" ? 1.5 : 1;
+}
+
+function updateScrapProcessor(dt) {
+  const processor = state.scrapProcessor;
+  if (!processor.powered || systemHealth("scrap_processor") <= 0) {
+    processor.active = false;
+    return;
+  }
+  if (countItemInSlots(state.deviceSlots.scrapProcessorInput, "scrap") <= 0) {
+    processor.active = false;
+    processor.progress = 0;
+    return;
+  }
+  if (!slotsHaveSpace(state.deviceSlots.scrapProcessorOutput, "metal")) {
+    processor.outputBlocked = true;
+    processor.active = false;
+    return;
+  }
+  if (!processor.active) {
+    processor.active = true;
+    processor.progress = 0;
+    sfx("processor");
+  }
+  processor.outputBlocked = false;
+  processor.progress += (dt * scrapProcessingSpeedMultiplier()) / processor.duration;
+  if (processor.progress < 1) return;
+  processor.progress = 0;
+  removeItemFromSlots(state.deviceSlots.scrapProcessorInput, "scrap", 1);
+  const output = 1;
+  addItemToSlots(state.deviceSlots.scrapProcessorOutput, "metal", output);
+  processor.processed += output;
+  refreshResourceTotals();
+  sfx("processorDone");
+  addFloatingText(`+${output} metal`, cellCenter(19, 7), "#fff0a6");
+  if (countItemInSlots(state.deviceSlots.scrapProcessorInput, "scrap") <= 0) processor.active = false;
+}
+
+function slotSource(source) {
+  if (source === "char") return activeCrewInventory();
+  const crateMatch = source.match(/^crate(\d+)$/);
+  if (crateMatch) return state.storageCrates[Number.parseInt(crateMatch[1], 10)]?.slots ?? null;
+  if (source === "processorIn") return state.deviceSlots.scrapProcessorInput;
+  if (source === "processorOut") return state.deviceSlots.scrapProcessorOutput;
+  if (source === "craftingIn") return state.deviceSlots.craftingInput;
+  return null;
+}
+
+function slotSourceLabel(source) {
+  if (source === "char") return "Character Pack";
+  if (source === "processorIn") return "Processor Input";
+  if (source === "processorOut") return "Processor Output";
+  if (source === "craftingIn") return "Crafting Input";
+  const crateMatch = source.match(/^crate(\d+)$/);
+  if (crateMatch) return state.storageCrates[Number.parseInt(crateMatch[1], 10)]?.name ?? "Workshop Crate";
+  return "Inventory";
+}
+
+function slotAcceptsItem(source, item) {
+  if (!item) return false;
+  if (source === "processorIn") return item === "scrap";
+  if (source === "processorOut") return false;
+  if (source === "craftingIn") return item === "metal";
+  return Boolean(slotSource(source));
+}
+
+function slotRef(source, index) {
+  return { source, index };
+}
+
+function slotFromRef(ref) {
+  const slots = slotSource(ref.source);
+  if (!slots) return null;
+  return slots[ref.index] ?? null;
+}
+
+function transferStackBetween(fromRef, toRef) {
+  const fromSlots = slotSource(fromRef.source);
+  const toSlots = slotSource(toRef.source);
+  if (!fromSlots || !toSlots) return false;
+  if (fromRef.source === toRef.source && fromRef.index === toRef.index) return false;
+  const fromSlot = fromSlots[fromRef.index];
+  const toSlot = toSlots[toRef.index];
+  if (!fromSlot || !toSlot || !fromSlot.item || fromSlot.amount <= 0) return false;
+  if (!slotAcceptsItem(toRef.source, fromSlot.item)) {
+    sfx("inventoryInvalid");
+    return false;
+  }
+
+  if (toSlot.item && toSlot.item !== fromSlot.item) {
+    if (!slotAcceptsItem(fromRef.source, toSlot.item)) {
+      sfx("inventoryInvalid");
+      return false;
+    }
+    const swapItem = toSlot.item;
+    const swapAmount = toSlot.amount;
+    toSlot.item = fromSlot.item;
+    toSlot.amount = fromSlot.amount;
+    fromSlot.item = swapItem;
+    fromSlot.amount = swapAmount;
+    refreshResourceTotals();
+    playInventoryMoveSound(fromRef.source, toRef.source);
+    log(`${inventoryItemLabel(toSlot.item)} swapped with ${inventoryItemLabel(fromSlot.item)}.`);
+    return true;
+  }
+
+  const room = INVENTORY_MAX_STACK - (toSlot.item === fromSlot.item ? toSlot.amount : 0);
+  const moved = Math.min(fromSlot.amount, Math.max(0, room));
+  if (moved <= 0) {
+    sfx("inventoryInvalid");
+    return false;
+  }
+  if (!toSlot.item) toSlot.item = fromSlot.item;
+  toSlot.amount += moved;
+  fromSlot.amount -= moved;
+  if (fromSlot.amount <= 0) {
+    fromSlot.item = "";
+    fromSlot.amount = 0;
+  }
+  refreshResourceTotals();
+  playInventoryMoveSound(fromRef.source, toRef.source);
+  log(`${inventoryItemLabel(toSlot.item)} moved to ${slotSourceLabel(toRef.source)}.`);
+  return true;
+}
+
+function transferStackToFirstTarget(fromRef, targetSource) {
+  const targetSlots = slotSource(targetSource);
+  const fromSlot = slotFromRef(fromRef);
+  if (!targetSlots || !fromSlot?.item) return false;
+  for (let index = 0; index < targetSlots.length; index += 1) {
+    const target = targetSlots[index];
+    if ((target.item === fromSlot.item || !target.item) && slotAcceptsItem(targetSource, fromSlot.item)) {
+      if (transferStackBetween(fromRef, slotRef(targetSource, index))) return true;
+    }
+  }
+  return false;
+}
+
+function openDeviceTargetsForItem(item) {
+  const targets = [];
+  if ((state.inventoryOpen || state.processorOpen) && slotAcceptsItem("processorIn", item)) targets.push("processorIn");
+  if ((state.inventoryOpen || state.craftingOpen) && slotAcceptsItem("craftingIn", item)) targets.push("craftingIn");
+  return targets;
+}
+
+function flashSlotTargets(sources) {
+  for (const source of sources) {
+    document.querySelectorAll(`[data-slot-source="${source}"]`).forEach((element) => {
+      const panel = element.closest(".device-panel, .inventory-popup");
+      panel?.classList.add("target-flash");
+      window.setTimeout(() => panel?.classList.remove("target-flash"), 560);
+    });
+  }
+}
+
+function handleInventoryDoubleClick(source, index) {
+  const ref = slotRef(source, index);
+  const slot = slotFromRef(ref);
+  if (!slot?.item || slot.amount <= 0) return false;
+  if (source === "char") {
+    const targets = openDeviceTargetsForItem(slot.item);
+    if (targets.length === 1) return transferStackToFirstTarget(ref, targets[0]);
+    if (targets.length > 1) flashSlotTargets(targets);
+    else sfx("inventoryInvalid");
+    return false;
+  }
+  if (source === "processorOut" || source === "processorIn" || source === "craftingIn" || source.startsWith("crate")) {
+    return transferStackToFirstTarget(ref, "char");
+  }
+  return false;
+}
+
+function transferSlot(source, index) {
+  const slots = slotSource(source);
+  const slot = slots?.[index];
+  if (!slot || !slot.item || slot.amount <= 0) return false;
+  const item = slot.item;
+  let moved = false;
+  if (source === "char") moved = transferFirstItem([slot], allStorageSlots());
+  else if (source.startsWith("crate")) moved = transferFirstItem([slot], activeCrewInventory());
+  else moved = transferFirstItem([slot], activeCrewInventory());
+  if (moved) {
+    playInventoryMoveSound(source, source === "char" ? "crate" : "char");
+    log(`${inventoryItemLabel(item)} moved.`);
+  } else {
+    sfx("inventoryInvalid");
+  }
+  return moved;
+}
+
+function renderSlotGrid(slots, source) {
+  return `
+    <div class="slot-grid">
+      ${slots.map((slot, index) => {
+        const title = slot.item ? inventoryItemTooltip(slot.item) : `Empty - ${slotSourceLabel(source)} slot.`;
+        const slotFrame = source === "char" ? FRAME.inventoryUi.empty : source.startsWith("crate") ? FRAME.inventoryUi.storage : FRAME.inventoryUi.device;
+        return `
+        <button class="inventory-slot ${slot.item ? "filled" : "empty"} ${source}" data-slot-source="${source}" data-slot-index="${index}" ${tooltipAttr(title)}>
+          <span class="slot-frame" style="background-position:-${slotFrame * 30}px 0"></span>
+          ${slot.item ? `<span class="slot-icon" style="${inventoryItemStyle(slot.item, 24)}"></span>` : `<span class="slot-icon empty-icon"></span>`}
+          <span class="slot-label">${slot.item ? inventoryItemLabel(slot.item) : ""}</span>
+          <strong>${slot.amount > 1 ? slot.amount : ""}</strong>
+        </button>`;
+      }).join("")}
+    </div>`;
+}
+
+function addHitStop(duration = 0.08) {
+  state.hitStopTimer = Math.max(state.hitStopTimer ?? 0, duration);
+}
+
+function addScreenShake(strength = 0.25, duration = 0.28, frequency = 84) {
+  const profile = state.shakeProfile;
+  if (!profile || strength > profile.strength || profile.timer <= 0) {
+    state.shakeProfile = { timer: duration, duration, strength, frequency };
+  } else {
+    profile.timer = Math.max(profile.timer, duration);
+  }
+  state.shake = Math.max(state.shake, strength);
+}
+
+function addImpactRing(pos, color = "#f8fbff", radius = 1, duration = 0.45) {
+  if (!state?.impactRings) return;
+  state.impactRings.push({ x: pos.x, y: pos.y, color, radius, timer: duration, duration });
+}
+
+function addParticles(pos, color = "#f8fbff", count = 8, speed = 1.8, duration = 0.55, size = 0.08) {
+  if (!state?.particles) return;
+  for (let i = 0; i < count; i += 1) {
+    const angle = randomRange(0, Math.PI * 2);
+    const force = speed * randomRange(0.35, 1);
+    state.particles.push({
+      x: pos.x,
+      y: pos.y,
+      vx: Math.cos(angle) * force,
+      vy: Math.sin(angle) * force,
+      color,
+      size: size * randomRange(0.75, 1.35),
+      timer: duration * randomRange(0.65, 1.1),
+      duration,
+    });
+  }
+}
+
+function updateGameFx(dt) {
+  const profile = state.shakeProfile;
+  if (profile?.timer > 0) {
+    profile.timer = Math.max(0, profile.timer - dt);
+    const life = profile.duration ? profile.timer / profile.duration : 0;
+    state.shake = profile.strength * life * life;
+  } else if (state.shake > 0) {
+    state.shake = Math.max(0, state.shake - dt);
+  }
+  for (const particle of state.particles) {
+    particle.timer -= dt;
+    particle.x += particle.vx * dt;
+    particle.y += particle.vy * dt;
+    particle.vx *= 0.96;
+    particle.vy *= 0.96;
+  }
+  state.particles = state.particles.filter((particle) => particle.timer > 0);
+}
+
+function processScrap() {
+  if (countItemInSlots(state.deviceSlots.scrapProcessorInput, "scrap") <= 0) loadScrapProcessor(true);
+  return startScrapProcessor();
+}
+
+function craftPatchKit() {
+  if (state.metal < 2) {
+    log("Crafting needs 2 metal.");
+    return false;
+  }
+  if (!removeInventoryItem("metal", 2)) return false;
+  addInventoryItem("patch_kit", 1, "character");
+  sfx("craft");
+  showReward("+patch kit");
+  log("Patch kit crafted.");
+  return true;
+}
+
+function craftParts() {
+  if (state.metal < 1) {
+    log("No metal for parts.");
+    return false;
+  }
+  if (!removeInventoryItem("metal", 1)) return false;
+  addInventoryItem("parts", 2, "character");
+  sfx("craft");
+  showReward("+2 parts");
+  log("Machine parts fabricated.");
+  return true;
+}
+
+function startFireInsulationResearch() {
+  const research = state.research.fireInsulation;
+  if (research.unlocked) {
+    log("Fire-retardant insulation is already installed.");
+    return false;
+  }
+  if (research.active) {
+    log("Fire-retardant insulation research is already running.");
+    return false;
+  }
+  if (countItemInSlots(state.deviceSlots.craftingInput, "metal") < research.costMetal) {
+    log(`Research needs ${research.costMetal} metal loaded into Crafting Input.`);
+    return false;
+  }
+  if (!removeItemFromSlots(state.deviceSlots.craftingInput, "metal", research.costMetal)) return false;
+  refreshResourceTotals();
+  research.active = true;
+  research.progress = 0;
+  sfx("craft");
+  log("Research started: fire-retardant insulation.");
+  return true;
+}
+
+function updateResearch(dt) {
+  const research = state.research.fireInsulation;
+  if (!research.active) return;
+  research.progress += dt / research.duration;
+  if (research.progress < 1) return;
+  research.progress = 1;
+  research.active = false;
+  research.unlocked = true;
+  sfx("reward");
+  showReward("Insulation installed");
+  log("Fire-retardant insulation installed. Fire damage reduced.");
+}
+
+function fireMitigationFactor() {
+  return state.research.fireInsulation.unlocked ? 0.5 : 1;
+}
+
+function usePatchKit() {
+  if (state.inventory.patchKits <= 0) {
+    log("No patch kit ready.");
+    return false;
+  }
+  if (!removeInventoryItem("patch_kit", 1)) return false;
+  state.hull = clamp(state.hull + 18, 0, 100);
+  sfx("repair");
+  showReward("+hull");
+  log("Patch kit restored hull integrity.");
+  return true;
+}
+
+function connectedBulkheads(roomName) {
+  return bulkheads.filter((bulkhead) => bulkhead.rooms.includes(roomName));
+}
+
+function isolateBreachRoom() {
+  if (!state.breach) {
+    log("No breach to isolate.");
+    return false;
+  }
+  let changed = false;
+  for (const bulkhead of connectedBulkheads(state.breach.room)) {
+    if (!bulkheadIsClosed(bulkhead)) {
+      state.bulkheadClosed[bulkhead.id] = true;
+      changed = true;
+    }
+  }
+  if (changed) sfx("bulkheadClose");
+  addFloatingText("ISOLATED", cellCenter(state.breach.x, state.breach.y), "#9ad6ff");
+  log(changed ? `${state.breach.room} isolated by bulkheads.` : `${state.breach.room} already isolated.`);
+  return true;
+}
+
+function routeToBreachSeal() {
+  if (!state.breach) {
+    log("No breach to seal.");
+    return false;
+  }
+  const breachCell = { x: state.breach.x, y: state.breach.y };
+  if (state.player.distance(cellCenter(breachCell.x, breachCell.y)) < 1.25) {
+    interact();
+    return true;
+  }
+  const routed = setPathToCell(breachCell, "interact");
+  if (!routed) log(`No route to ${state.breach.room}. Check bulkheads.`);
+  return routed;
+}
+
+function setAllBulkheads(closed) {
+  for (const bulkhead of bulkheads) state.bulkheadClosed[bulkhead.id] = closed;
+  sfx(closed ? "bulkheadClose" : "bulkheadOpen");
+  log(closed ? "All bulkheads sealed." : "All bulkheads opened.");
+  return true;
+}
+
+function spawnFire(roomName = "") {
+  const normalizedRoom = normalizeRoomName(roomName);
+  const cell = chooseWalkableCell((candidate) => !normalizedRoom || candidate.room === normalizedRoom);
+  if (!cell) return;
+  if (state.fires.some((fire) => fire.x === cell.x && fire.y === cell.y)) return;
+  state.fires.push({ x: cell.x, y: cell.y, room: cell.room, timer: 0, intensity: 1 });
+  sfx("fire");
+  addImpactRing(cellCenter(cell.x, cell.y), "#ff9b55", 0.85, 0.55);
+  addParticles(cellCenter(cell.x, cell.y), "#ff9b55", 14, 1.1, 0.82, 0.07);
+  addFloatingText("FIRE", cellCenter(cell.x, cell.y), "#ff9b55");
+  log(`Fire in ${cell.room || "ship"}.`);
+}
+
+function updateDirector(dt) {
+  if (state.outcome) return;
+  state.runTime += dt;
+  // Godot parity: hazards and fights come from route choices, enemy actions, or debug scenarios.
 }
 
 function startCombat(heavy = false) {
@@ -160,13 +1954,254 @@ function startCombat(heavy = false) {
     hull: heavy ? 130 : 80,
     maxHull: heavy ? 130 : 80,
     fireTimer: heavy ? 2.8 : 3.8,
-    breachTimer: heavy ? 6 : 0,
+    volley: 0,
   };
+  state.autoFireDelayTimer = 0;
+  state.heavyBreachWarningTimer = 0;
+  state.heavyBreachWarningDuration = 0;
+  state.heavyBreachWarningSystem = "";
+  sfx("warningIncomingEnemy");
   log(heavy ? "Heavy raider contact. Breach warning armed." : "Raider contact. Weapons free.");
+}
+
+function damageRandomSystemInRoom(roomName, amount) {
+  const candidates = systems.filter((system) => system.room === roomName && systemHealth(system.key) > 0);
+  if (!candidates.length) return null;
+  const system = candidates[Math.floor(Math.random() * candidates.length)];
+  damageSystem(system.key, amount);
+  addFloatingText("DAMAGED", cellCenter(system.x, system.y), "#ff9b75");
+  return system;
+}
+
+function applyEnemyHit(damage, heavy = false) {
+  const targetRoom = chooseWalkableCell((cell) => cell.room).room;
+  const shieldEfficiency = systemHealth("shields") / 100;
+  const shieldDamage = damage * (0.8 + (1 - shieldEfficiency) * 0.45);
+  if (state.shield > 0) {
+    state.shield = clamp(state.shield - shieldDamage, 0, 60);
+    state.shieldHitFlash = 0.42;
+    sfx("shield");
+    addImpactRing(state.player, "#8fd9ff", 1.35, 0.45);
+    addParticles(state.player, "#8fd9ff", 12, 1.7, 0.5, 0.065);
+    addScreenShake(0.18, 0.22, 92);
+    addHitStop(0.045);
+    addFloatingText("SHIELD", state.player, "#8fd9ff");
+  } else {
+    state.hull = clamp(state.hull - damage, 0, 100);
+    state.hullHitFlash = 0.48;
+    sfx("hullHit");
+    addImpactRing(state.player, "#ff8a6a", 1.45, 0.55);
+    addParticles(state.player, "#ff8a6a", heavy ? 22 : 16, 2.4, 0.75, 0.075);
+    addScreenShake(heavy ? 0.48 : 0.34, heavy ? 0.44 : 0.34, 105);
+    addHitStop(0.07);
+    const damagedSystem = damageRandomSystemInRoom(targetRoom, heavy ? 18 : 10);
+    injureCrew(undefined, heavy ? 16 : 9);
+    if (heavy && Math.random() < 0.35) spawnFire(targetRoom);
+    addFloatingText("HIT", state.player, "#ff8a6a");
+    return damagedSystem ?? systems.find((system) => system.room === targetRoom) ?? null;
+  }
+  addScreenShake(0.28, 0.26, 96);
+  log(`Enemy fire hit ${targetRoom}.`);
+  return systems.find((system) => system.room === targetRoom) ?? null;
+}
+
+function queueHeavyEnemyBreachWarning(systemKey) {
+  if (!state.enemy?.heavy) return false;
+  if (state.breach || state.heavyBreachWarningTimer > 0) return false;
+  const system = systems.find((entry) => entry.key === systemKey);
+  if (!system) return false;
+  state.heavyBreachWarningSystem = systemKey;
+  state.heavyBreachWarningDuration = HEAVY_BREACH_WARNING_DURATION;
+  state.heavyBreachWarningTimer = HEAVY_BREACH_WARNING_DURATION;
+  sfx("critical");
+  addScreenShake(0.18, 0.3, 90);
+  addFloatingText("BREACH WARNING", cellCenter(system.x, system.y), "#ff6852");
+  log(`Heavy raider lining up a breaching shot near ${system.label}.`);
+  return true;
+}
+
+function createHeavyEnemyBreachNearSystem(systemKey) {
+  if (state.breach) return false;
+  const system = systems.find((entry) => entry.key === systemKey);
+  if (!system) return false;
+  return spawnBreach(system.room);
+}
+
+function resolveHeavyEnemyBreachWarning() {
+  const systemKey = state.heavyBreachWarningSystem;
+  state.heavyBreachWarningSystem = "";
+  state.heavyBreachWarningDuration = 0;
+  if (!systemKey || !state.enemy?.heavy) return false;
+  return createHeavyEnemyBreachNearSystem(systemKey);
+}
+
+function breachSeverityFrame(severity) {
+  return clamp(BREACH_SEVERITIES.indexOf(severity), 0, 2);
+}
+
+function breachAlignmentMultiplier(severity) {
+  if (severity === "crack") return 1.32;
+  if (severity === "rupture") return 0.68;
+  return 1;
+}
+
+function breachWeldMultiplier(severity) {
+  if (severity === "crack") return 1.2;
+  if (severity === "rupture") return 0.76;
+  return 1;
+}
+
+function baseBreachLeakRate(severity) {
+  if (severity === "crack") return 3.2;
+  if (severity === "rupture") return 10.8;
+  return 5.5;
+}
+
+function breachLeakRate(breach) {
+  if (!breach) return 0;
+  let rate = baseBreachLeakRate(breach.severity ?? "hole");
+  if (breach.patched || breach.sealed) rate *= 0.18;
+  return rate;
 }
 
 function currentCrew() {
   return crewRoles[state.selectedCrew];
+}
+
+function currentCrewStatus() {
+  return state.crewStatus[state.selectedCrew];
+}
+
+function injureCrew(index = Math.floor(Math.random() * state.crewStatus.length), amount = 8) {
+  const crew = state.crewStatus[index];
+  if (!crew) return false;
+  crew.hp = clamp(crew.hp - amount, 0, 100);
+  crew.stress = clamp(crew.stress + amount * 0.8, 0, 100);
+  sfx("crewHit");
+  addParticles(state.player, "#ff8a6a", 6, 1.2, 0.45, 0.055);
+  log(`${crewRoles[index].name} injured.`);
+  if (crew.hp <= 0) {
+    const replacement = state.crewStatus.findIndex((entry) => entry.hp > 0);
+    if (replacement >= 0) state.selectedCrew = replacement;
+    else state.hull = 0;
+  }
+  return true;
+}
+
+function healCrew(amount = 10) {
+  for (const crew of state.crewStatus) {
+    crew.hp = clamp(crew.hp + amount, 0, 100);
+    crew.stress = clamp(crew.stress - amount * 1.1, 0, 100);
+    crew.fatigue = clamp(crew.fatigue - amount * 0.45, 0, 100);
+  }
+  return true;
+}
+
+function updateCrew(dt) {
+  const pressure = (state.enemy ? 0.65 : 0) + (state.breach ? 0.55 : 0) + state.fires.length * 0.22;
+  for (const crew of state.crewStatus) {
+    crew.fatigue = clamp(crew.fatigue + dt * (0.16 + pressure * 0.16), 0, 100);
+    crew.stress = clamp(crew.stress + dt * pressure * 0.9 - (currentCrew().key === "doctor" ? dt * 0.35 : 0), 0, 100);
+    if (crew.stress > 85) crew.hp = clamp(crew.hp - dt * 0.18, 0, 100);
+  }
+}
+
+function powerUsed() {
+  return state.power.shields + state.power.weapons + state.power.engines + state.power.lifeSupport + state.power.medbay;
+}
+
+function activeReactorBoostBonus() {
+  return state.reactorBoostTimer > 0 ? Math.max(1, state.reactorBoostBonus) : 0;
+}
+
+function activeShieldBoostBonus() {
+  return state.shieldBoostTimer > 0 ? Math.max(1, state.shieldBoostBonus) : 0;
+}
+
+function activeEngineBoostBonus() {
+  return state.engineBoostTimer > 0 ? Math.max(1, state.engineBoostBonus) : 0;
+}
+
+function activeEngineDodgeBonus() {
+  return state.engineBoostTimer > 0 ? 0.16 : 0;
+}
+
+function baseReactorOutput() {
+  const reactorHp = systemHealth("reactor");
+  if (reactorHp <= 0) return 1;
+  let output = 4 + Math.floor((reactorHp / 100) * 2);
+  const reactor = systems.find((system) => system.key === "reactor");
+  if (reactor && currentCrew().key === "engineer" && state.player.distance(cellCenter(reactor.x, reactor.y)) <= 1.25) output += 1;
+  return output;
+}
+
+function reactorOutput() {
+  return baseReactorOutput() + activeReactorBoostBonus();
+}
+
+function powerLevel(key) {
+  const base = state.power?.[key] ?? 0;
+  if (key === "shields") return base + activeShieldBoostBonus();
+  if (key === "engines") return base + activeEngineBoostBonus();
+  return base;
+}
+
+function powerEffect(key) {
+  const level = powerLevel(key);
+  return level <= 0 ? 0.18 : 0.55 + level * 0.28;
+}
+
+function adjustPower(key, delta) {
+  if (!["shields", "weapons", "engines", "lifeSupport", "medbay"].includes(key)) return false;
+  const current = state.power[key];
+  const output = reactorOutput();
+  if (delta > 0 && powerUsed() >= output) {
+    log("Reactor output is fully allocated.");
+    return false;
+  }
+  const next = clamp(current + delta, 0, output);
+  if (next === current) return false;
+  state.power[key] = next;
+  log(`Power ${key}: ${next}.`);
+  return true;
+}
+
+function openPilotPowerMenu(force = false) {
+  if (!force && distanceToSystem("pilot") > 1.25) {
+    log("Move closer to the Pilot Console.");
+    return false;
+  }
+  state.powerOpen = true;
+  sfx("map");
+  log("Pilot power menu opened.");
+  return true;
+}
+
+function closePilotPowerMenu(cancelEvasive = true, quiet = false) {
+  state.powerOpen = false;
+  if (cancelEvasive) state.power.evasiveTimer = 0;
+  if (cancelEvasive && state.task?.type === "evasive") {
+    state.task = null;
+    sfx("taskCancelled");
+  }
+  if (!quiet) log("Pilot power menu closed.");
+  return true;
+}
+
+function triggerEvasiveManeuver() {
+  if (!state.powerOpen) {
+    log("Open the Pilot Console power menu first.");
+    return false;
+  }
+  if (powerLevel("engines") <= 0) {
+    log("Engines need power for evasive maneuvers.");
+    return false;
+  }
+  if (state.task?.type === "evasive") return false;
+  state.task = { type: "evasive", label: "Evasive maneuver", timer: 1.4, duration: 1.4 };
+  sfx("taskStarted");
+  log("Evasive maneuver plotting.");
+  return true;
 }
 
 function nearestSystem() {
@@ -182,13 +2217,69 @@ function nearestSystem() {
   return best;
 }
 
-function isWalkable(pos) {
-  for (const room of rooms) {
-    if (pos.x >= room.x && pos.x <= room.x + room.w && pos.y >= room.y && pos.y <= room.y + room.h) {
-      return true;
+function nearestStorageCrate() {
+  let best = null;
+  let bestDistance = 1.25;
+  for (let index = 0; index < storageCrateDefs.length; index += 1) {
+    const crate = storageCrateDefs[index];
+    const distance = state.player.distance(vec2(crate.x + 0.5, crate.y + 0.5));
+    if (distance < bestDistance) {
+      best = { ...crate, index };
+      bestDistance = distance;
     }
   }
-  return pos.x >= 7 && pos.x <= 17 && pos.y >= 5.7 && pos.y <= 9.3;
+  return best;
+}
+
+function distanceToSystem(key) {
+  const system = systems.find((entry) => entry.key === key);
+  return system ? state.player.distance(cellCenter(system.x, system.y)) : Infinity;
+}
+
+function distanceToActiveStorageCrate() {
+  const crate = storageCrateDefs[state.activeStorageCrate];
+  return crate ? state.player.distance(cellCenter(crate.x, crate.y)) : Infinity;
+}
+
+function closePanelsOutOfRange() {
+  if (state.mode !== "playing") return;
+  if (state.powerOpen && distanceToSystem("pilot") > 1.25) closePilotPowerMenu(false, true);
+  if (state.processorOpen && distanceToSystem("scrap_processor") > 1.25) {
+    state.processorOpen = false;
+    sfx("inventoryClose");
+  }
+  if (state.craftingOpen && distanceToSystem("crafting_table") > 1.25) {
+    state.craftingOpen = false;
+    sfx("inventoryClose");
+  }
+  if (state.storageOpen && distanceToActiveStorageCrate() > 1.25) closeStorageCrate();
+}
+
+function openStorageCrate(index, force = false) {
+  const crate = storageCrateDefs[index];
+  if (!crate || !state.storageCrates[index]) return false;
+  const near = force || state.player.distance(vec2(crate.x + 0.5, crate.y + 0.5)) <= 1.25;
+  if (!near) {
+    log("Move closer to the Workshop Storage crate.");
+    return false;
+  }
+  state.storageOpen = true;
+  state.activeStorageCrate = index;
+  state.inventoryCrate = index;
+  sfx("inventoryOpen");
+  log(`${crate.label} opened.`);
+  return true;
+}
+
+function closeStorageCrate() {
+  if (state.storageOpen) sfx("inventoryClose");
+  state.storageOpen = false;
+  state.activeStorageCrate = -1;
+  return true;
+}
+
+function isWalkable(pos) {
+  return isWalkableCell(Math.floor(pos.x), Math.floor(pos.y));
 }
 
 function interact() {
@@ -201,32 +2292,54 @@ function interact() {
 
   if (state.breach && state.player.distance(vec2(state.breach.x + 0.5, state.breach.y + 0.5)) < 1.25) {
     const duration = currentCrew().key === "engineer" ? 2.1 : 3.4;
-    state.task = { type: "breach", label: "Seal breach", timer: duration, duration };
-    log("Sealing hull breach.");
+    const label = state.breach.needsEngineer || state.breach.needs_engineer
+      ? "Final weld"
+      : state.breach.alignment < 100 ? "Align breach" : state.breach.clamps < 4 ? "Set clamp" : "Weld breach";
+    state.task = { type: "breach", label, timer: duration, duration };
+    sfx("taskStarted");
+    log(`${label}.`);
+    return;
+  }
+
+  const storageCrate = nearestStorageCrate();
+  if (storageCrate) {
+    openStorageCrate(storageCrate.index);
     return;
   }
 
   const system = nearestSystem();
   if (!system) return;
 
-  if (system.kind === "power") {
+  if (system.key === "reactor") {
     state.task = { type: "reactor", label: "Boost reactor", timer: 2, duration: 2 };
+    sfx("taskStarted");
+  } else if (system.key === "shields") {
+    state.task = { type: "shield_boost", label: "Boost shields", timer: 2, duration: 2 };
+    sfx("taskStarted");
+  } else if (system.key === "engines") {
+    state.task = { type: "engine_boost", label: "Boost engines", timer: 2, duration: 2 };
+    sfx("taskStarted");
+  } else if (system.kind === "power") {
+    log(`${system.label} status: ${Math.floor(systemHealth(system.key))}%. Use Pilot Console to allocate power.`);
   } else if (system.kind === "weapon") {
     fireWeapon(true);
   } else if (system.kind === "pilot") {
-    state.mapView = !state.mapView;
-    log(state.mapView ? "Tactical map opened." : "Tactical map closed.");
+    if (state.powerOpen) closePilotPowerMenu();
+    else openPilotPowerMenu();
   } else if (system.kind === "heal") {
-    state.familiar = clamp(state.familiar + 12, 0, 100);
     state.oxygen = clamp(state.oxygen + 4, 0, 100);
+    healCrew(18);
+    sfx("repair");
     log("Medbay steadies the crew.");
   } else if (system.kind === "craft") {
-    if (state.scrap > 0) {
-      state.scrap -= 1;
-      state.metal += 1;
-      log("Processed 1 scrap into metal.");
-    } else {
-      log("No scrap left to process.");
+    if (system.key === "scrap_processor") {
+      state.processorOpen = true;
+      sfx("inventoryOpen");
+      log("Scrap Processor opened.");
+    } else if (system.key === "crafting_table") {
+      state.craftingOpen = true;
+      sfx("craftingOpen");
+      log("Crafting Table opened.");
     }
   }
 }
@@ -240,35 +2353,160 @@ function fireWeapon(manual = false) {
     if (manual) log(`Weapons charging: ${Math.floor(state.weaponCharge)}%.`);
     return;
   }
+  const weaponHealth = systemHealth("weapons");
+  if (weaponHealth <= 0) {
+    if (manual) log("Weapons offline.");
+    return;
+  }
   const roleBonus = currentCrew().key === "security" ? 9 : 0;
-  const damage = 18 + roleBonus + (manual ? 6 : 0);
+  const damage = Math.round((18 + roleBonus + (manual ? 6 : 0)) * (0.55 + weaponHealth / 180));
   state.enemy.hull -= damage;
   state.weaponCharge = 0;
-  state.shake = 0.2;
+  state.autoFireDelayTimer = 0;
+  state.weaponFlash = 0.35;
+  addScreenShake(0.2, 0.2, 118);
+  sfx("weapon");
+  addImpactRing(vec2(21.5, 3.5), "#ffb06f", 1.15, 0.48);
+  addParticles(vec2(21.5, 3.5), "#ffb06f", 18, 2.2, 0.62, 0.06);
+  addHitStop(0.035);
+  addFloatingText(`-${damage}`, vec2(21.5, 3.5), "#ffb06f");
   log(`Weapons hit for ${damage}.`);
   if (state.enemy.hull <= 0) {
     const reward = state.enemy.heavy ? 10 : 5;
-    state.scrap += reward;
-    state.rewardText = `+${reward} scrap`;
-    state.rewardTimer = 2.2;
+    addInventoryItem("scrap", reward, "storage");
+    if (currentCrew().key === "quartermaster") addInventoryItem("parts", 1, "storage");
+    showReward(`+${reward} scrap`);
     state.enemy = null;
     log("Enemy disabled. Salvage recovered.");
   }
 }
 
-function spawnBreach() {
-  if (state.breach) return;
+function spawnBreach(roomName = "", forcedSeverity = "") {
+  if (state.breach) return false;
+  const normalizedRoom = normalizeRoomName(roomName);
   const cells = [
-    { x: 3, y: 3, room: "Weapons" },
-    { x: 13, y: 1, room: "Pilot" },
-    { x: 21, y: 4, room: "Tech" },
-    { x: 9, y: 12, room: "Medbay" },
+    { x: 10, y: 2, room: "Bridge" },
+    { x: 5, y: 6, room: "Weapons" },
+    { x: 18, y: 4, room: "Medbay" },
+    { x: 4, y: 12, room: "Workshop" },
+    { x: 19, y: 10, room: "Engineering" },
+    { x: 12, y: 13, room: "Engines" },
   ];
-  const choice = cells[Math.floor(Math.random() * cells.length)];
-  state.breach = { ...choice, progress: 0 };
+  const choices = normalizedRoom ? cells.filter((cell) => cell.room === normalizedRoom) : cells;
+  const choice = (choices.length ? choices : cells)[Math.floor(Math.random() * (choices.length ? choices.length : cells.length))];
+  const severity = BREACH_SEVERITIES.includes(forcedSeverity)
+    ? forcedSeverity
+    : BREACH_SEVERITIES[Math.floor(Math.random() * BREACH_SEVERITIES.length)];
+  state.breach = {
+    ...choice,
+    severity,
+    alignment: 0,
+    clamps: 0,
+    weld: 0,
+    patched: false,
+    sealed: false,
+    needsEngineer: false,
+    needs_engineer: false,
+    integrity: 100,
+  };
   state.breachTimer = 0;
-  state.shake = 0.35;
+  addScreenShake(0.48, 0.48, 78);
+  sfx("breach");
+  addImpactRing(cellCenter(choice.x, choice.y), "#ff8a5c", 1.4, 0.72);
+  addParticles(cellCenter(choice.x, choice.y), "#ff8a5c", 26, 2.6, 0.92, 0.08);
+  addHitStop(0.09);
+  addFloatingText("BREACH", cellCenter(choice.x, choice.y), "#ff8a5c");
   log(`Hull breach in ${choice.room}.`);
+  return true;
+}
+
+function completeBreachRepair() {
+  if (!state.breach) return false;
+  const roomName = state.breach.room;
+  state.breach = null;
+  if (roomName) setRoomState(roomName, { pressure: 86, oxygen: Math.max(getRoomState(roomName).oxygen, 82) });
+  state.oxygen = clamp(averageRoomMetric("oxygen"), 0, 100);
+  sfx("repair");
+  addFloatingText("SEALED", state.player, "#9dffcf");
+  log("Breach sealed.");
+  return true;
+}
+
+function alignBreachRig() {
+  if (!state.breach) return false;
+  if (state.breach.patched) {
+    log("Emergency patch is already aligned.");
+    return false;
+  }
+  const roomPressure = getRoomState(state.breach.room).pressure;
+  const pressureFactor = roomPressure > 65 ? 0.65 : 1;
+  const roleFactor = currentCrew().key === "engineer" ? 1.15 : 1;
+  const gain = 34 * pressureFactor * breachAlignmentMultiplier(state.breach.severity) * roleFactor;
+  state.breach.alignment = clamp(state.breach.alignment + gain, 0, 100);
+  if (state.breach.alignment >= 100) {
+    state.breach.patched = true;
+    state.breach.sealed = true;
+    log("Emergency patch seated. Leak reduced.");
+  } else {
+    log(`Breach alignment ${Math.floor(state.breach.alignment)}%.`);
+  }
+  sfx("repair");
+  return true;
+}
+
+function clampBreachRig() {
+  if (!state.breach) return false;
+  if (!state.breach.patched) {
+    log("Align the emergency patch first.");
+    return false;
+  }
+  if (state.breach.clamps >= 4) {
+    log("All breach clamps are set.");
+    return false;
+  }
+  state.breach.clamps += 1;
+  sfx("bulkheadClose");
+  log(state.breach.clamps >= 4 ? "All clamps locked. Ready to weld." : `Clamp ${state.breach.clamps}/4 locked.`);
+  return true;
+}
+
+function weldBreachRig() {
+  if (!state.breach) return false;
+  if (state.breach.clamps < 4) {
+    log("All clamps must be locked before welding.");
+    return false;
+  }
+  if (state.breach.needsEngineer || state.breach.needs_engineer) {
+    if (currentCrew().key !== "engineer") {
+      log("Engineer required for final weld.");
+      return false;
+    }
+    return completeBreachRepair();
+  }
+  const roleFactor = currentCrew().key === "engineer" ? 1.15 : 1;
+  const gain = 36 * breachWeldMultiplier(state.breach.severity) * roleFactor;
+  state.breach.weld = clamp(state.breach.weld + gain, 0, 100);
+  sfx("repair");
+  log(`Breach weld ${Math.floor(state.breach.weld)}%.`);
+  if (state.breach.weld >= 100) {
+    if (currentCrew().key === "engineer") completeBreachRepair();
+    else {
+      state.breach.sealed = true;
+      state.breach.patched = true;
+      state.breach.integrity = 40;
+      state.breach.needsEngineer = true;
+      state.breach.needs_engineer = true;
+      log("Breach sealed temporarily at 40%. Engineer must finish it.");
+    }
+  }
+  return true;
+}
+
+function advanceBreachRepairStep() {
+  if (!state.breach) return false;
+  if (state.breach.alignment < 100) return alignBreachRig();
+  if (state.breach.clamps < 4) return clampBreachRig();
+  return weldBreachRig();
 }
 
 function updateTask(dt) {
@@ -279,69 +2517,184 @@ function updateTask(dt) {
   const task = state.task;
   state.task = null;
   if (task.type === "reactor") {
-    state.shield = clamp(state.shield + (currentCrew().key === "engineer" ? 18 : 10), 0, 60);
-    state.weaponCharge = clamp(state.weaponCharge + 25, 0, 100);
-    log("Reactor boost routed to shields and weapons.");
+    const boostBonus = currentCrew().key === "engineer" ? 2 : 1;
+    state.reactorBoostBonus = Math.max(activeReactorBoostBonus(), boostBonus);
+    state.reactorBoostTimer = 120;
+    repairSystem("reactor", 8);
+    sfx("repair");
+    addFloatingText(`+${state.reactorBoostBonus} ENERGY 2:00`, state.player, "#78f2e1");
+    log(`Boost Reactor active: +${state.reactorBoostBonus} energy for 120s.`);
   }
-  if (task.type === "breach") {
-    state.breach = null;
-    state.oxygen = clamp(state.oxygen + 10, 0, 100);
-    state.familiar = clamp(state.familiar + 8, 0, 100);
-    log("Breach sealed. The ship feels familiar again.");
+  if (task.type === "shield_boost") {
+    state.shieldBoostBonus = Math.max(activeShieldBoostBonus(), 1);
+    state.shieldBoostTimer = AUX_BOOST_DURATION;
+    repairSystem("shields", 6);
+    sfx("shield");
+    addFloatingText("+1 SHIELDS 1:00", state.player, "#8fd9ff");
+    log("Shield boost active: +1 shield level for 60s.");
   }
+  if (task.type === "engine_boost") {
+    state.engineBoostBonus = Math.max(activeEngineBoostBonus(), 1);
+    state.engineBoostTimer = AUX_BOOST_DURATION;
+    repairSystem("engines", 6);
+    sfx("map");
+    addFloatingText("+DODGE 1:00", state.player, "#9ad6ff");
+    log("Engine boost active: improved dodge for 60s.");
+  }
+  if (task.type === "evasive") {
+    state.power.evasiveTimer = 4.2;
+    state.weaponCharge = Math.max(0, state.weaponCharge - 12);
+    sfx("map");
+    addFloatingText("EVASIVE", state.player, "#9ad6ff");
+    log("Evasive maneuver active.");
+  }
+  if (task.type === "breach") advanceBreachRepairStep();
 }
 
 function updateCombat(dt) {
-  const chargeRate = currentCrew().key === "security" ? 28 : 20;
+  const weaponHealth = systemHealth("weapons") / 100;
+  const reactorHealth = systemHealth("reactor") / 100;
+  const chargeRate = (currentCrew().key === "security" ? balance.weaponChargeSecurity : balance.weaponChargeBase) * (0.45 + weaponHealth * 0.35 + reactorHealth * 0.2) * powerEffect("weapons");
   state.weaponCharge = clamp(state.weaponCharge + chargeRate * dt, 0, 100);
 
-  if (state.enemy && state.autoFire && state.weaponCharge >= 100) {
-    fireWeapon(false);
+  if (state.enemy && state.autoFire && state.weaponCharge >= 100 && powerLevel("weapons") > 0 && weaponHealth > 0) {
+    state.autoFireDelayTimer += dt;
+    if (state.autoFireDelayTimer >= AUTO_FIRE_DELAY) {
+      fireWeapon(false);
+      state.autoFireDelayTimer = 0;
+    }
+  } else {
+    state.autoFireDelayTimer = 0;
   }
 
   if (!state.enemy) return;
+  if (state.heavyBreachWarningTimer > 0) {
+    state.heavyBreachWarningTimer = Math.max(0, state.heavyBreachWarningTimer - dt);
+    if (state.heavyBreachWarningTimer <= 0) resolveHeavyEnemyBreachWarning();
+  }
   state.enemy.fireTimer -= dt;
   if (state.enemy.fireTimer <= 0) {
     state.enemy.fireTimer = state.enemy.heavy ? 2.9 : 4;
-    const dodge = currentCrew().key === "pilot" ? 0.35 : 0.16;
+    const evasiveBonus = state.power.evasiveTimer > 0 ? 0.24 : 0;
+    const dodge = clamp((currentCrew().key === "pilot" ? 0.23 : 0.1) + powerLevel("engines") * 0.055 + evasiveBonus + activeEngineDodgeBonus(), 0, 0.62);
     if (Math.random() < dodge) {
       log("Pilot evaded incoming fire.");
       return;
     }
-    const damage = state.enemy.heavy ? 14 : 9;
-    if (state.shield > 0) state.shield = clamp(state.shield - damage, 0, 60);
-    else state.hull = clamp(state.hull - damage, 0, 100);
-    state.familiar = clamp(state.familiar - 4, 0, 100);
-    state.shake = 0.28;
-    log("Enemy fire hit the ship.");
-    if (state.enemy.heavy && !state.breach && Math.random() < 0.45) spawnBreach();
+    const damage = state.enemy.heavy ? balance.enemyHeavyDamage : balance.enemyStandardDamage;
+    const damagedSystem = applyEnemyHit(damage, state.enemy.heavy);
+    state.enemy.volley += 1;
+    if (state.enemy.heavy && damagedSystem && Math.random() < 0.85) queueHeavyEnemyBreachWarning(damagedSystem.key);
+  }
+}
+
+function equalizeOpenBulkheads(dt) {
+  for (const bulkhead of bulkheads) {
+    if (bulkheadIsClosed(bulkhead) || bulkhead.rooms.length < 2) continue;
+    const [roomA, roomB] = bulkhead.rooms;
+    const a = getRoomState(roomA);
+    const b = getRoomState(roomB);
+    const pressureDelta = (b.pressure - a.pressure) * dt * 0.32;
+    const oxygenDelta = (b.oxygen - a.oxygen) * dt * 0.24;
+    setRoomState(roomA, { pressure: a.pressure + pressureDelta, oxygen: a.oxygen + oxygenDelta });
+    setRoomState(roomB, { pressure: b.pressure - pressureDelta, oxygen: b.oxygen - oxygenDelta });
+  }
+}
+
+function applyLifeSupport(dt) {
+  const hp = systemHealth("life_support") / 100;
+  if (hp <= 0) return;
+  const power = powerEffect("lifeSupport");
+  for (const room of rooms) {
+    const roomState = getRoomState(room.name);
+    const closedPenalty = bulkheads.some((bulkhead) => bulkhead.rooms.includes(room.name) && bulkheadIsClosed(bulkhead)) ? 0.45 : 1;
+    setRoomState(room.name, {
+      oxygen: roomState.oxygen + dt * 0.45 * hp * closedPenalty * power,
+      pressure: roomState.pressure + dt * 0.18 * hp * closedPenalty * power,
+    });
+  }
+}
+
+function updatePower(dt) {
+  if (state.power.evasiveTimer > 0) state.power.evasiveTimer = Math.max(0, state.power.evasiveTimer - dt);
+  if (state.reactorBoostTimer > 0) {
+    state.reactorBoostTimer = Math.max(0, state.reactorBoostTimer - dt);
+    if (state.reactorBoostTimer <= 0) state.reactorBoostBonus = 0;
+  }
+  if (state.shieldBoostTimer > 0) {
+    state.shieldBoostTimer = Math.max(0, state.shieldBoostTimer - dt);
+    if (state.shieldBoostTimer <= 0) state.shieldBoostBonus = 0;
+  }
+  if (state.engineBoostTimer > 0) {
+    state.engineBoostTimer = Math.max(0, state.engineBoostTimer - dt);
+    if (state.engineBoostTimer <= 0) state.engineBoostBonus = 0;
+  }
+  const shieldHp = systemHealth("shields") / 100;
+  if (shieldHp > 0 && powerLevel("shields") > 0) {
+    state.shield = clamp(state.shield + dt * shieldHp * powerLevel("shields") * 0.42, 0, 60);
+  }
+}
+
+function updateRoomSimulation(dt) {
+  equalizeOpenBulkheads(dt);
+  applyLifeSupport(dt);
+
+  if (state.breach) {
+    const roomState = getRoomState(state.breach.room);
+    const leak = breachLeakRate(state.breach);
+    setRoomState(state.breach.room, {
+      pressure: roomState.pressure - dt * leak,
+      oxygen: roomState.oxygen - dt * leak * 0.72,
+    });
   }
 
-  if (state.enemy.heavy) {
-    state.enemy.breachTimer -= dt;
-    if (state.enemy.breachTimer <= 0) {
-      state.enemy.breachTimer = 8;
-      spawnBreach();
+  for (const fire of state.fires) {
+    fire.timer += dt;
+    const roomName = fire.room || getRoomAtCell(fire.x, fire.y);
+    const roomState = getRoomState(roomName);
+    const insulationFactor = fireMitigationFactor();
+    setRoomState(roomName, {
+      oxygen: roomState.oxygen - dt * (balance.fireOxygenDrain + fire.intensity * 0.8) * insulationFactor,
+      pressure: roomState.pressure - dt * 0.15,
+    });
+    for (const system of systems) {
+      if (system.room === roomName && Math.abs(system.x - fire.x) <= 2 && Math.abs(system.y - fire.y) <= 2) {
+        damageSystem(system.key, dt * balance.fireSystemDamage * fire.intensity * insulationFactor);
+      }
     }
   }
+
+  state.oxygen = clamp(averageRoomMetric("oxygen"), 0, 100);
 }
 
 function updateHazards(dt) {
-  if (!state.breach) return;
-  state.breachTimer += dt;
-  state.oxygen = clamp(state.oxygen - dt * 3.4, 0, 100);
-  state.familiar = clamp(state.familiar - dt * 1.5, 0, 100);
-  if (state.breachTimer > 9) {
-    state.hull = clamp(state.hull - dt * 2.4, 0, 100);
+  for (const floater of state.floaters) {
+    floater.timer -= dt;
+    floater.y -= dt * 0.55;
   }
+  state.floaters = state.floaters.filter((floater) => floater.timer > 0);
+  for (const ring of state.impactRings) ring.timer -= dt;
+  state.impactRings = state.impactRings.filter((ring) => ring.timer > 0);
+  if (state.breach) {
+    state.breachTimer += dt;
+    if (state.breachTimer > 9) {
+      state.hull = clamp(state.hull - dt * 2.4, 0, 100);
+    }
+  }
+  updateRoomSimulation(dt);
 }
 
 function updateInput(dt) {
-  if (wasPressed("Escape", "Esc")) state.paused = !state.paused;
+  if (wasPressed("Escape", "Esc")) {
+    togglePauseScreen();
+  }
   if (state.mode === "menu") {
     if (wasPressed("Enter", "Space", " ", "KeyE", "e")) beginRun();
     for (let index = 0; index < crewRoles.length; index += 1) {
-      if (wasPressed(`Digit${index + 1}`, `${index + 1}`)) state.selectedCrew = index;
+      if (wasPressed(`Digit${index + 1}`, `${index + 1}`)) {
+        state.selectedCrew = index;
+        sfx("crewSelected");
+      }
     }
     return;
   }
@@ -349,29 +2702,53 @@ function updateInput(dt) {
   for (let index = 0; index < crewRoles.length; index += 1) {
     if (wasPressed(`Digit${index + 1}`, `${index + 1}`)) {
       state.selectedCrew = index;
+      sfx("crewSelected");
       log(`${crewRoles[index].name} is now leading.`);
     }
   }
   if (state.paused) return;
 
   if (wasPressed("KeyE", "e")) interact();
+  if (wasPressed("Tab")) toggleInventory();
   if (wasPressed("Space", " ")) fireWeapon(true);
   if (wasPressed("KeyM", "m")) {
     state.mapView = !state.mapView;
+    sfx(state.mapView ? "map" : "mapClose");
     log(state.mapView ? "Tactical map opened." : "Tactical map closed.");
   }
-  if (wasPressed("KeyC", "c")) startCombat(false);
-  if (wasPressed("KeyB", "b")) startCombat(true);
-
   const input = vec2(
     (isDown("KeyD", "d", "ArrowRight") ? 1 : 0) - (isDown("KeyA", "a", "ArrowLeft") ? 1 : 0),
-    (isDown("KeyW", "w", "ArrowUp") ? 1 : 0) - (isDown("KeyS", "s", "ArrowDown") ? 1 : 0),
+    (isDown("KeyS", "s", "ArrowDown") ? 1 : 0) - (isDown("KeyW", "w", "ArrowUp") ? 1 : 0),
   );
 
   if (input.length()) {
+    state.path = [];
+    state.pendingAction = "";
     const move = input.normalize().scale(4.8 * dt);
     const next = state.player.add(move);
     if (isWalkable(next)) state.player = next;
+    state.playerVelocity = move;
+  } else if (state.path.length) {
+    const target = state.path[0];
+    const delta = target.subtract(state.player);
+    const distance = delta.length();
+    const step = 4.2 * dt;
+    if (distance <= step) {
+      state.player = target;
+      state.path.shift();
+      if (!state.path.length && state.pendingAction) {
+        const action = state.pendingAction;
+        state.pendingAction = "";
+        if (action === "interact") interact();
+      }
+    } else {
+      const move = delta.normalize().scale(step);
+      const next = state.player.add(move);
+      if (isWalkable(next)) state.player = next;
+    }
+    state.playerVelocity = delta.length() ? delta.normalize().scale(step) : vec2();
+  } else {
+    state.playerVelocity = vec2();
   }
 }
 
@@ -388,26 +2765,539 @@ function updatePrompt() {
     state.prompt = "Nearby: Hull Breach - press E to seal";
     return;
   }
+  const storageCrate = nearestStorageCrate();
+  if (storageCrate) {
+    state.prompt = `Nearby: ${storageCrate.label} - press E`;
+    return;
+  }
   const system = nearestSystem();
   state.prompt = system ? `Nearby: ${system.label} - press E` : "";
+}
+
+function roomHazardSummary(roomName) {
+  const fireCount = state.fires.filter((fire) => fire.room === roomName).length;
+  const breached = state.breach?.room === roomName;
+  if (breached && fireCount) return `Breach, ${fireCount} fire`;
+  if (breached) return "Breach";
+  if (fireCount) return `${fireCount} fire`;
+  return "Stable";
+}
+
+function popupStyle(id) {
+  const pos = state.popupPositions?.[id];
+  if (!pos) return "";
+  return `style="left:${Math.round(pos.x)}px; top:${Math.round(pos.y)}px; right:auto; bottom:auto; transform:none"`;
+}
+
+function draggableHeader(id, label, detail = "") {
+  return `<div class="mini-header drag-handle" data-popup-handle="${id}"><span>${label}</span>${detail ? `<small>${detail}</small>` : ""}</div>`;
+}
+
+function escapeAttr(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function tooltipAttr(text) {
+  const safe = escapeAttr(text);
+  return `title="${safe}" aria-label="${safe}"`;
+}
+
+function commandTooltip(command, element = null) {
+  const staticTips = {
+    start: "Singleplayer - start with the selected crew role.",
+    restart: "Restart - reset the current run and start again.",
+    resume: "Resume - return to real-time control.",
+    "mode-menu": "Mode Menu - return to the title crew selection.",
+    options: "Options - open or close sound and display settings.",
+    sound: "Sound - toggle all audio playback.",
+    fullscreen: "Fullscreen - toggle browser fullscreen.",
+    use: "Use - interact with the nearest system, crate, or hull breach.",
+    fire: "Fire - shoot the current enemy when weapon charge is full.",
+    map: "Map - toggle tactical room pressure, oxygen, hazards, and bulkheads.",
+    galaxy: "Route - open or close jump choices.",
+    inventory: "Inventory - open or close character pack, device slots, and storage.",
+    "storage-close": "Close - close the Workshop Storage crate.",
+    "processor-load": "Load - move one Scrap into Scrap Processor input.",
+    "processor-start": "Start - begin processing loaded Scrap into Metal.",
+    "processor-unload": "Unload - move ready Metal back to the character pack.",
+    "processor-power": "Power Toggle - turn Scrap Processor auto-processing on or off.",
+    processor: "Close - close the Scrap Processor popup.",
+    crafting: "Close - close the Crafting Table popup.",
+    "craft-kit": "Patch Kit - craft one emergency hull repair kit.",
+    "craft-parts": "Parts - craft repair parts from available materials.",
+    "research-fire": "Fire Insulation - costs 3 Metal. Research time: 3 seconds. Effect: halves fire damage and oxygen drain.",
+    "isolate-breach": "Isolate - close linked bulkheads around the breached room.",
+    "breach-align": "Align - apply the emergency patch until alignment reaches 100%.",
+    "breach-clamp": "Clamp - lock one of four clamps after alignment is complete.",
+    "breach-weld": "Weld - finish the breach repair. Non-engineers may require an Engineer for final weld.",
+    "seal-breach": "Route - move the active crew toward the hull breach.",
+    "patch-hull": "Patch Hull - spend one Patch Kit to apply emergency hull repair near an active breach.",
+    "close-bulkheads": "Lock Down - close all bulkheads.",
+    "open-bulkheads": "Open All - open every bulkhead.",
+    "auto-fire": "Auto-fire - weapons fire automatically after charge and delay are ready.",
+    evasive: "Evasive - start a Pilot task that briefly raises dodge and drains weapon charge.",
+    "power-close": "Close - close Pilot Power menu and end active evasive maneuver.",
+    small: "Small enemy - debug spawn a standard raider.",
+    heavy: "Heavy enemy - debug spawn a heavy raider with breach warning.",
+    "test-breach": "Test hull breach - debug spawn a hull breach.",
+  };
+  if (staticTips[command]) return staticTips[command];
+  if (command.startsWith("crew:")) {
+    const index = Number.parseInt(command.slice(5), 10);
+    const role = crewRoles[index];
+    return role ? `${role.name} - ${role.role}: ${role.skill}` : "Select crew role.";
+  }
+  if (command.startsWith("bulkhead:")) return "Bulkhead - toggle this room connection open or sealed.";
+  if (command.startsWith("crate-select:")) return "Crate Tab - inspect this Workshop Storage crate.";
+  if (command.startsWith("transfer-storage:")) return `Store ${inventoryItemLabel(command.slice(17))} - move one item into Workshop Storage.`;
+  if (command.startsWith("pull-storage:")) return `Pull ${inventoryItemLabel(command.slice(13))} - move one item to the character pack.`;
+  if (command.startsWith("power:")) {
+    const [, key, direction] = command.split(":");
+    return `${direction === "up" ? "Increase" : "Decrease"} ${key} power allocation.`;
+  }
+  if (command.startsWith("galaxy-node:")) return element?.getAttribute("title") || "Jump Node - choose this route.";
+  if (command.startsWith("music-vol:")) return command.endsWith("up") ? "Music Volume - increase music level." : "Music Volume - decrease music level.";
+  if (command.startsWith("sfx-vol:")) return command.endsWith("up") ? "SFX Volume - increase effects level." : "SFX Volume - decrease effects level.";
+  if (command === "music-mute") return "Music Mute - mute or restore music volume.";
+  if (command === "sfx-mute") return "SFX Mute - mute or restore effects volume.";
+  return "";
+}
+
+function applyHudTooltips() {
+  hud.querySelectorAll("[data-command]").forEach((element) => {
+    const command = element.getAttribute("data-command") || "";
+    const tip = commandTooltip(command, element);
+    if (!tip) return;
+    if (!element.getAttribute("title")) element.setAttribute("title", tip);
+    if (!element.getAttribute("aria-label")) element.setAttribute("aria-label", tip);
+  });
+  hud.querySelectorAll(".meter").forEach((element) => {
+    const label = element.querySelector(".meter-label span:first-child")?.textContent?.trim();
+    const value = element.querySelector(".meter-label span:last-child")?.textContent?.trim();
+    if (!label || element.getAttribute("title")) return;
+    element.setAttribute("title", `${label} status - ${value}`);
+  });
+}
+
+function clampPopupPosition(x, y, panel) {
+  const rect = panel?.getBoundingClientRect?.();
+  const width = rect?.width || 280;
+  const height = rect?.height || 220;
+  const margin = 8;
+  return {
+    x: clamp(x, margin, Math.max(margin, window.innerWidth - width - margin)),
+    y: clamp(y, margin, Math.max(margin, window.innerHeight - height - margin)),
+  };
+}
+
+function atlasCssFrame(sheetFile, frame, frameSize, columns = 1, displaySize = frameSize) {
+  const x = (frame % columns) * displaySize;
+  const y = Math.floor(frame / columns) * displaySize;
+  return `background-image:url('/assets/graphics/${sheetFile}'); background-position:-${x}px -${y}px; background-size:${columns * displaySize}px auto`;
+}
+
+function renderBreachRigPreview(roomState) {
+  if (!state.breach) return "";
+  const severityFrame = breachSeverityFrame(state.breach.severity);
+  const stateFrame = state.breach.weld > 0
+    ? FRAME.breach.sealed
+    : state.breach.patched
+      ? FRAME.breach.patched
+      : severityFrame;
+  const clampCount = state.breach.clamps;
+  const stage = state.breach.needsEngineer || state.breach.needs_engineer ? "ENGINEER" : state.breach.alignment < 100 ? "ALIGN" : state.breach.clamps < 4 ? "CLAMP" : "WELD";
+  const pressure = Math.floor(roomState.pressure);
+  return `
+    <div class="breach-rig-preview severity-${state.breach.severity}">
+      <div class="breach-target">
+        <span class="breach-state-sprite" style="${atlasCssFrame("hull_breach_states_64.png", stateFrame, 64, 6, 72)}"></span>
+        ${[0, 1, 2, 3].map((index) => {
+          const locked = index < clampCount;
+          const frame = locked ? FRAME.breachClamps.locked : state.breach.patched ? FRAME.breachClamps.patch : FRAME.breachClamps.open;
+          return `<span class="breach-clamp clamp-${index} ${locked ? "locked" : ""}" style="${atlasCssFrame("hull_breach_clamps_32.png", frame, 32, 4, 24)}"></span>`;
+        }).join("")}
+      </div>
+      <div class="breach-readout">
+        <span>${stage}</span>
+        <strong>${pressure}% pressure</strong>
+      </div>
+    </div>`;
+}
+
+function renderBreachPanel() {
+  if (!state.breach || state.mode !== "playing") return "";
+  const roomState = getRoomState(state.breach.room);
+  const weldLabel = state.breach.needsEngineer || state.breach.needs_engineer
+    ? currentCrew().key === "engineer" ? "Final Weld" : "Engineer Required"
+    : "Weld";
+  const linkedBulkheads = connectedBulkheads(state.breach.room)
+    .map((bulkhead) => `${bulkhead.label}: ${bulkheadIsClosed(bulkhead) ? "sealed" : "open"}`)
+    .join("<br>");
+  return `
+    <section class="panel breach-panel mini-console" ${popupStyle("breach")}>
+      ${draggableHeader("breach", "Hull Breach", state.breach.room)}
+      ${renderBreachRigPreview(roomState)}
+      <div class="diagnostic-grid" ${tooltipAttr(`Hull Breach - ${state.breach.severity}. Patch alignment, set 4 clamps, then weld. Pressure ${Math.floor(roomState.pressure)}%, oxygen ${Math.floor(roomState.oxygen)}%.`)}>
+        <span>Pressure</span><strong>${Math.floor(roomState.pressure)}%</strong>
+        <span>Oxygen</span><strong>${Math.floor(roomState.oxygen)}%</strong>
+        <span>Severity</span><strong>${state.breach.severity}</strong>
+        <span>Alignment</span><strong>${Math.floor(state.breach.alignment)}%</strong>
+        <span>Clamps</span><strong>${state.breach.clamps}/4</strong>
+        <span>Weld</span><strong>${Math.floor(state.breach.weld)}%</strong>
+        <span>Status</span><strong>${state.breach.needsEngineer || state.breach.needs_engineer ? "Engineer required" : state.breach.patched ? "Patched" : "Open"}</strong>
+        <span>Patch Kits</span><strong>${state.inventory.patchKits}</strong>
+      </div>
+      <div class="breach-minigame">
+        <div class="machine-progress"><div style="width:${state.breach.alignment}%"></div></div>
+        <div class="machine-progress"><div style="width:${state.breach.clamps / 4 * 100}%"></div></div>
+        <div class="machine-progress"><div style="width:${state.breach.weld}%"></div></div>
+      </div>
+      <div class="subtle">${linkedBulkheads || "No linked bulkheads."}</div>
+      <div class="command-row">
+        <button class="command" data-command="isolate-breach">Isolate</button>
+        <button class="command" data-command="breach-align">Align</button>
+        <button class="command" data-command="breach-clamp">Clamp</button>
+        <button class="command" data-command="breach-weld">${weldLabel}</button>
+        <button class="command" data-command="seal-breach">Route</button>
+        <button class="command" data-command="inventory">Inventory</button>
+      </div>
+    </section>`;
+}
+
+function renderMapPanel() {
+  if (!state.mapView || state.mode !== "playing") return "";
+  const roomRows = rooms
+    .map((room) => {
+      const roomState = getRoomState(room.name);
+      const pressureClass = roomState.pressure < 70 || roomState.oxygen < 70 ? "danger" : roomState.pressure < 90 || roomState.oxygen < 90 ? "warn" : "";
+      return `
+        <div class="room-row ${pressureClass}" ${tooltipAttr(`${room.name} - pressure ${Math.floor(roomState.pressure)}%, oxygen ${Math.floor(roomState.oxygen)}%, ${roomHazardSummary(room.name)}.`)}>
+          <span>${room.name}</span>
+          <span>P${Math.floor(roomState.pressure)} O${Math.floor(roomState.oxygen)}</span>
+          <span>${roomHazardSummary(room.name)}</span>
+        </div>`;
+    })
+    .join("");
+  const bulkheadRows = bulkheads
+    .map((bulkhead) => `
+      <button class="bulkhead-button ${bulkheadIsClosed(bulkhead) ? "closed" : "open"}" data-command="bulkhead:${bulkhead.id}" ${tooltipAttr(`${bulkhead.label} - ${bulkheadIsClosed(bulkhead) ? "sealed" : "open"}. Toggle to isolate rooms or restore passage.`)}>
+        <span>${bulkhead.label}</span><strong>${bulkheadIsClosed(bulkhead) ? "sealed" : "open"}</strong>
+      </button>`)
+    .join("");
+  return `
+    <section class="panel map-panel ${state.breach ? "stacked" : ""}" ${popupStyle("map")}>
+      ${draggableHeader("map", "Tactical Map")}
+      <div class="room-list">${roomRows}</div>
+      <div class="bulkhead-list">${bulkheadRows}</div>
+      <div class="command-row">
+        <button class="command" data-command="close-bulkheads">Lock Down</button>
+        <button class="command" data-command="open-bulkheads">Open All</button>
+      </div>
+    </section>`;
+}
+
+function renderGalaxyPanel() {
+  if (!state.galaxyOpen || state.mode !== "playing") return "";
+  const nodes = state.galaxy.nodes
+    .filter((node) => node.type !== "start")
+    .map((node) => `
+      <button class="galaxy-node ${node.status} ${node.type}" data-command="galaxy-node:${node.id}" ${node.status !== "available" ? "disabled" : ""} ${tooltipAttr(`${node.label} - ${node.detail} Risk: ${node.risk}. Reward: ${node.reward}.`)}>
+        <span class="node-depth">${node.depth}</span>
+        <span class="node-main">
+          <strong><i>${galaxyNodeIcon(node.type)}</i>${node.label}</strong>
+          <small>${node.detail}</small>
+          <span class="node-tags"><b class="risk-${node.risk}">${node.risk}</b><b>${node.reward}</b></span>
+        </span>
+        <em>${node.status}</em>
+      </button>`)
+    .join("");
+  return `
+    <section class="panel galaxy-panel" ${popupStyle("galaxy")}>
+      ${draggableHeader("galaxy", "Galaxy Route")}
+      <div class="galaxy-route-meta"><span>${state.galaxy.sector}</span><strong>${state.galaxy.lastChoice || "Start"}</strong></div>
+      <div class="subtle">Choose the next jump. Alternative lanes lock after each jump.</div>
+      <div class="galaxy-list">${nodes}</div>
+      <div class="command-row">
+        <button class="command" data-command="galaxy">Close</button>
+      </div>
+    </section>`;
+}
+
+function galaxyNodeIcon(type) {
+  const icons = {
+    wreck: "◇",
+    distress: "!",
+    raider: "▲",
+    shop: "$",
+    faction: "◆",
+    anomaly: "~",
+    upgrade: "+",
+    heavy: "▲",
+    boss: "X",
+  };
+  return icons[type] ?? "·";
+}
+
+function renderPowerPanel() {
+  if (!state.powerOpen || state.mode !== "playing") return "";
+  const output = reactorOutput();
+  const boostLine = [
+    state.reactorBoostTimer > 0 ? `Reactor +${activeReactorBoostBonus()} ${Math.ceil(state.reactorBoostTimer)}s` : "",
+    state.shieldBoostTimer > 0 ? `Shields +${activeShieldBoostBonus()} ${Math.ceil(state.shieldBoostTimer)}s` : "",
+    state.engineBoostTimer > 0 ? `Engines +${activeEngineBoostBonus()} ${Math.ceil(state.engineBoostTimer)}s` : "",
+  ].filter(Boolean).join(" | ");
+  const systemsRows = [
+    ["lifeSupport", "Life Support"],
+    ["shields", "Shields"],
+    ["engines", "Engines"],
+    ["weapons", "Weapons"],
+    ["medbay", "Medbay"],
+  ].map(([key, label]) => `
+    <div class="power-row">
+      <span>${label}</span>
+      <button class="command" data-command="power:${key}:down">-</button>
+      <strong>${powerLevel(key)}${key === "shields" && activeShieldBoostBonus() ? "*" : key === "engines" && activeEngineBoostBonus() ? "*" : ""}</strong>
+      <button class="command" data-command="power:${key}:up">+</button>
+    </div>`).join("");
+  return `
+    <section class="panel power-panel mini-console" ${popupStyle("power")}>
+      ${draggableHeader("power", "Pilot Power", `${powerUsed()}/${output}`)}
+      <div class="subtle">Allocated ${powerUsed()}/${output} reactor output${boostLine ? ` | ${boostLine}` : ""}</div>
+      <div class="power-list">${systemsRows}</div>
+      <div class="command-row">
+        <button class="command" data-command="auto-fire">${state.autoFire ? "Auto-fire On" : "Auto-fire Off"}</button>
+        <button class="command" data-command="evasive">Evasive</button>
+        <button class="command" data-command="power-close">Close</button>
+      </div>
+      <div class="subtle">${state.power.evasiveTimer > 0 ? `Evasive active ${state.power.evasiveTimer.toFixed(1)}s` : "Evasive drains weapon charge but raises dodge briefly."}</div>
+    </section>`;
+}
+
+function processorStatusLabel() {
+  const processor = state.scrapProcessor;
+  const inputScrap = countItemInSlots(state.deviceSlots.scrapProcessorInput, "scrap");
+  if (processor.outputBlocked) return "Output blocked";
+  if (processor.active) return `Machine on - processing scrap ${Math.floor(processor.progress * 100)}%`;
+  if (!processor.powered) return "Machine off";
+  return inputScrap > 0 ? "Machine on - ready" : "Machine on - waiting for scrap";
+}
+
+function renderProcessorPanel() {
+  const processor = state.scrapProcessor;
+  const progress = Math.floor(processor.progress * 100);
+  const status = processorStatusLabel();
+  return `
+    <div class="device-panel processor-device">
+      <div class="mini-header inline"><span>Scrap Processor</span><small>${status}</small></div>
+      <div class="machine-progress" ${tooltipAttr(`Scrap Processor - ${status}. Input Scrap becomes output Metal after 6 seconds.`)}><div style="width:${progress}%"></div></div>
+      <div class="device-slots">
+        <div>
+          <div class="slot-heading"><span>Input</span><small>Scrap</small></div>
+          ${renderSlotGrid(state.deviceSlots.scrapProcessorInput, "processorIn")}
+        </div>
+        <div>
+          <div class="slot-heading"><span>Output</span><small>Metal</small></div>
+          ${renderSlotGrid(state.deviceSlots.scrapProcessorOutput, "processorOut")}
+        </div>
+      </div>
+      <div class="inventory-transfer-row">
+        <button class="command" data-command="processor-load">Load</button>
+        <button class="command" data-command="processor-start">Start</button>
+        <button class="command" data-command="processor-unload">Unload</button>
+        <button class="command" data-command="processor-power">${processor.powered ? "Turn Off" : "Turn On"}</button>
+      </div>
+      ${scrapProcessingSpeedMultiplier() > 1 ? `<div class="subtle bonus-line">Quartermaster bonus active - ${scrapProcessingSpeedMultiplier().toFixed(1)}x processing speed</div>` : ""}
+    </div>`;
+}
+
+function renderProcessorPopup() {
+  if (!state.processorOpen || state.mode !== "playing") return "";
+  return `
+    <section class="panel processor-popup mini-console" ${popupStyle("processor")}>
+      ${draggableHeader("processor", "Scrap Processor", processorStatusLabel())}
+      ${renderProcessorPanel()}
+      <div class="command-row">
+        <button class="command" data-command="inventory">Inventory</button>
+        <button class="command" data-command="processor">Close</button>
+      </div>
+    </section>`;
+}
+
+function renderCraftingResearchPanel() {
+  const research = state.research.fireInsulation;
+  const progress = Math.floor(research.progress * 100);
+  const loadedMetal = countItemInSlots(state.deviceSlots.craftingInput, "metal");
+  const status = research.unlocked ? "Installed" : research.active ? "Researching" : `${research.costMetal} metal`;
+  return `
+    <div class="device-panel crafting-device">
+      <div class="mini-header inline"><span>Crafting / Research</span><small>${status}</small></div>
+      <div class="slot-heading" ${tooltipAttr(`Upgrade Metal - load ${research.costMetal} Metal to start Fire Insulation research.`)}><span>Upgrade Metal</span><small>${loadedMetal}/${research.costMetal}</small></div>
+      ${renderSlotGrid(state.deviceSlots.craftingInput, "craftingIn")}
+      <div class="crafting-actions">
+        <button class="command" data-command="craft-kit">Patch Kit</button>
+        <button class="command" data-command="craft-parts">Parts</button>
+        <button class="command" data-command="research-fire" ${research.unlocked || research.active || loadedMetal < research.costMetal ? "disabled" : ""}>Fire Insulation</button>
+      </div>
+      <div class="research-row" ${tooltipAttr("Fire-Retardant Insulation - reduces fire chance, oxygen drain, and system damage after research completes.")}>
+        <span>Fire-retardant insulation</span>
+        <strong>${research.unlocked ? "on" : `${progress}%`}</strong>
+      </div>
+      <div class="machine-progress" ${tooltipAttr(`Research progress - ${research.unlocked ? 100 : progress}%. Research time: ${research.duration} seconds.`)}><div style="width:${research.unlocked ? 100 : progress}%"></div></div>
+      <div class="subtle">Reduces fire oxygen drain and system damage once installed.</div>
+    </div>`;
+}
+
+function renderCraftingPopup() {
+  if (!state.craftingOpen || state.mode !== "playing") return "";
+  const research = state.research.fireInsulation;
+  const status = research.unlocked ? "Installed" : research.active ? "Researching" : "Ready";
+  return `
+    <section class="panel crafting-popup mini-console" ${popupStyle("crafting")}>
+      ${draggableHeader("crafting", "Crafting Table", status)}
+      ${renderCraftingResearchPanel()}
+      <div class="command-row">
+        <button class="command" data-command="inventory">Inventory</button>
+        <button class="command" data-command="crafting">Close</button>
+      </div>
+    </section>`;
+}
+
+function renderInventoryPanel() {
+  if (!state.inventoryOpen) return "";
+  const selectedCrateIndex = clamp(state.inventoryCrate, 0, state.storageCrates.length - 1);
+  const selectedCrate = state.storageCrates[selectedCrateIndex];
+  const crateTabs = state.storageCrates
+    .map((crate, index) => {
+      const usedSlots = crate.slots.filter((slot) => slot.amount > 0).length;
+      return `<button class="command ${index === selectedCrateIndex ? "active" : ""}" data-command="crate-select:${index}">${String.fromCharCode(65 + index)} ${usedSlots}</button>`;
+    })
+    .join("");
+  return `
+      <section class="panel inventory-popup mini-console" ${popupStyle("inventory")}>
+        ${draggableHeader("inventory", "Inventory", currentCrew().role)}
+        <div class="inventory-grid resource-strip">
+          <span>Scrap</span><strong>${state.scrap}</strong>
+          <span>Metal</span><strong>${state.metal}</strong>
+          <span>Parts</span><strong>${state.parts}</strong>
+          <span>Patch Kits</span><strong>${state.inventory.patchKits}</strong>
+        </div>
+        <div class="slot-heading"><span>Character Pack</span><small>click to store</small></div>
+        ${renderSlotGrid(activeCrewInventory(), "char")}
+        <div class="inventory-transfer-row">
+          <button class="command" data-command="transfer-storage:scrap">Store Scrap</button>
+          <button class="command" data-command="pull-storage:scrap">Pull Scrap</button>
+          <button class="command" data-command="pull-storage:metal">Pull Metal</button>
+          <button class="command" data-command="pull-storage:patch_kit">Pull Kit</button>
+        </div>
+        ${renderProcessorPanel()}
+        ${renderCraftingResearchPanel()}
+        <div class="crate-tabs">${crateTabs}</div>
+        <div class="slot-heading"><span>${selectedCrate.name}</span><small>click to pull</small></div>
+        ${renderSlotGrid(selectedCrate.slots, `crate${selectedCrateIndex}`)}
+        <div class="command-row">
+          <button class="command" data-command="use">Use Nearby</button>
+          <button class="command" data-command="patch-hull">Patch Hull</button>
+          <button class="command" data-command="inventory">Close</button>
+        </div>
+      </section>`;
+}
+
+function renderStorageCratePanel() {
+  if (!state.storageOpen) return "";
+  const index = clamp(state.activeStorageCrate, 0, state.storageCrates.length - 1);
+  const crate = state.storageCrates[index];
+  if (!crate) return "";
+  const usedSlots = crate.slots.filter((slot) => slot.amount > 0).length;
+  const totalItems = crate.slots.reduce((sum, slot) => sum + (slot.amount || 0), 0);
+  return `
+      <section class="panel storage-crate-popup mini-console" ${popupStyle("storage_crate")}>
+        ${draggableHeader("storage_crate", crate.name, `${usedSlots}/24 slots`)}
+        <div class="storage-crate-summary">
+          <span>${storageCrateDefs[index]?.label ?? "Storage Crate"}</span>
+          <strong>${totalItems} items</strong>
+        </div>
+        <div class="slot-heading"><span>Workshop Storage</span><small>doubleclick to pull</small></div>
+        ${renderSlotGrid(crate.slots, `crate${index}`)}
+        <div class="inventory-transfer-row">
+          <button class="command" data-command="transfer-storage:scrap">Store Scrap</button>
+          <button class="command" data-command="pull-storage:scrap">Pull Scrap</button>
+          <button class="command" data-command="pull-storage:metal">Pull Metal</button>
+          <button class="command" data-command="pull-storage:patch_kit">Pull Kit</button>
+        </div>
+        <div class="command-row">
+          <button class="command" data-command="inventory">Inventory</button>
+          <button class="command" data-command="storage-close">Close</button>
+        </div>
+      </section>`;
 }
 
 function updateHud() {
   const signature = JSON.stringify({
     mode: state.mode,
+    uiScreen: state.uiScreen,
     paused: state.paused,
+    map: state.mapView,
+    powerOpen: state.powerOpen,
+    processorOpen: state.processorOpen,
+    craftingOpen: state.craftingOpen,
+    storageOpen: state.storageOpen,
+    activeStorageCrate: state.activeStorageCrate,
+    power: {
+      ...state.power,
+      reactorOutput: reactorOutput(),
+      baseReactorOutput: baseReactorOutput(),
+      reactorBoostBonus: activeReactorBoostBonus(),
+      reactorBoostTimer: state.reactorBoostTimer,
+      shieldBoostBonus: activeShieldBoostBonus(),
+      shieldBoostTimer: state.shieldBoostTimer,
+      engineBoostBonus: activeEngineBoostBonus(),
+      engineBoostTimer: state.engineBoostTimer,
+      used: powerUsed(),
+      autoFire: state.autoFire,
+    },
+    galaxyOpen: state.galaxyOpen,
+    galaxy: state.galaxy ? [state.galaxy.depth, state.galaxy.current, state.galaxy.nodes.map((node) => `${node.id}:${node.status}`).join(",")] : null,
+    sound: soundEnabled,
+    sfxVolume,
+    musicVolume,
+    options: state.optionsOpen,
     crew: state.selectedCrew,
+    crewStatus: state.crewStatus.map((crew) => [Math.floor(crew.hp), Math.floor(crew.stress), Math.floor(crew.fatigue)]),
     hull: Math.floor(state.hull),
     shield: Math.floor(state.shield),
     oxygen: Math.floor(state.oxygen),
-    familiar: Math.floor(state.familiar),
     weapon: Math.floor(state.weaponCharge),
+    run: Math.floor(state.runTime),
+    outcome: state.outcome,
     scrap: state.scrap,
     metal: state.metal,
+    parts: state.parts,
+    kits: state.inventory.patchKits,
+    medGel: state.inventory.medGel,
+    capacitors: state.inventory.capacitors,
+    inventory: state.inventoryOpen,
+    inventoryCrate: state.inventoryCrate,
+    inventorySlots: [
+      activeCrewInventory().map((slot) => `${slot.item}:${slot.amount}`).join(","),
+      state.storageCrates.map((crate) => crate.slots.map((slot) => `${slot.item}:${slot.amount}`).join(",")).join("|"),
+      state.deviceSlots.scrapProcessorInput.map((slot) => `${slot.item}:${slot.amount}`).join(","),
+      state.deviceSlots.scrapProcessorOutput.map((slot) => `${slot.item}:${slot.amount}`).join(","),
+      state.deviceSlots.craftingInput.map((slot) => `${slot.item}:${slot.amount}`).join(","),
+    ],
+    scrapProcessor: { ...state.scrapProcessor },
+    research: JSON.parse(JSON.stringify(state.research)),
     log: state.log,
     prompt: state.prompt,
     enemy: state.enemy ? [state.enemy.heavy, Math.ceil(state.enemy.hull)] : null,
-    breach: state.breach ? state.breach.room : null,
+    breach: state.breach ? [state.breach.room, Math.floor(state.breachTimer)] : null,
+    bulkheads: { ...state.bulkheadClosed },
+    task: state.task ? [state.task.type, Math.floor(state.task.timer * 10)] : null,
+    rooms: Object.entries(state.roomStates).map(([name, data]) => [name, Math.floor(data.pressure), Math.floor(data.oxygen)]),
+    systems: Object.entries(state.systemHp).map(([key, hp]) => [key, Math.floor(hp)]),
   });
   if (signature === lastHudSignature || (time - lastHudUpdate < 0.08 && state.mode !== "menu" && !state.paused)) {
     return;
@@ -419,7 +3309,6 @@ function updateHud() {
     ["Hull", state.hull, "#ff6666"],
     ["Shield", state.shield, "#62b7ff"],
     ["Oxygen", state.oxygen, "#72e4d1"],
-    ["Familiar", state.familiar, "#ffd166"],
     ["Weapon", state.weaponCharge, "#f59f62"],
   ];
 
@@ -432,122 +3321,791 @@ function updateHud() {
     .join("");
 
   const crew = crewRoles
-    .map((role, index) => `
-      <div class="crew-row ${index === state.selectedCrew ? "active" : ""}">
-        <span class="crew-chip" style="--crew-color:${role.color}"></span>
-        <span><span class="crew-name">${role.name} - ${role.role}</span><br><span class="crew-skill">${role.skill}</span></span>
+    .map((role, index) => {
+      const vitals = state.crewStatus[index];
+      return `
+      <button class="crew-row ${index === state.selectedCrew ? "active" : ""}" data-command="crew:${index}">
+        <span class="crew-portrait" style="${crewPortraitStyle(role)}"></span>
+        <span><span class="crew-name">${role.name} - ${role.role}</span><br><span class="crew-skill">${role.skill}</span><span class="crew-vitals">HP ${Math.floor(vitals.hp)} | Stress ${Math.floor(vitals.stress)} | Fatigue ${Math.floor(vitals.fatigue)}</span></span>
         <span class="crew-key">${index + 1}</span>
-      </div>`)
+      </button>`;
+    })
     .join("");
 
   const enemyLine = state.enemy
     ? `${state.enemy.heavy ? "Heavy raider" : "Raider"} ${Math.max(0, Math.ceil(state.enemy.hull))}/${state.enemy.maxHull}`
     : "No enemy contact";
   const breachLine = state.breach ? `Breach: ${state.breach.room}` : "No breach";
+  const recentLog = state.log.slice(0, 3).map((line) => `<div>${line}</div>`).join("");
+  const playingActions = state.mode === "playing" && !state.paused
+    ? `<div class="quick-actions">
+        <button class="command" data-command="use">Use</button>
+        <button class="command" data-command="fire">Fire</button>
+        <button class="command" data-command="map">Map</button>
+        <button class="command" data-command="galaxy">Route</button>
+        <button class="command" data-command="inventory">Inv</button>
+      </div>`
+    : "";
+  const breachPanel = renderBreachPanel();
+  const mapPanel = renderMapPanel();
+  const powerPanel = renderPowerPanel();
+  const galaxyPanel = renderGalaxyPanel();
+  const inventoryPanel = renderInventoryPanel();
+  const storageCratePanel = renderStorageCratePanel();
+  const processorPanel = renderProcessorPopup();
+  const craftingPanel = renderCraftingPopup();
+  const soundLabel = soundEnabled ? "SFX On" : "SFX Off";
+  const musicMuteLabel = musicVolume <= 0 ? "Unmute" : "Mute";
+  const sfxMuteLabel = sfxVolume <= 0 ? "Unmute" : "Mute";
+  const canSpawnEnemyFromPause = state.mode === "playing" && !state.outcome && !state.enemy;
+  const canTestBreachFromPause = state.mode === "playing" && !state.outcome;
+  const pauseDebugActions = state.paused && !state.outcome ? `
+          ${canSpawnEnemyFromPause ? `<button class="command" data-command="small">Small enemy</button>` : ""}
+          ${canSpawnEnemyFromPause ? `<button class="command" data-command="heavy">Heavy enemy</button>` : ""}
+          ${canTestBreachFromPause ? `<button class="command" data-command="test-breach">Test hull breach</button>` : ""}` : "";
+  const optionsPanel = state.optionsOpen ? `
+      <section class="panel options-menu">
+        <div class="status-title">Options</div>
+        <div class="option-row"><span>Sound</span><button class="command" data-command="sound">${soundLabel}</button></div>
+        <div class="option-row"><span>Music</span><span><button class="command" data-command="music-vol:down">-</button> <strong>${Math.round(musicVolume * 100)}%</strong> <button class="command" data-command="music-vol:up">+</button> <button class="command" data-command="music-mute">${musicMuteLabel}</button></span></div>
+        <div class="option-row"><span>SFX</span><span><button class="command" data-command="sfx-vol:down">-</button> <strong>${Math.round(sfxVolume * 100)}%</strong> <button class="command" data-command="sfx-vol:up">+</button> <button class="command" data-command="sfx-mute">${sfxMuteLabel}</button></span></div>
+        <div class="option-row"><span>Display</span><button class="command" data-command="fullscreen">Fullscreen</button></div>
+        <div class="subtle">Esc closes menus or pauses.</div>
+        <div class="command-row">
+          <button class="command" data-command="options">Close</button>
+          <button class="command" data-command="restart">Restart</button>
+        </div>
+      </section>` : "";
 
   hud.innerHTML = `
     <div class="panel topbar">${topbar}</div>
-    <aside class="panel sidebar">
-      <div>
-        <div class="title">Familiar Signal</div>
-        <div class="subtle">${BUILD} | Scrap ${state.scrap} | Metal ${state.metal}</div>
+    ${state.mode === "playing" ? `
+      <aside class="panel status-panel">
+        <div class="status-title">Routine Drift</div>
+        <div class="subtle">${BUILD} | Scrap ${state.scrap} | Metal ${state.metal} | Parts ${state.parts}</div>
+        <div class="status-lines"><span>${enemyLine}</span><span>${breachLine}</span></div>
+        <div class="log">${recentLog}</div>
+      </aside>
+      <div class="panel prompt-bar">
+        <span>${state.prompt || "Ship stable."}</span>
+        <span class="subtle">${enemyLine} | ${breachLine}</span>
+        ${playingActions}
       </div>
-      <div class="crew-grid">${crew}</div>
-      <div class="log">${state.log.map((line) => `<div>${line}</div>`).join("")}</div>
-      <div class="prompt">
-        ${state.prompt}<br><span class="subtle">${enemyLine} | ${breachLine}</span>
-        ${state.mode === "playing" ? `
-          <div class="quick-actions">
-            <button class="command" data-command="use">Use</button>
-            <button class="command" data-command="fire">Fire</button>
-            <button class="command" data-command="map">Map</button>
-            <button class="command" data-command="small">Raider</button>
-            <button class="command" data-command="heavy">Heavy</button>
-            <button class="command" data-command="pause">Pause</button>
-          </div>` : ""}
-      </div>
-    </aside>
-    ${state.mode === "menu" ? `
-      <section class="panel center-card">
-        <h1>Familiar Signal</h1>
-        <p>A familiar crew tries to keep a failing ship alive long enough to answer an impossible signal.</p>
-        <p class="subtle">Choose with 1-5. The selected crewmate changes how the ship survives.</p>
+      ${breachPanel}
+      ${mapPanel}
+      ${powerPanel}
+      ${galaxyPanel}
+      ${processorPanel}
+      ${craftingPanel}
+      ${storageCratePanel}` : ""}
+    ${state.mode === "menu" && !state.optionsOpen ? `
+      <section class="start-overlay">
+        <h1>Routine Drift</h1>
+        <div class="crew-grid">${crew}</div>
         <div class="command-row">
-          <button class="command" data-command="start">Start Run</button>
-          <button class="command" data-command="combat">Start In Combat</button>
+          <button class="command" data-command="start">Singleplayer</button>
         </div>
       </section>` : ""}
-    ${state.paused ? `
-      <section class="panel center-card">
-        <h1>Paused</h1>
-        <p>C spawns a raider. B spawns a heavy raider. M toggles tactical map.</p>
+    ${state.paused && !state.optionsOpen ? `
+      <section class="panel pause-menu">
+        <h1>${state.outcome === "win" ? "Vector Stable" : state.outcome === "loss" ? "Run Failed" : "Paused"}</h1>
+        <p class="subtle">${state.outcome ? state.log[0] : "Game paused."}</p>
         <div class="command-row">
-          <button class="command" data-command="resume">Resume</button>
-          <button class="command" data-command="small">Small Enemy</button>
-          <button class="command" data-command="heavy">Heavy Enemy</button>
+          ${state.outcome ? `<button class="command" data-command="restart">Restart</button>` : `<button class="command" data-command="resume">Resume</button>`}
+          <button class="command" data-command="mode-menu">Mode Menu</button>
+          <button class="command" data-command="options">Options</button>
+          ${pauseDebugActions}
+          <button class="command" data-command="map">Map</button>
+          <button class="command" data-command="inventory">Inventory</button>
+          <button class="command" data-command="sound">${soundLabel}</button>
         </div>
       </section>` : ""}
+    ${optionsPanel}
+    ${inventoryPanel}
   `;
+  applyHudTooltips();
 
 }
 
 function handleHudCommand(command) {
+  if (command.startsWith("crew:")) {
+    state.selectedCrew = clamp(Number.parseInt(command.slice(5), 10), 0, crewRoles.length - 1);
+    sfx("crewSelected");
+    return;
+  }
+  if (command.startsWith("bulkhead:")) {
+    const bulkhead = bulkheads.find((entry) => entry.id === command.slice(9));
+    if (bulkhead) toggleBulkhead(bulkhead);
+    return;
+  }
+  if (command.startsWith("galaxy-node:")) {
+    selectGalaxyNode(command.slice(12));
+    return;
+  }
+  if (command.startsWith("slot-transfer:")) {
+    const [, source, index] = command.split(":");
+    transferSlot(source, Number.parseInt(index, 10));
+    return;
+  }
+  if (command.startsWith("crate-select:")) {
+    state.inventoryCrate = clamp(Number.parseInt(command.slice(13), 10), 0, state.storageCrates.length - 1);
+    sfx("inventorySlot");
+    return;
+  }
+  if (command.startsWith("storage-open:")) {
+    openStorageCrate(clamp(Number.parseInt(command.slice(13), 10), 0, state.storageCrates.length - 1), true);
+    return;
+  }
+  if (command === "storage-close") {
+    closeStorageCrate();
+    return;
+  }
+  if (command.startsWith("transfer-storage:")) {
+    if (transferFirstItem(activeCrewInventory(), activeStorageSlots(), command.slice(17))) sfx("shipStorage");
+    else sfx("inventoryInvalid");
+    return;
+  }
+  if (command.startsWith("pull-storage:")) {
+    if (transferFirstItem(activeStorageSlots(), activeCrewInventory(), command.slice(13))) sfx("shipStorage");
+    else sfx("inventoryInvalid");
+    return;
+  }
+  if (command.startsWith("power:")) {
+    const [, key, direction] = command.split(":");
+    adjustPower(key, direction === "up" ? 1 : -1);
+    return;
+  }
+  if (command === "processor-load") loadScrapProcessor();
+  if (command === "processor-start") startScrapProcessor();
+  if (command === "processor-unload") unloadScrapProcessor();
+  if (command === "processor-power") {
+    state.scrapProcessor.powered = !state.scrapProcessor.powered;
+    if (!state.scrapProcessor.powered) state.scrapProcessor.active = false;
+    log(state.scrapProcessor.powered ? "Scrap Processor powered." : "Scrap Processor shut down.");
+  }
+  if (command === "research-fire") startFireInsulationResearch();
+  if (command === "processor") {
+    state.processorOpen = !state.processorOpen;
+    sfx(state.processorOpen ? "inventoryOpen" : "inventoryClose");
+  }
+  if (command === "crafting") {
+    state.craftingOpen = !state.craftingOpen;
+    sfx(state.craftingOpen ? "craftingOpen" : "inventoryClose");
+  }
   if (command === "start") beginRun();
+  if (command === "restart") {
+    resetGame();
+    beginRun();
+  }
+  if (command === "mode-menu") returnToModeMenu();
   if (command === "combat") {
     beginRun();
     startCombat(false);
   }
-  if (command === "resume") state.paused = false;
+  if (command === "resume") setUiScreen(UI_SCREEN.playing);
+  if (command === "inventory") toggleInventory();
+  if (command === "options") {
+    if (state.optionsOpen) setUiScreen(state.mode === "menu" ? UI_SCREEN.title : UI_SCREEN.paused);
+    else setUiScreen(UI_SCREEN.options);
+  }
+  if (command === "galaxy") setGalaxyOpen(!state.galaxyOpen);
+  if (command === "power") {
+    if (state.powerOpen) closePilotPowerMenu();
+    else openPilotPowerMenu();
+  }
+  if (command === "power-close") closePilotPowerMenu();
+  if (command === "auto-fire") {
+    state.autoFire = !state.autoFire;
+    state.autoFireDelayTimer = 0;
+    log(state.autoFire ? "Auto-fire enabled." : "Auto-fire disabled.");
+  }
+  if (command === "evasive") triggerEvasiveManeuver();
+  if (command === "breach-align") alignBreachRig();
+  if (command === "breach-clamp") clampBreachRig();
+  if (command === "breach-weld") weldBreachRig();
+  if (command === "isolate-breach") isolateBreachRoom();
+  if (command === "seal-breach") routeToBreachSeal();
+  if (command === "close-bulkheads") setAllBulkheads(true);
+  if (command === "open-bulkheads") setAllBulkheads(false);
+  if (command === "craft-kit") craftPatchKit();
+  if (command === "craft-parts") craftParts();
+  if (command === "patch-hull") usePatchKit();
   if (command === "use") interact();
   if (command === "fire") fireWeapon(true);
   if (command === "map") {
     state.mapView = !state.mapView;
+    sfx(state.mapView ? "map" : "mapClose");
     log(state.mapView ? "Tactical map opened." : "Tactical map closed.");
   }
-  if (command === "pause") state.paused = true;
+  if (command === "sound") {
+    soundEnabled = !soundEnabled;
+    if (soundEnabled) {
+      sfx("click");
+      updateMusicAsset();
+    } else {
+      stopMusicAsset();
+    }
+  }
+  if (command.startsWith("sfx-vol:")) {
+    sfxVolume = clamp(sfxVolume + (command.endsWith("up") ? 0.1 : -0.1), 0, 1);
+    if (sfxVolume > 0) sfxLastNonzeroVolume = sfxVolume;
+    sfx("click");
+  }
+  if (command.startsWith("music-vol:")) {
+    musicVolume = clamp(musicVolume + (command.endsWith("up") ? 0.1 : -0.1), 0, 1);
+    if (musicVolume > 0) musicLastNonzeroVolume = musicVolume;
+    updateMusicAsset();
+  }
+  if (command === "music-mute") {
+    if (musicVolume <= 0) musicVolume = musicLastNonzeroVolume;
+    else {
+      musicLastNonzeroVolume = musicVolume;
+      musicVolume = 0;
+    }
+    updateMusicAsset();
+  }
+  if (command === "sfx-mute") {
+    if (sfxVolume <= 0) sfxVolume = sfxLastNonzeroVolume;
+    else {
+      sfxLastNonzeroVolume = sfxVolume;
+      sfxVolume = 0;
+    }
+    sfx("click");
+  }
+  if (command === "fullscreen") {
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    else document.documentElement.requestFullscreen?.().catch(() => {});
+  }
+  if (command === "pause") setUiScreen(UI_SCREEN.paused);
   if (command === "small") {
-    state.paused = false;
+    setUiScreen(UI_SCREEN.playing);
     startCombat(false);
   }
   if (command === "heavy") {
-    state.paused = false;
+    setUiScreen(UI_SCREEN.playing);
     startCombat(true);
   }
+  if (command === "test-breach") {
+    setUiScreen(UI_SCREEN.playing);
+    spawnBreach();
+  }
+}
+
+function applyCamera() {
+  const narrow = window.innerWidth < 700;
+  const targetWidth = 28.5;
+  const targetHeight = 16.5;
+  const desktopScale = Math.min(window.innerWidth / targetWidth, window.innerHeight / targetHeight);
+  cameraWorldScale = narrow ? 24 : clamp(desktopScale, 38, 46);
+  cameraWorldPos = narrow ? vec2(10.6, 4.3) : vec2(12.85, 7.5);
+  setCameraScale(cameraWorldScale);
+  setCameraPos(cameraWorldPos);
+}
+
+function slotRefFromElement(element) {
+  if (!element) return null;
+  const source = element.getAttribute("data-slot-source");
+  const index = Number.parseInt(element.getAttribute("data-slot-index"), 10);
+  if (!source || Number.isNaN(index)) return null;
+  return slotRef(source, index);
+}
+
+function ensureInventoryDragPreview() {
+  let preview = document.querySelector(".inventory-drag-preview");
+  if (!preview) {
+    preview = document.createElement("div");
+    preview.className = "inventory-drag-preview";
+    document.body.append(preview);
+  }
+  return preview;
+}
+
+function hideInventoryDragPreview() {
+  const preview = document.querySelector(".inventory-drag-preview");
+  if (preview) preview.classList.remove("visible");
+}
+
+function updateInventoryDragPreview(event) {
+  if (!inventoryDragging?.item) return;
+  const preview = ensureInventoryDragPreview();
+  preview.innerHTML = `
+    <span class="slot-icon" style="${inventoryItemStyle(inventoryDragging.item, 28)}"></span>
+    <span>${inventoryItemLabel(inventoryDragging.item)}</span>
+    <strong>${inventoryDragging.amount > 1 ? inventoryDragging.amount : ""}</strong>`;
+  preview.style.left = `${event.clientX + 14}px`;
+  preview.style.top = `${event.clientY + 14}px`;
+  preview.classList.add("visible");
+}
+
+function clearInventoryDrag() {
+  inventoryDragCandidate = null;
+  inventoryDragging = null;
+  hideInventoryDragPreview();
+}
+
+function handleInventorySlotClick(event, slotElement) {
+  event.preventDefault();
+  event.stopPropagation();
+  if (suppressInventoryClick) {
+    suppressInventoryClick = false;
+    return;
+  }
+  if (event.detail > 1) return;
+  const ref = slotRefFromElement(slotElement);
+  if (!ref) return;
+  sfx("inventorySlot");
+  window.clearTimeout(inventorySlotClickTimer);
+  inventorySlotClickTimer = window.setTimeout(() => {
+    transferSlot(ref.source, ref.index);
+  }, INVENTORY_CLICK_DELAY);
+}
+
+function handleInventorySlotDoubleClick(event, slotElement) {
+  event.preventDefault();
+  event.stopPropagation();
+  window.clearTimeout(inventorySlotClickTimer);
+  const ref = slotRefFromElement(slotElement);
+  if (!ref) return;
+  sfx("inventorySlot");
+  handleInventoryDoubleClick(ref.source, ref.index);
+}
+
+function startInventoryDragCandidate(event, slotElement) {
+  const ref = slotRefFromElement(slotElement);
+  const slot = ref ? slotFromRef(ref) : null;
+  if (!slot?.item || slot.amount <= 0) return;
+  inventoryDragCandidate = {
+    ref,
+    item: slot.item,
+    amount: slot.amount,
+    startX: event.clientX,
+    startY: event.clientY,
+  };
+}
+
+function updateInventoryDragCandidate(event) {
+  if (!inventoryDragCandidate) return;
+  const dx = event.clientX - inventoryDragCandidate.startX;
+  const dy = event.clientY - inventoryDragCandidate.startY;
+  if (!inventoryDragging && Math.hypot(dx, dy) >= INVENTORY_DRAG_THRESHOLD) {
+    inventoryDragging = { ...inventoryDragCandidate };
+  }
+  if (inventoryDragging) {
+    event.preventDefault();
+    updateInventoryDragPreview(event);
+  }
+}
+
+function finishInventoryDrag(event) {
+  if (!inventoryDragCandidate) return;
+  if (!inventoryDragging) {
+    clearInventoryDrag();
+    return;
+  }
+  event.preventDefault();
+  const targetElement = document.elementFromPoint(event.clientX, event.clientY)?.closest?.(".inventory-slot");
+  const targetRef = slotRefFromElement(targetElement);
+  let moved = false;
+  if (targetRef) {
+    moved = transferStackBetween(inventoryDragging.ref, targetRef);
+  } else if (inventoryDragging.ref.source === "processorOut") {
+    moved = transferStackToFirstTarget(inventoryDragging.ref, "char");
+  }
+  if (!moved) sfx("inventoryInvalid");
+  suppressInventoryClick = true;
+  clearInventoryDrag();
+}
+
+function bindInventoryInteractions() {
+  hud.addEventListener("click", (event) => {
+    const slotElement = event.target.closest(".inventory-slot");
+    if (slotElement) {
+      handleInventorySlotClick(event, slotElement);
+    }
+  });
+  hud.addEventListener("dblclick", (event) => {
+    const slotElement = event.target.closest(".inventory-slot");
+    if (slotElement) handleInventorySlotDoubleClick(event, slotElement);
+  });
+  hud.addEventListener("pointerdown", (event) => {
+    const slotElement = event.target.closest(".inventory-slot");
+    if (slotElement) startInventoryDragCandidate(event, slotElement);
+  });
+  window.addEventListener("pointermove", updateInventoryDragCandidate);
+  window.addEventListener("pointerup", finishInventoryDrag);
+}
+
+function startPopupDrag(event) {
+  const handle = event.target.closest("[data-popup-handle]");
+  if (!handle) return;
+  const panel = handle.closest(".panel");
+  if (!panel) return;
+  const id = handle.getAttribute("data-popup-handle");
+  const rect = panel.getBoundingClientRect();
+  popupDragState = {
+    id,
+    panel,
+    offsetX: event.clientX - rect.left,
+    offsetY: event.clientY - rect.top,
+  };
+  panel.classList.add("dragging");
+  panel.style.left = `${rect.left}px`;
+  panel.style.top = `${rect.top}px`;
+  panel.style.right = "auto";
+  panel.style.bottom = "auto";
+  panel.style.transform = "none";
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+function updatePopupDrag(event) {
+  if (!popupDragState) return;
+  const pos = clampPopupPosition(event.clientX - popupDragState.offsetX, event.clientY - popupDragState.offsetY, popupDragState.panel);
+  popupDragState.panel.style.left = `${pos.x}px`;
+  popupDragState.panel.style.top = `${pos.y}px`;
+  state.popupPositions[popupDragState.id] = pos;
+  event.preventDefault();
+}
+
+function finishPopupDrag() {
+  if (!popupDragState) return;
+  popupDragState.panel.classList.remove("dragging");
+  popupDragState = null;
+}
+
+function bindPopupDragging() {
+  hud.addEventListener("pointerdown", startPopupDrag);
+  window.addEventListener("pointermove", updatePopupDrag);
+  window.addEventListener("pointerup", finishPopupDrag);
 }
 
 function gameInit() {
   hud = document.querySelector("#hud");
   setGLEnable(false);
   bindKeyboard();
+  bindInventoryInteractions();
+  bindPopupDragging();
   hud.addEventListener("click", (event) => {
+    if (event.target.closest(".inventory-slot")) return;
     const button = event.target.closest("[data-command]");
     if (!button) return;
+    if (event.isTrusted) unlockAudio();
+    sfx("click");
     handleHudCommand(button.getAttribute("data-command"));
   });
+  document.querySelector("#app").addEventListener("pointerdown", (event) => {
+    if (event.target.closest("#hud")) return;
+    handleWorldClick(event);
+  });
   setCanvasFixedSize(vec2(window.innerWidth, window.innerHeight));
-  setCameraScale(62);
-  setCameraPos(vec2(11.2, 7.2));
+  applyCamera();
   setObjectDefaultDamping(0.96);
   setObjectDefaultFriction(0.3);
   resetGame();
+  applyScenarioFromUrl();
+  window.__routineDriftDebug = {
+    getState: () => ({
+      mode: state.mode,
+      uiScreen: state.uiScreen,
+      paused: state.paused,
+      outcome: state.outcome,
+      player: { x: state.player.x, y: state.player.y },
+      pathLength: state.path.length,
+      pendingAction: state.pendingAction,
+      task: state.task ? { ...state.task } : null,
+      bulkheadClosed: { ...state.bulkheadClosed },
+      roomStates: JSON.parse(JSON.stringify(state.roomStates)),
+      systemHp: { ...state.systemHp },
+      crewStatus: JSON.parse(JSON.stringify(state.crewStatus)),
+      inventory: { ...state.inventory },
+      scrap: state.scrap,
+      metal: state.metal,
+      parts: state.parts,
+      scrapProcessor: { ...state.scrapProcessor },
+      research: JSON.parse(JSON.stringify(state.research)),
+      inventorySlots: {
+        character: JSON.parse(JSON.stringify(activeCrewInventory())),
+        storageCrates: JSON.parse(JSON.stringify(state.storageCrates)),
+        deviceSlots: JSON.parse(JSON.stringify(state.deviceSlots)),
+      },
+      inventoryOpen: state.inventoryOpen,
+      processorOpen: state.processorOpen,
+      craftingOpen: state.craftingOpen,
+      storageOpen: state.storageOpen,
+      activeStorageCrate: state.activeStorageCrate,
+      popupPositions: JSON.parse(JSON.stringify(state.popupPositions)),
+      optionsOpen: state.optionsOpen,
+      galaxyOpen: state.galaxyOpen,
+      powerOpen: state.powerOpen,
+      power: {
+        ...state.power,
+        reactorOutput: reactorOutput(),
+        baseReactorOutput: baseReactorOutput(),
+        reactorBoostBonus: activeReactorBoostBonus(),
+        reactorBoostTimer: state.reactorBoostTimer,
+        shieldBoostBonus: activeShieldBoostBonus(),
+        shieldBoostTimer: state.shieldBoostTimer,
+        engineBoostBonus: activeEngineBoostBonus(),
+        engineBoostTimer: state.engineBoostTimer,
+        used: powerUsed(),
+        autoFire: state.autoFire,
+      },
+      autoFireDelayTimer: state.autoFireDelayTimer,
+      heavyBreachWarning: {
+        timer: state.heavyBreachWarningTimer,
+        duration: state.heavyBreachWarningDuration,
+        system: state.heavyBreachWarningSystem,
+      },
+      galaxy: JSON.parse(JSON.stringify(state.galaxy)),
+      mapView: state.mapView,
+      fx: {
+        particles: state.particles.length,
+        impactRings: state.impactRings.length,
+        shake: state.shake,
+        shakeTimer: state.shakeProfile.timer,
+        hitStopTimer: state.hitStopTimer,
+      },
+      breach: state.breach ? { ...state.breach } : null,
+      enemy: state.enemy ? { hull: state.enemy.hull, maxHull: state.enemy.maxHull, heavy: state.enemy.heavy } : null,
+    }),
+    moveTo: (x, y) => setPathToCell({ x, y }, ""),
+    command: (command) => {
+      handleHudCommand(command);
+      return true;
+    },
+    selectGalaxyNode: (id) => selectGalaxyNode(id),
+    clickSystem: (key) => {
+      const system = systems.find((entry) => entry.key === key);
+      return system ? setPathToCell({ x: system.x, y: system.y }, "interact") : false;
+    },
+    openPilotPower: () => {
+      const pilotConsole = systems.find((system) => system.key === "pilot");
+      if (pilotConsole) state.player = cellCenter(pilotConsole.x, pilotConsole.y);
+      interact();
+      return state.powerOpen;
+    },
+    toggleBulkhead: (id) => {
+      const bulkhead = bulkheads.find((entry) => entry.id === id);
+      if (!bulkhead) return false;
+      toggleBulkhead(bulkhead);
+      return true;
+    },
+    spawnBreach: (roomName = "", severity = "") => {
+      spawnBreach(roomName, severity);
+      return state.breach ? { ...state.breach } : null;
+    },
+    breachMetrics: (severity = "hole") => ({
+      severity,
+      align: breachAlignmentMultiplier(severity),
+      weld: breachWeldMultiplier(severity),
+      leak: baseBreachLeakRate(severity),
+    }),
+    activeBreachLeak: () => breachLeakRate(state.breach),
+    breachStep: (step) => {
+      if (step === "align") return alignBreachRig();
+      if (step === "clamp") return clampBreachRig();
+      if (step === "weld") return weldBreachRig();
+      return advanceBreachRepairStep();
+    },
+    forceCombatHit: () => {
+      if (!state.enemy) startCombat(false);
+      state.weaponCharge = 100;
+      fireWeapon(true);
+      state.shieldHitFlash = 1.2;
+      state.weaponFlash = 1.4;
+      return {
+        enemy: state.enemy ? { hull: state.enemy.hull, maxHull: state.enemy.maxHull, heavy: state.enemy.heavy } : null,
+        shieldHitFlash: state.shieldHitFlash,
+        weaponFlash: state.weaponFlash,
+      };
+    },
+    startCombat: (heavy = false) => {
+      state.enemy = null;
+      startCombat(Boolean(heavy));
+      return state.enemy ? { hull: state.enemy.hull, maxHull: state.enemy.maxHull, heavy: state.enemy.heavy } : null;
+    },
+    setWeaponCharge: (charge = 100) => {
+      state.weaponCharge = clamp(charge, 0, 100);
+      return state.weaponCharge;
+    },
+    tickCombat: (seconds = 1) => {
+      const steps = Math.ceil(seconds * 60);
+      for (let i = 0; i < steps; i += 1) updateCombat(1 / 60);
+      return {
+        enemy: state.enemy ? { hull: state.enemy.hull, maxHull: state.enemy.maxHull, heavy: state.enemy.heavy } : null,
+        autoFireDelayTimer: state.autoFireDelayTimer,
+        breach: state.breach ? { ...state.breach } : null,
+        heavyBreachWarningTimer: state.heavyBreachWarningTimer,
+      };
+    },
+    enemyAttack: (heavy = false) => {
+      if (!state.enemy) startCombat(Boolean(heavy));
+      const system = applyEnemyHit(heavy ? balance.enemyHeavyDamage : balance.enemyStandardDamage, Boolean(heavy));
+      return { system: system?.key ?? "", breach: state.breach ? { ...state.breach } : null };
+    },
+    queueHeavyWarning: (systemKey = "shields") => queueHeavyEnemyBreachWarning(systemKey),
+    createHeavyBreach: (systemKey = "shields") => createHeavyEnemyBreachNearSystem(systemKey),
+    clearBreach: () => {
+      state.breach = null;
+      state.breachTimer = 0;
+      state.heavyBreachWarningTimer = 0;
+      state.heavyBreachWarningDuration = 0;
+      state.heavyBreachWarningSystem = "";
+      return true;
+    },
+    clearCombat: () => {
+      state.enemy = null;
+      state.autoFireDelayTimer = 0;
+      state.heavyBreachWarningTimer = 0;
+      state.heavyBreachWarningDuration = 0;
+      state.heavyBreachWarningSystem = "";
+      return true;
+    },
+    grantResources: ({ scrap = 0, metal = 0, parts = 0, patchKits = 0 } = {}) => {
+      if (scrap) addInventoryItem("scrap", scrap, "character");
+      if (metal) addInventoryItem("metal", metal, "character");
+      if (parts) addInventoryItem("parts", parts, "storage");
+      if (patchKits) addInventoryItem("patch_kit", patchKits, "character");
+      return true;
+    },
+    openStorageCrate: (index = 0) => openStorageCrate(index, true),
+    closeStorageCrate: () => closeStorageCrate(),
+    transferToStorage: (item = "") => transferFirstItem(activeCrewInventory(), activeStorageSlots(), item),
+    pullFromStorage: (item = "") => transferFirstItem(activeStorageSlots(), activeCrewInventory(), item),
+    transferStack: (fromSource, fromIndex, toSource, toIndex) => transferStackBetween(slotRef(fromSource, fromIndex), slotRef(toSource, toIndex)),
+    doubleClickSlot: (source, index) => handleInventoryDoubleClick(source, index),
+    setPopupPosition: (id, x, y) => {
+      state.popupPositions[id] = { x, y };
+      lastHudSignature = "";
+      lastHudUpdate = -1;
+      updateHud();
+      return true;
+    },
+    loadProcessor: () => loadScrapProcessor(),
+    startProcessor: () => startScrapProcessor(),
+    unloadProcessor: () => unloadScrapProcessor(),
+    setProcessorSlots: ({ input1 = 0, input2 = 0, output1 = 0, output2 = 0 } = {}) => {
+      state.deviceSlots.scrapProcessorInput = createSlots(2);
+      state.deviceSlots.scrapProcessorOutput = createSlots(2);
+      if (input1 > 0) addItemToSlots([state.deviceSlots.scrapProcessorInput[0]], "scrap", input1);
+      if (input2 > 0) addItemToSlots([state.deviceSlots.scrapProcessorInput[1]], "scrap", input2);
+      if (output1 > 0) addItemToSlots([state.deviceSlots.scrapProcessorOutput[0]], "metal", output1);
+      if (output2 > 0) addItemToSlots([state.deviceSlots.scrapProcessorOutput[1]], "metal", output2);
+      state.scrapProcessor.active = false;
+      state.scrapProcessor.progress = 0;
+      state.scrapProcessor.outputBlocked = false;
+      refreshResourceTotals();
+      return true;
+    },
+    tickProcessor: (seconds = 6) => {
+      const steps = Math.ceil(seconds * 60);
+      for (let i = 0; i < steps; i += 1) updateScrapProcessor(1 / 60);
+      return { ...state.scrapProcessor };
+    },
+    startFireResearch: () => startFireInsulationResearch(),
+    tickResearch: (seconds = 8) => {
+      const steps = Math.ceil(seconds * 60);
+      for (let i = 0; i < steps; i += 1) updateResearch(1 / 60);
+      return JSON.parse(JSON.stringify(state.research));
+    },
+    tickTask: (seconds = 2) => {
+      const steps = Math.ceil(seconds * 60);
+      for (let i = 0; i < steps; i += 1) updateTask(1 / 60);
+      return state.task ? { ...state.task } : null;
+    },
+    completeReactorBoost: (crewIndex = state.selectedCrew) => {
+      const previousCrew = state.selectedCrew;
+      state.selectedCrew = clamp(crewIndex, 0, crewRoles.length - 1);
+      const before = reactorOutput();
+      state.task = { type: "reactor", label: "Boost reactor", timer: 0, duration: 2.4 };
+      updateTask(0);
+      const result = {
+        before,
+        after: reactorOutput(),
+        bonus: activeReactorBoostBonus(),
+        timer: state.reactorBoostTimer,
+        crew: currentCrew().key,
+      };
+      state.selectedCrew = previousCrew;
+      return result;
+    },
+    clearReactorBoost: () => {
+      state.reactorBoostTimer = 0;
+      state.reactorBoostBonus = 0;
+      return true;
+    },
+    tickPower: (seconds = 1) => {
+      const steps = Math.ceil(seconds * 60);
+      for (let i = 0; i < steps; i += 1) updatePower(1 / 60);
+      return {
+        output: reactorOutput(),
+        bonus: activeReactorBoostBonus(),
+        timer: state.reactorBoostTimer,
+        reactor: { bonus: activeReactorBoostBonus(), timer: state.reactorBoostTimer },
+        shields: { bonus: activeShieldBoostBonus(), timer: state.shieldBoostTimer },
+        engines: { bonus: activeEngineBoostBonus(), timer: state.engineBoostTimer, dodge: activeEngineDodgeBonus() },
+      };
+    },
+    fireMitigationFactor: () => fireMitigationFactor(),
+    adjustPower: (key, delta) => adjustPower(key, delta),
+    evasiveManeuver: () => triggerEvasiveManeuver(),
+    injureCrew: (index = 0, amount = 10) => injureCrew(index, amount),
+    healCrew: (amount = 10) => healCrew(amount),
+    craftPatchKit: () => craftPatchKit(),
+    craftParts: () => craftParts(),
+    usePatchKit: () => usePatchKit(),
+    audioState: () => ({
+      soundEnabled,
+      audioUnlocked,
+      hasContext: Boolean(audioContext),
+      contextState: audioContext?.state ?? "none",
+      profile: AUDIO_PROFILE,
+      hasAssetAudio: Boolean(AUDIO_MUSIC.peace && AUDIO_SFX.click),
+      sfxCatalog: Object.keys(AUDIO_SFX),
+      currentMusicKey,
+      sfxVolume,
+      musicVolume,
+      sfxLastNonzeroVolume,
+      musicLastNonzeroVolume,
+      alarmActive: audioAlarmActive(),
+      processorLoopActive: Boolean(state.scrapProcessor.active),
+    }),
+    testSound: (name = "click") => sfx(name),
+    toggleSound: () => {
+      soundEnabled = !soundEnabled;
+      return soundEnabled;
+    },
+  };
   window.addEventListener("resize", () => {
     setCanvasFixedSize(vec2(window.innerWidth, window.innerHeight));
+    applyCamera();
   });
 }
 
 function gameUpdate() {
-  const dt = 1 / 60;
+  const rawDt = 1 / 60;
+  if (state.hitStopTimer > 0) state.hitStopTimer = Math.max(0, state.hitStopTimer - rawDt);
+  const dt = state.hitStopTimer > 0 ? rawDt * 0.18 : rawDt;
   updateInput(dt);
   pressedKeys.clear();
   if (state.mode === "playing" && !state.paused) {
+    updateDirector(dt);
     updateTask(dt);
+    updatePower(dt);
     updateCombat(dt);
+    updateScrapProcessor(dt);
+    updateResearch(dt);
     updateHazards(dt);
+    updateCrew(dt);
+    closePanelsOutOfRange();
+    updateAudio(dt);
+    updateGameFx(dt);
     if (state.rewardTimer > 0) state.rewardTimer -= dt;
-    if (state.shake > 0) state.shake -= dt;
-    if (state.hull <= 0 || state.familiar <= 0 || state.oxygen <= 0) {
-      state.paused = true;
-      log("Run failed. The ship is no longer familiar.");
+    if (state.shieldHitFlash > 0) state.shieldHitFlash -= dt;
+    if (state.hullHitFlash > 0) state.hullHitFlash -= dt;
+    if (state.weaponFlash > 0) state.weaponFlash -= dt;
+    if (state.hull <= 0 || state.oxygen <= 0) {
+      endRun("loss", "Run failed. Ship systems collapsed.");
     }
   }
   updatePrompt();
@@ -556,73 +4114,356 @@ function gameUpdate() {
 
 function gameUpdatePost() {}
 
+function drawStarfield() {
+  if (!balance.starfield) return;
+  for (const star of STARFIELD) {
+    const pulse = 0.72 + Math.sin(time * star.twinkle + star.x) * 0.28;
+    drawRect(vec2(star.x, star.y), vec2(star.size, star.size), new Color(0.62, 0.84, 1, star.alpha * pulse));
+  }
+}
+
+function drawWallEdges(shake) {
+  const outer = new Color(0.68, 0.73, 0.8, 0.95);
+  const inner = new Color(0.1, 0.14, 0.18, 0.92);
+  for (let y = 0; y < GRID_H; y += 1) {
+    for (let x = 0; x < GRID_W; x += 1) {
+      if (SHIP_MAP[y][x] !== "#") continue;
+      const isOuter = [
+        { x: x - 1, y },
+        { x: x + 1, y },
+        { x, y: y - 1 },
+        { x, y: y + 1 },
+      ].some((cell) => cell.x < 0 || cell.x >= GRID_W || cell.y < 0 || cell.y >= GRID_H || SHIP_MAP[cell.y][cell.x] === " ");
+      const color = isOuter ? outer : inner;
+      const width = isOuter ? 0.075 : 0.052;
+      if (!isWallOrOutside(x, y - 1)) drawLine(renderPoint(x, y).add(shake), renderPoint(x + 1, y).add(shake), width, color);
+      if (!isWallOrOutside(x + 1, y)) drawLine(renderPoint(x + 1, y).add(shake), renderPoint(x + 1, y + 1).add(shake), width, color);
+      if (!isWallOrOutside(x, y + 1)) drawLine(renderPoint(x + 1, y + 1).add(shake), renderPoint(x, y + 1).add(shake), width, color);
+      if (!isWallOrOutside(x - 1, y)) drawLine(renderPoint(x, y + 1).add(shake), renderPoint(x, y).add(shake), width, color);
+    }
+  }
+}
+
+function drawBulkheads(shake) {
+  for (const bulkhead of bulkheads) {
+    const closed = bulkheadIsClosed(bulkhead);
+    const linked = bulkheadLinksActiveBreach(bulkhead);
+    const pressureWarning = bulkhead.rooms.some((roomName) => getRoomState(roomName).pressure < 92);
+    const frame = closed ? FRAME.doors.closed : linked || pressureWarning ? FRAME.doors.warning : FRAME.doors.open;
+    const stripe = closed ? new Color(1, 0.26, 0.23, 0.95) : linked || pressureWarning ? new Color(1, 0.67, 0.32, 0.95) : new Color(0.27, 0.95, 0.49, 0.92);
+    for (const cell of bulkhead.cells) {
+      const p = renderCellCenter(cell.x, cell.y).add(shake);
+      const pulse = linked ? 0.08 * Math.sin(time * 10) : 0;
+      drawRect(p, vec2(0.9 + pulse, 0.9 + pulse), new Color(0.02, 0.04, 0.05, 0.72));
+      drawAtlasFrame("doors", frame, p, vec2(0.82, 0.82));
+      drawLine(p.add(vec2(-0.28, -0.28)), p.add(vec2(0.28, 0.28)), 0.035, stripe);
+      drawLine(p.add(vec2(-0.28, 0.28)), p.add(vec2(0.28, -0.28)), 0.035, stripe);
+    }
+  }
+}
+
+function drawCellFrame(sheet, frame, x, y, size = 0.82, tint) {
+  drawAtlasFrame(sheet, frame, renderCellCenter(x, y), vec2(size, size), tint);
+}
+
+function drawChair(chair, shake) {
+  const p = renderCellCenter(chair.x, chair.y).add(shake);
+  drawRect(p, vec2(0.54, 0.54), new Color(0.31, 0.25, 0.22));
+  drawRect(p, vec2(0.38, 0.36), new Color(0.46, 0.31, 0.25));
+  const backOffset = chair.facing === "left" ? vec2(-0.27, 0) : chair.facing === "right" ? vec2(0.27, 0) : vec2(0, 0.27);
+  const backSize = chair.facing === "up" ? vec2(0.42, 0.11) : vec2(0.11, 0.42);
+  drawRect(p.add(backOffset), backSize, new Color(0.18, 0.16, 0.15));
+}
+
+function cellsOnRun(run) {
+  const xStep = Math.sign(run.to.x - run.from.x);
+  const yStep = Math.sign(run.to.y - run.from.y);
+  const steps = Math.max(Math.abs(run.to.x - run.from.x), Math.abs(run.to.y - run.from.y));
+  return Array.from({ length: steps + 1 }, (_, index) => ({
+    x: run.from.x + xStep * index,
+    y: run.from.y + yStep * index,
+  }));
+}
+
+function drawPipeRun(run, shake) {
+  for (const cell of cellsOnRun(run)) {
+    drawAtlasFrame("tiles", FRAME.tiles.pipe, renderCellCenter(cell.x, cell.y).add(shake), vec2(0.62, 0.62), hexColor(run.color, 0.9));
+  }
+}
+
+function drawWarningStripes(run, shake) {
+  for (const cell of cellsOnRun(run)) {
+    drawAtlasFrame("tiles", FRAME.tiles.stripe, renderCellCenter(cell.x, cell.y).add(shake), vec2(0.72, 0.72));
+  }
+}
+
+function drawRepairPlate(plate, shake) {
+  const p = renderCellCenter(plate.x, plate.y).add(shake);
+  const size = vec2(plate.w, plate.h);
+  drawRect(p, size, hexColor(plate.color, 0.78));
+  drawLine(p.add(vec2(-size.x / 2, -size.y / 2)), p.add(vec2(size.x / 2, -size.y / 2)), 0.025, new Color(0.9, 0.98, 1, 0.36));
+  drawLine(p.add(vec2(-size.x / 2, size.y / 2)), p.add(vec2(size.x / 2, size.y / 2)), 0.025, new Color(0.02, 0.03, 0.04, 0.48));
+  for (const offset of [vec2(-0.26, -0.12), vec2(0.26, -0.12), vec2(-0.26, 0.12), vec2(0.26, 0.12)]) {
+    drawRect(p.add(offset), vec2(0.055, 0.055), new Color(0.03, 0.035, 0.04, 0.8));
+  }
+}
+
+function drawScorchMark(mark, shake) {
+  const p = renderCellCenter(mark.x, mark.y).add(shake);
+  drawRect(p, vec2(mark.w, mark.h), new Color(0.015, 0.015, 0.012, 0.36));
+  drawRect(p.add(vec2(0.12, -0.05)), vec2(mark.w * 0.58, mark.h * 0.46), new Color(0.42, 0.12, 0.07, 0.2));
+  drawRect(p.add(vec2(-0.18, 0.12)), vec2(mark.w * 0.38, mark.h * 0.32), new Color(0, 0, 0, 0.28));
+}
+
+function drawSealedPanel(panel, shake) {
+  const p = renderCellCenter(panel.x, panel.y).add(shake);
+  drawRect(p, vec2(0.78, 0.68), new Color(0.12, 0.13, 0.14, 0.82));
+  drawRect(p, vec2(0.62, 0.46), new Color(0.27, 0.3, 0.32, 0.84));
+  drawLine(p.add(vec2(-0.31, -0.23)), p.add(vec2(0.31, 0.23)), 0.045, new Color(0.02, 0.025, 0.03, 0.88));
+  drawLine(p.add(vec2(-0.31, 0.23)), p.add(vec2(0.31, -0.23)), 0.045, new Color(0.02, 0.025, 0.03, 0.88));
+}
+
+function roomPropFrame(systemKey) {
+  const frames = {
+    pilot: FRAME.roomProps64.pilotConsole,
+    reactor: FRAME.roomProps64.reactorCore,
+    medbay: FRAME.roomProps64.medBed,
+    weapons: FRAME.roomProps64.weaponConsole,
+    life_support: FRAME.roomProps64.lifeSupport,
+    engines: FRAME.roomProps64.engines,
+  };
+  return frames[systemKey];
+}
+
+function drawSystemMachine(system, shake) {
+  const p = renderCellCenter(system.x, system.y).add(shake);
+  const active = 0.72 + Math.sin(time * 4 + system.x) * 0.12;
+  const hp = systemHealth(system.key);
+  drawRect(p, vec2(0.88, 0.88), new Color(0.02, 0.035, 0.045, 0.78));
+  drawRect(p.add(vec2(0, -0.33)), vec2(0.58, 0.1), new Color(0.08, 0.13, 0.16, 0.88));
+
+  if (system.key === "scrap_processor" || system.key === "crafting_table") {
+    const frame = system.key === "scrap_processor" ? FRAME.workshop.processorOn : FRAME.workshop.craftingTable;
+    drawAtlasFrame("workshop", frame, p, vec2(0.96, 0.96));
+  } else {
+    const propFrame = roomPropFrame(system.key);
+    if (propFrame !== undefined) drawAtlasFrame("roomProps64", propFrame, p, vec2(0.96, 0.96));
+    else {
+      const atlas = systemAtlas(system);
+      drawAtlasFrame(atlas.sheet, atlas.frame, p, vec2(0.72, 0.72));
+    }
+  }
+
+  if (hp < 100) {
+    drawAtlasFrame("systemDamage", systemDamageFrame(system.key, hp), p, vec2(0.72, 0.72), new Color(1, 1, 1, hp <= 0 ? 0.98 : 0.86));
+    if (hp < 55) drawRect(p, vec2(0.94, 0.94), new Color(0.85, 0.12, 0.08, hp <= 0 ? 0.36 : 0.16));
+  }
+  const lightAlpha = hp <= 0 ? 0.2 : active * (0.45 + hp / 180);
+  const lightColor = system.kind === "weapon" ? new Color(0.31, 0.77, 1, lightAlpha) : system.kind === "heal" ? new Color(0.41, 0.92, 0.82, lightAlpha) : system.kind === "craft" ? new Color(0.9, 0.7, 0.25, lightAlpha) : new Color(0.48, 1, 0.61, lightAlpha);
+  drawRect(p.add(vec2(0.28, 0.28)), vec2(0.16, 0.16), lightColor);
+  if (system.key === "scrap_processor") {
+    const processor = state.scrapProcessor;
+    const ratio = processor.active ? processor.progress : processor.powered ? 0.08 : 0;
+    drawRect(p.add(vec2(0, 0.43)), vec2(0.76, 0.08), new Color(0.03, 0.04, 0.05, 0.88));
+    drawRect(p.add(vec2(-0.38 + 0.38 * ratio, 0.43)), vec2(0.76 * ratio, 0.08), processor.outputBlocked ? new Color(1, 0.45, 0.25, 0.9) : new Color(1, 0.82, 0.35, 0.9));
+  }
+  if (hp <= 0) drawText("OFF", p.add(vec2(0, -0.42)), 0.16, new Color(1, 0.58, 0.52), 0.015, new Color(0, 0, 0, 0.8));
+}
+
+function drawBoostPopup(systemKey, title, detail, timer, color, shake) {
+  if (timer <= 0) return;
+  const system = systems.find((entry) => entry.key === systemKey);
+  if (!system) return;
+  const p = renderCellCenter(system.x, system.y).add(shake).add(vec2(0, 0.82));
+  const pulse = 0.08 + Math.sin(time * 6) * 0.025;
+  drawRect(p, vec2(1.72, 0.58), new Color(0.02, 0.035, 0.045, 0.86));
+  drawRect(p.add(vec2(0, -0.22)), vec2(1.52, 0.055), color);
+  drawText(title, p.add(vec2(0, 0.08)), 0.16, new Color(0.94, 0.98, 1, 0.96), 0.012, new Color(0, 0, 0, 0.8));
+  drawText(`${detail} ${Math.ceil(timer)}s`, p.add(vec2(0, -0.13)), 0.13, color, 0.01, new Color(0, 0, 0, 0.75));
+  drawRect(p, vec2(1.72 + pulse, 0.58 + pulse), new Color(color.r, color.g, color.b, 0.08));
+}
+
+function drawBoostPopups(shake) {
+  drawBoostPopup("reactor", "REACTOR", `+${activeReactorBoostBonus()} energy`, state.reactorBoostTimer, new Color(0.47, 0.95, 0.88, 0.96), shake);
+  drawBoostPopup("shields", "SHIELDS", `+${activeShieldBoostBonus()} shield`, state.shieldBoostTimer, new Color(0.49, 0.82, 1, 0.96), shake);
+  drawBoostPopup("engines", "ENGINES", "+dodge", state.engineBoostTimer, new Color(0.6, 0.84, 1, 0.96), shake);
+}
+
+function drawDecorations(shake) {
+  for (const scorch of scorchMarks) drawScorchMark(scorch, shake);
+  for (const vent of vents) drawAtlasFrame("tiles", FRAME.tiles.vent, renderCellCenter(vent.x, vent.y).add(shake), vec2(0.62, 0.62));
+  for (const run of pipeRuns) drawPipeRun(run, shake);
+  for (const run of warningStripes) drawWarningStripes(run, shake);
+  for (const plate of repairPlates) drawRepairPlate(plate, shake);
+  for (const panel of sealedPanels) drawSealedPanel(panel, shake);
+  for (const crate of crateStacks) drawAtlasFrame("tiles", FRAME.tiles.crate, renderCellCenter(crate.x, crate.y).add(shake), vec2(0.72, 0.72), hexColor(crate.color, 1));
+  for (const chair of chairs) drawChair(chair, shake);
+  for (const mark of fadedMarkings) drawText(mark.text, renderPos(vec2(mark.x, mark.y)).add(shake), mark.size, new Color(0.62, 0.72, 0.76, 0.35), 0.012, new Color(0.02, 0.03, 0.04, 0.28));
+  drawAtlasFrame("tiles", FRAME.tiles.terminal, renderCellCenter(18, 10).add(shake), vec2(0.68, 0.68), new Color(0.72, 1, 0.96, 0.9));
+}
+
 function drawShip() {
   const shake = state.shake > 0 ? vec2(Math.sin(time * 77) * state.shake, Math.cos(time * 91) * state.shake).scale(0.08) : vec2();
-  for (const room of rooms) {
-    const center = vec2(room.x + room.w / 2, room.y + room.h / 2).add(shake);
-    drawRect(center, vec2(room.w, room.h), hexColor(room.color));
-    drawRect(center, vec2(room.w, 0.06), new Color(0.7, 0.86, 1, 0.18));
-    drawText(room.name, center.add(vec2(0, room.h / 2 - 0.42)), 0.34, new Color(0.78, 0.88, 0.96), 0.02, new Color(0.02, 0.03, 0.04));
+
+  for (let y = 0; y < GRID_H; y += 1) {
+    for (let x = 0; x < GRID_W; x += 1) {
+      const cell = SHIP_MAP[y][x];
+      if (cell === " ") continue;
+      const pos = cellCenter(x, y).add(shake);
+      const drawPos = renderCellCenter(x, y).add(shake);
+      if (cell === "#") {
+        const frame = (x + y) % 3 !== 0 ? FRAME.tiles.wallPanel : FRAME.tiles.wallAlt;
+        drawRect(drawPos, vec2(1, 1), new Color(0.21, 0.24, 0.28));
+        drawAtlasFrame("tiles", frame, drawPos, vec2(1, 1), new Color(1, 1, 1, 0.95));
+      } else {
+        const roomName = getRoomAtCell(x, y);
+        const base = hexColor(roomColors[roomName] ?? "#262c34");
+        drawRect(drawPos, vec2(1, 1), base);
+        drawAtlasFrame("tiles", FRAME.tiles.floorA, drawPos, vec2(1, 1), new Color(1, 1, 1, 0.72));
+        if ((x + y) % 2 === 0) drawRect(drawPos, vec2(0.86, 0.86), new Color(1, 1, 1, 0.035));
+        if (roomName) {
+          const roomState = getRoomState(roomName);
+          const stress = clamp((92 - Math.min(roomState.pressure, roomState.oxygen)) / 92, 0, 1);
+          if (stress > 0) drawRect(drawPos, vec2(0.94, 0.94), new Color(0.95, 0.12, 0.1, stress * 0.28));
+        }
+      }
+    }
   }
 
-  for (let x = 0; x <= GRID_W; x += 1) {
-    drawLine(vec2(x, 0), vec2(x, GRID_H), 0.018, new Color(1, 1, 1, 0.055));
-  }
-  for (let y = 0; y <= GRID_H; y += 1) {
-    drawLine(vec2(0, y), vec2(GRID_W, y), 0.018, new Color(1, 1, 1, 0.055));
-  }
+  drawWallEdges(shake);
+  drawBulkheads(shake);
+  drawDecorations(shake);
 
   for (const system of systems) {
-    const pos = vec2(system.x + 0.5, system.y + 0.5).add(shake);
-    const color = system.kind === "weapon" ? "#49c2ff" : system.kind === "power" ? "#7cf49c" : system.kind === "heal" ? "#66ead8" : system.kind === "craft" ? "#e2b653" : "#9db7ff";
-    drawRect(pos, vec2(0.72, 0.72), hexColor(color, 0.86));
-    const frame = system.kind === "weapon" ? 0 : system.kind === "power" ? 1 : system.kind === "heal" ? 3 : system.kind === "craft" ? 4 : 2;
-    drawTile(pos, vec2(0.66, 0.66), tile(frame, 32, TEX.systems));
-    drawRect(pos, vec2(0.48, 0.12), new Color(0.03, 0.05, 0.07, 0.65));
+    drawSystemMachine(system, shake);
   }
 
+  for (const room of rooms) {
+    const labelAnchor = room.name === "Main Corridor"
+      ? vec2(room.x + room.w / 2 + 0.58, room.y + room.h / 2 - 0.2)
+      : vec2(room.x + room.w / 2, room.y + room.h / 2);
+    const center = renderPos(labelAnchor).add(shake);
+    const roomState = getRoomState(room.name);
+    const roomLabel = room.name === "Main Corridor" ? "Main\nCorridor" : room.name;
+    const label = state.mapView ? `${roomLabel}\nP${Math.floor(roomState.pressure)} O${Math.floor(roomState.oxygen)}` : roomLabel;
+    const labelSize = room.name === "Main Corridor" ? 0.22 : room.w <= 4 || room.h <= 3 ? 0.28 : 0.34;
+    drawText(label, center, labelSize, new Color(0.78, 0.88, 0.96, 0.78), 0.02, new Color(0.02, 0.03, 0.04, 0.74));
+  }
+
+  drawBoostPopups(shake);
+
   if (state.breach) {
-    const p = vec2(state.breach.x + 0.5, state.breach.y + 0.5).add(shake);
+    const p = renderCellCenter(state.breach.x, state.breach.y).add(shake);
+    const leakFrame = Math.floor(time * 8) % 2 ? FRAME.breachFx.leakA : FRAME.breachFx.leakB;
+    const sparkFrame = Math.floor(time * 11) % 2 ? FRAME.breachFx.sparkA : FRAME.breachFx.sparkB;
+    drawAtlasFrame("breachTiles", breachTileFrame(state.breach), p, vec2(1.02, 1.02), new Color(1, 1, 1, 0.92));
     drawRect(p, vec2(0.95, 0.95), new Color(1, 0.14, 0.1, 0.75));
-    drawTile(p, vec2(1.05, 1.05), tile(1, 64, TEX.breach));
+    drawAtlasFrame("breachStates", FRAME.breach.hole, p, vec2(1.05, 1.05));
+    drawAtlasFrame("breachFx", leakFrame, p.add(vec2(0.26, 0.04)), vec2(0.58, 0.58), new Color(0.78, 0.95, 1, 0.86));
+    drawAtlasFrame("breachFx", sparkFrame, p.add(vec2(-0.18, 0.22)), vec2(0.5, 0.5), new Color(1, 0.86, 0.46, 0.88));
     drawLine(p.add(vec2(-0.45, -0.45)), p.add(vec2(0.45, 0.45)), 0.08, new Color(1, 0.95, 0.75, 0.9));
     drawLine(p.add(vec2(-0.45, 0.45)), p.add(vec2(0.45, -0.45)), 0.08, new Color(1, 0.95, 0.75, 0.9));
+  }
+
+  for (const [index, fire] of state.fires.entries()) {
+    const p = renderCellCenter(fire.x, fire.y).add(shake);
+    const flameFrame = FRAME.fire.flameStart + ((Math.floor(time * 10) + index) % 8);
+    const smokeFrame = FRAME.fire.smokeStart + ((Math.floor(time * 5) + index) % 4);
+    drawAtlasFrame("fire", smokeFrame, p.add(vec2(0, 0.28)), vec2(0.92, 0.92), new Color(0.72, 0.74, 0.76, 0.72));
+    drawAtlasFrame("fire", flameFrame, p, vec2(0.78, 0.78), new Color(1, 1, 1, 0.94));
   }
 }
 
 function drawCrew() {
   const role = currentCrew();
-  const p = state.player;
+  const p = renderPos(state.player);
+  const frame = crewAnimFrame(role.key);
   drawRect(p.add(vec2(0, -0.08)), vec2(0.58, 0.72), hexColor(role.color));
-  drawTile(p.add(vec2(0, -0.03)), vec2(0.7, 0.7), tile(state.selectedCrew * 4, 32, TEX.crew));
+  drawAtlasFrameAt("crew", frame.column, frame.row, p.add(vec2(0, -0.03)), vec2(0.7, 0.7));
   drawRect(p.add(vec2(0, 0.34)), vec2(0.36, 0.2), new Color(0.87, 0.94, 1));
-  drawText(role.name, p.add(vec2(0, -0.62)), 0.23, new Color(0.95, 0.98, 1), 0.02, new Color(0, 0, 0));
+  drawText(role.name, p.add(vec2(0, 0.62)), 0.23, new Color(0.95, 0.98, 1), 0.02, new Color(0, 0, 0));
+}
+
+function drawFloaters() {
+  for (const ring of state.impactRings) {
+    const life = clamp(ring.timer / ring.duration, 0, 1);
+    const radius = ring.radius * (1.25 - life * 0.35);
+    const p = renderPos(vec2(ring.x, ring.y));
+    const color = hexColor(ring.color, life * 0.8);
+    drawLine(p.add(vec2(-radius, 0)), p.add(vec2(radius, 0)), 0.025 + life * 0.025, color);
+    drawLine(p.add(vec2(0, -radius)), p.add(vec2(0, radius)), 0.025 + life * 0.025, color);
+    drawLine(p.add(vec2(-radius * 0.7, -radius * 0.7)), p.add(vec2(radius * 0.7, radius * 0.7)), 0.016 + life * 0.018, color);
+    drawLine(p.add(vec2(-radius * 0.7, radius * 0.7)), p.add(vec2(radius * 0.7, -radius * 0.7)), 0.016 + life * 0.018, color);
+  }
+  for (const floater of state.floaters) {
+    const alpha = clamp(floater.timer / floater.duration, 0, 1);
+    const p = renderPos(vec2(floater.x, floater.y));
+    drawText(floater.text, p, 0.3, hexColor(floater.color, alpha), 0.025, new Color(0, 0, 0, alpha * 0.8));
+  }
+  for (const particle of state.particles) {
+    const alpha = clamp(particle.timer / particle.duration, 0, 1);
+    drawRect(renderPos(vec2(particle.x, particle.y)), vec2(particle.size, particle.size), hexColor(particle.color, alpha * 0.95));
+  }
 }
 
 function drawEnemyView() {
-  const x = 27.4;
-  const y = 5.1;
-  drawRect(vec2(x, y), vec2(5.2, 3.3), new Color(0.03, 0.05, 0.08, 0.86));
-  drawRect(vec2(x, y), vec2(4.7, 0.04), new Color(0.2, 0.9, 1, 0.35));
-  drawText(state.enemy ? (state.enemy.heavy ? "Heavy raider" : "Raider") : "No enemy contact", vec2(x, y + 1.85), 0.27, new Color(0.86, 0.9, 0.95));
+  const x = ENEMY_VIEW_X;
+  const y = ENEMY_VIEW_Y;
+  drawRect(vec2(x, y), vec2(5.4, 4.4), new Color(0.025, 0.045, 0.07, 0.9));
+  drawRect(vec2(x, y + 1.9), vec2(4.8, 0.06), new Color(0.23, 0.9, 1, 0.55));
+  drawRect(vec2(x, y - 1.9), vec2(4.8, 0.06), new Color(0.23, 0.9, 1, 0.32));
+  for (let i = 0; i < 5; i += 1) {
+    const lineY = y - 1.35 + i * 0.55 + (Math.sin(time * 2 + i) * 0.04);
+    drawLine(vec2(x - 2.2, lineY), vec2(x + 2.2, lineY), 0.014, new Color(0.22, 0.95, 1, 0.16));
+  }
+  const title = state.enemy ? (state.enemy.heavy ? "HEAVY RAIDER" : "RAIDER") : "NO CONTACT";
+  drawText(title, vec2(x, y + 2.28), 0.28, new Color(0.86, 0.94, 0.98), 0.015, new Color(0, 0, 0, 0.75));
   if (state.enemy) {
-    drawTile(vec2(x, y + 0.05), vec2(3.85, 2.4), tile(0, vec2(256, 160), TEX.enemy));
+    drawAtlasFrame("enemy", 0, vec2(x, y + 0.25), vec2(4.15, 2.6));
+    const sweepX = x - 2.15 + ((time * 1.8) % 4.3);
+    drawLine(vec2(sweepX, y - 1.2), vec2(sweepX, y + 1.55), 0.025, new Color(0.26, 1, 0.76, 0.42));
     const ratio = state.enemy.hull / state.enemy.maxHull;
-    drawRect(vec2(x, y - 1.45), vec2(4.2, 0.22), new Color(0.2, 0.04, 0.04, 0.85));
-    drawRect(vec2(x - 2.1 + 2.1 * ratio, y - 1.45), vec2(4.2 * ratio, 0.22), new Color(1, 0.35, 0.28, 0.9));
+    drawRect(vec2(x, y - 1.6), vec2(4.2, 0.2), new Color(0.2, 0.04, 0.04, 0.85));
+    drawRect(vec2(x - 2.1 + 2.1 * ratio, y - 1.6), vec2(4.2 * ratio, 0.2), new Color(1, 0.35, 0.28, 0.9));
+    drawText(`${Math.max(0, Math.ceil(state.enemy.hull))}/${state.enemy.maxHull}`, vec2(x, y - 1.9), 0.18, new Color(1, 0.76, 0.72));
+  } else {
+    drawText("scanner idle", vec2(x, y - 0.2), 0.22, new Color(0.52, 0.68, 0.72, 0.7));
   }
 }
 
 function gameRender() {
   mainContext.imageSmoothingEnabled = false;
   drawRect(vec2(12, 7.5), vec2(40, 25), new Color(0.02, 0.03, 0.055));
+  drawStarfield();
   drawShip();
+  if (state.shieldHitFlash > 0) {
+    const alpha = clamp(state.shieldHitFlash * 1.8, 0, 0.75);
+    drawRect(vec2(12, 7.5), vec2(25, 16), new Color(0.25, 0.78, 1, alpha * 0.12));
+    drawLine(vec2(0, 0), vec2(GRID_W, 0), 0.18, new Color(0.34, 0.9, 1, alpha));
+    drawLine(vec2(GRID_W, 0), vec2(GRID_W, GRID_H), 0.18, new Color(0.34, 0.9, 1, alpha));
+    drawLine(vec2(GRID_W, GRID_H), vec2(0, GRID_H), 0.18, new Color(0.34, 0.9, 1, alpha));
+    drawLine(vec2(0, GRID_H), vec2(0, 0), 0.18, new Color(0.34, 0.9, 1, alpha));
+  }
+  if (state.hullHitFlash > 0) {
+    const alpha = clamp(state.hullHitFlash * 1.7, 0, 0.7);
+    drawRect(vec2(12, 7.5), vec2(25, 16), new Color(1, 0.16, 0.08, alpha * 0.16));
+  }
+  if (state.weaponFlash > 0) {
+    const alpha = clamp(state.weaponFlash * 2.5, 0, 0.9);
+    const weaponSystem = systems.find((system) => system.key === "weapons");
+    const from = weaponSystem ? renderCellCenter(weaponSystem.x, weaponSystem.y) : renderCellCenter(7, 5);
+    const to = vec2(ENEMY_VIEW_X, ENEMY_VIEW_Y);
+    drawLine(from, to, 0.055, new Color(0.55, 0.92, 1, alpha));
+    drawLine(from.add(vec2(0.1, -0.06)), to.add(vec2(-0.08, 0.04)), 0.025, new Color(1, 0.78, 0.42, alpha));
+  }
   drawCrew();
+  drawFloaters();
   drawEnemyView();
 
   if (state.task) {
     const ratio = 1 - state.task.timer / state.task.duration;
-    const p = state.player.add(vec2(0, -0.95));
+    const p = renderPos(state.player).add(vec2(0, 0.95));
+    drawAtlasFrame("actionProgress", actionProgressFrame(ratio), p.add(vec2(0, -0.04)), vec2(1.04, 1.04), new Color(1, 1, 1, 0.92));
     drawText(state.task.label, p.add(vec2(0, 0.25)), 0.25, new Color(0.95, 0.98, 1));
     drawRect(p, vec2(1.2, 0.12), new Color(0.04, 0.05, 0.08, 0.8));
     drawRect(p.add(vec2(-0.6 + 0.6 * ratio, 0)), vec2(1.2 * ratio, 0.12), new Color(0.41, 0.91, 0.77));
@@ -639,4 +4480,4 @@ function gameRenderPost() {
   }
 }
 
-engineInit(gameInit, gameUpdate, gameUpdatePost, gameRender, gameRenderPost, ASSETS, document.querySelector("#app"));
+engineInit(gameInit, gameUpdate, gameUpdatePost, gameRender, gameRenderPost, ASSET_SOURCES, document.querySelector("#app"));
