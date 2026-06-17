@@ -2,6 +2,25 @@
 
 Diese Datei ist die zentrale Aenderungshistorie fuer Build-Versionen. Neue Eintraege kommen oben dazu.
 
+## Unreleased / naechste Version `0.1031`
+
+Aktueller Arbeitsstand nach `0.1030`, noch nicht als Build-Version gesetzt:
+
+- Galaxy-/Story-/Reward-/Boss-SFX unter `assets/audio/sfx/` erzeugt.
+- Zentrale `SFX_PATHS` um Galaxy-Map, Node, Jump, Story, Warning, Reward, Boss, Faction, Anomaly, Shop und Distress Sounds erweitert.
+- Galaxy Map Open/Close, Node Hover/Select, Jump Start/Arrive, Enemy Warning, Reward-Popup, Sector-Cleared und Heavy/Boss-Warning Hooks angebunden.
+- Sounds fuer Shop, Anomaly und Faction Checkpoint vorbereitet; passende Gameplay-Systeme existieren aktuell noch nicht.
+- Smoke-Test um Existenz- und Importpruefung der neuen Galaxy-/Story-SFX erweitert.
+- Godot-Build-Version auf `0.1031`.
+- Erster Galaxy-Map-Gameplay-Loop eingebaut: `Start Run` im ESC-Menue startet Story -> Warnung -> Intro-Fight.
+- Intro-Sieg schaltet die Galaxy Map frei und legt Kampfloot weiterhin in den Tech Storage Crates ab.
+- Galaxy Map zeigt aktuelle Position, erledigte Knoten, verfuegbare Knoten und Boss-Ziel.
+- Level 1 bietet `3` Optionen, Level 2 bietet `5` Optionen, danach wird `Sector Exit/Boss` erreichbar.
+- Erste datengetriebene Knotentypen eingebaut: Small Enemy, Heavy Enemy, Distress Signal, Wreck, Shop, Faction Checkpoint, Anomaly, Upgrade Cache und Sector Exit/Boss.
+- Einfache Event-Popups fuer Nicht-Kampf-Knoten mit direkten Rewards, Hazards oder Abschlussaktionen hinzugefuegt.
+- Boss-Sieg zeigt `Sector Cleared` und beendet den ersten Prototyp-Sektor.
+- Smoke-Test um ESC-Buttons, Story, Warnung, Intro-Fight, Reward, Galaxy Map, Level-Optionen, Boss und Sector-Cleared erweitert.
+
 ## `0.1030` - Reward Popups
 
 Commit: noch nicht erstellt

@@ -2,7 +2,7 @@ extends Node2D
 
 const BreachRepairRigScript := preload("res://scripts/ui/breach_repair_rig.gd")
 const PopupWindowManagerScript := preload("res://scripts/ui/popup_window_manager.gd")
-const BUILD_VERSION := "0.1030"
+const BUILD_VERSION := "0.1031"
 const TILE_SIZE := 100
 const GRID_W := 24
 const GRID_H := 15
@@ -49,6 +49,9 @@ const POPUP_CRAFTING_TABLE := "crafting_table"
 const POPUP_STORAGE_CRATE := "storage_crate"
 const POPUP_INVENTORY := "inventory"
 const POPUP_PAUSE := "pause"
+const POPUP_GALAXY_STORY := "galaxy_story"
+const POPUP_GALAXY_EVENT := "galaxy_event"
+const POPUP_GALAXY_MAP := "galaxy_map"
 const BREACH_SEVERITIES := ["crack", "hole", "rupture"]
 const BREACH_POPUP_SIZE := Vector2(520, 244)
 const HULL_BREACH_ALERT_DURATION := 2.6
@@ -56,6 +59,13 @@ const HEAVY_BREACH_WARNING_DURATION := 1.15
 const FLOATING_EVENT_DURATION := 1.8
 const TOAST_DURATION := 2.0
 const REWARD_POPUP_DURATION := 3.0
+const GALAXY_STORY_TEXT := "The Padisah is dead.\n\nThe Alliance is breaking apart while the Regent tries to hold the surviving systems together. Pirate crews are raiding the outer lanes, and The Alternative is turning forgotten stations into free territory.\n\nYour crew holds an Alliance Warrant: broad autonomy to salvage, trade, negotiate, fight, and decide its own methods as long as the jump lanes stay open.\n\nYour ship is small, underpowered, and officially expendable. But the lanes are failing, and someone has to keep them open.\n\nA hostile contact is closing in.\nKeep the reactor alive. Survive the first fight. Choose where the crew jumps next."
+const GALAXY_WARNING_TEXT := "WARNING: Unidentified raider on intercept vector.\nCombat imminent."
+const GALAXY_LEVEL_1_NODE_COUNT := 3
+const GALAXY_LEVEL_2_NODE_COUNT := 5
+const GALAXY_MAP_COLUMNS := 4
+const GALAXY_MAP_UI_COLUMNS := 4
+const GALAXY_MAP_FACTION_COLUMNS := 4
 const SYSTEM_FLASH_DURATION := 0.65
 const CREW_INJURY_SOUND_THRESHOLDS := [75.0, 50.0, 25.0]
 const MULTIPLAYER_DEFAULT_URL := "ws://localhost:8080/ws"
@@ -160,6 +170,16 @@ var game_phase := "standby"
 var game_paused := false
 var enemy_active := false
 var enemy_variant := "standard"
+var galaxy_node_type_defs: Dictionary = {}
+var galaxy_nodes_by_level: Dictionary = {}
+var galaxy_completed_nodes: Array = []
+var galaxy_current_level := 0
+var galaxy_selected_node_id := ""
+var galaxy_current_encounter := ""
+var galaxy_run_active := false
+var galaxy_story_seen := false
+var galaxy_map_unlocked := false
+var galaxy_sector_cleared := false
 var heavy_breach_warning_timer := 0.0
 var heavy_breach_warning_duration := 0.0
 var heavy_breach_warning_sys_key := ""
@@ -218,6 +238,8 @@ var pause_panel: PanelContainer
 var pause_title_label: Label
 var pause_resume_button: Button
 var pause_menu_button: Button
+var start_run_button: Button
+var galaxy_map_button: Button
 var phase_label: Label
 var reward_label: Label
 var breach_test_button: Button
@@ -235,6 +257,21 @@ var weld_button: Button
 var close_breach_panel_button: Button
 var node_a_button: Button
 var node_b_button: Button
+var galaxy_story_panel: PanelContainer
+var galaxy_story_title_label: Label
+var galaxy_story_body_label: Label
+var galaxy_story_continue_button: Button
+var galaxy_story_kind := ""
+var galaxy_event_panel: PanelContainer
+var galaxy_event_title_label: Label
+var galaxy_event_body_label: Label
+var galaxy_event_buttons_box: VBoxContainer
+var galaxy_map_panel: PanelContainer
+var galaxy_map_title_label: Label
+var galaxy_map_status_label: Label
+var galaxy_map_background_rect: TextureRect
+var galaxy_map_nodes_box: VBoxContainer
+var galaxy_map_close_button: Button
 var music_volume_label: Label
 var music_volume_slider: HSlider
 var music_mute_button: Button
@@ -354,6 +391,10 @@ var workshop_machine_texture: Texture2D
 var resource_crafting_icon_texture: Texture2D
 var inventory_items_texture: Texture2D
 var inventory_ui_texture: Texture2D
+var galaxy_map_nodes_texture: Texture2D
+var galaxy_map_factions_texture: Texture2D
+var galaxy_map_ui_texture: Texture2D
+var galaxy_map_background_texture: Texture2D
 
 const SOUND_RATE := 22050
 const MUSIC_PATHS := {
@@ -393,7 +434,23 @@ const SFX_PATHS := {
 	"scrap_processor_done": "res://assets/audio/sfx/scrap_processor_done.wav",
 	"crafting_open": "res://assets/audio/sfx/crafting_open.wav",
 	"crafting_success": "res://assets/audio/sfx/crafting_success.wav",
-	"upgrade_installed": "res://assets/audio/sfx/upgrade_installed.wav"
+	"upgrade_installed": "res://assets/audio/sfx/upgrade_installed.wav",
+	"galaxy_map_open": "res://assets/audio/sfx/galaxy_map_open.wav",
+	"galaxy_map_close": "res://assets/audio/sfx/galaxy_map_close.wav",
+	"galaxy_node_hover": "res://assets/audio/sfx/galaxy_node_hover.wav",
+	"galaxy_node_select": "res://assets/audio/sfx/galaxy_node_select.wav",
+	"galaxy_jump_start": "res://assets/audio/sfx/galaxy_jump_start.wav",
+	"galaxy_jump_arrive": "res://assets/audio/sfx/galaxy_jump_arrive.wav",
+	"story_popup_open": "res://assets/audio/sfx/story_popup_open.wav",
+	"warning_incoming_enemy": "res://assets/audio/sfx/warning_incoming_enemy.wav",
+	"reward_popup": "res://assets/audio/sfx/reward_popup.wav",
+	"sector_cleared": "res://assets/audio/sfx/sector_cleared.wav",
+	"boss_node_reveal": "res://assets/audio/sfx/boss_node_reveal.wav",
+	"boss_warning": "res://assets/audio/sfx/boss_warning.wav",
+	"faction_checkpoint": "res://assets/audio/sfx/faction_checkpoint.wav",
+	"anomaly_pulse": "res://assets/audio/sfx/anomaly_pulse.wav",
+	"shop_open": "res://assets/audio/sfx/shop_open.wav",
+	"distress_signal": "res://assets/audio/sfx/distress_signal.wav"
 }
 const LOOPING_SFX_KEYS := {
 	"scrap_processor_loop": true
@@ -409,6 +466,7 @@ func _ready() -> void:
 	load_graphics()
 	setup_item_definitions()
 	setup_storage_crates()
+	setup_galaxy_map_data()
 	build_rooms()
 	build_map()
 	setup_room_states()
@@ -494,6 +552,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			if close_pilot_power_menu():
 				get_viewport().set_input_as_handled()
 				return
+			if close_galaxy_story_popup():
+				get_viewport().set_input_as_handled()
+				return
+			if close_galaxy_event_popup():
+				get_viewport().set_input_as_handled()
+				return
+			if close_galaxy_map_menu():
+				get_viewport().set_input_as_handled()
+				return
 			toggle_pause()
 			get_viewport().set_input_as_handled()
 			return
@@ -546,6 +613,10 @@ func load_graphics() -> void:
 	resource_crafting_icon_texture = load_png_texture("res://assets/graphics/resource_crafting_icons_32.png")
 	inventory_items_texture = load_png_texture("res://assets/graphics/inventory_items_32.png")
 	inventory_ui_texture = load_png_texture("res://assets/graphics/inventory_ui_32.png")
+	galaxy_map_nodes_texture = load_png_texture("res://assets/graphics/galaxy_map_nodes_32.png")
+	galaxy_map_factions_texture = load_png_texture("res://assets/graphics/galaxy_map_factions_32.png")
+	galaxy_map_ui_texture = load_png_texture("res://assets/graphics/galaxy_map_ui_32.png")
+	galaxy_map_background_texture = load_png_texture("res://assets/graphics/galaxy_map_background.png")
 
 
 func load_png_texture(path: String) -> Texture2D:
@@ -746,6 +817,162 @@ func setup_storage_crates() -> void:
 	storage_crates.clear()
 	for _i in range(STORAGE_CRATE_COUNT):
 		storage_crates.append(storage_crate_create_empty())
+
+
+func setup_galaxy_map_data() -> void:
+	galaxy_node_type_defs = {
+		"small_enemy": {
+			"label": "Small Enemy",
+			"risk": "Low",
+			"reward": "Scrap",
+			"icon_frame": 0,
+			"sfx": "warning_incoming_enemy",
+			"description": "A light pirate scout blocks the lane. Lower risk, reliable Scrap salvage."
+		},
+		"heavy_enemy": {
+			"label": "Heavy Enemy",
+			"risk": "High",
+			"reward": "More Scrap",
+			"icon_frame": 1,
+			"sfx": "boss_warning",
+			"description": "A heavier raider with stronger weapons. Higher danger, better salvage."
+		},
+		"distress_signal": {
+			"label": "Distress Signal",
+			"risk": "Medium",
+			"reward": "Scrap or Trouble",
+			"icon_frame": 2,
+			"sfx": "distress_signal",
+			"description": "A damaged ship broadcasts a looping distress call. Help may pay off, but it could be a trap."
+		},
+		"wreck": {
+			"label": "Wreck",
+			"risk": "Medium",
+			"reward": "Scrap",
+			"icon_frame": 3,
+			"sfx": "galaxy_node_select",
+			"description": "A derelict hull drifts near the lane. Salvage is likely; hull damage is possible."
+		},
+		"shop": {
+			"label": "Shop",
+			"risk": "Safe",
+			"reward": "Supplies",
+			"icon_frame": 4,
+			"sfx": "shop_open",
+			"description": "A small trade buoy offers basic repairs and spare material."
+		},
+		"faction_checkpoint": {
+			"label": "Faction Checkpoint",
+			"risk": "Medium",
+			"reward": "Faction Aid",
+			"icon_frame": 5,
+			"sfx": "faction_checkpoint",
+			"description": "A patrol demands papers. Your Alliance Warrant may turn suspicion into help."
+		},
+		"anomaly": {
+			"label": "Anomaly",
+			"risk": "High",
+			"reward": "Metal",
+			"icon_frame": 6,
+			"sfx": "anomaly_pulse",
+			"description": "Sensor noise and static arcs hide useful material and system hazards."
+		},
+		"upgrade_cache": {
+			"label": "Upgrade Cache",
+			"risk": "Medium",
+			"reward": "Metal",
+			"icon_frame": 7,
+			"sfx": "galaxy_node_select",
+			"description": "An old service cache contains refined parts for workshop research."
+		},
+		"sector_exit": {
+			"label": "Sector Exit / Boss",
+			"risk": "Boss",
+			"reward": "Sector Clear",
+			"icon_frame": 8,
+			"sfx": "boss_node_reveal",
+			"description": "A pirate blockade guards the only stable exit vector."
+		}
+	}
+	reset_galaxy_run_state()
+
+
+func reset_galaxy_run_state() -> void:
+	galaxy_nodes_by_level = {
+		1: [
+			make_galaxy_node("l1_small_enemy", "small_enemy", 1),
+			make_galaxy_node("l1_distress", "distress_signal", 1),
+			make_galaxy_node("l1_wreck", "wreck", 1)
+		],
+		2: [
+			make_galaxy_node("l2_heavy_enemy", "heavy_enemy", 2),
+			make_galaxy_node("l2_anomaly", "anomaly", 2),
+			make_galaxy_node("l2_upgrade_cache", "upgrade_cache", 2),
+			make_galaxy_node("l2_checkpoint", "faction_checkpoint", 2),
+			make_galaxy_node("l2_shop", "shop", 2)
+		],
+		3: [
+			make_galaxy_node("sector_exit", "sector_exit", 3)
+		]
+	}
+	galaxy_completed_nodes.clear()
+	galaxy_current_level = 0
+	galaxy_selected_node_id = ""
+	galaxy_current_encounter = ""
+	galaxy_run_active = false
+	galaxy_story_seen = false
+	galaxy_map_unlocked = false
+	galaxy_sector_cleared = false
+
+
+func make_galaxy_node(node_id: String, node_type: String, level: int) -> Dictionary:
+	var definition: Dictionary = galaxy_node_type_defs.get(node_type, {})
+	return {
+		"id": node_id,
+		"type": node_type,
+		"level": level,
+		"label": String(definition.get("label", node_type.capitalize())),
+		"risk": String(definition.get("risk", "Unknown")),
+		"reward": String(definition.get("reward", "Unknown")),
+		"description": String(definition.get("description", "")),
+		"icon_frame": int(definition.get("icon_frame", 0)),
+		"done": false
+	}
+
+
+func get_galaxy_node_by_id(node_id: String) -> Dictionary:
+	for level in galaxy_nodes_by_level.keys():
+		for node in galaxy_nodes_by_level[level]:
+			if String(node.get("id", "")) == node_id:
+				return node
+	return {}
+
+
+func set_galaxy_node_done(node_id: String) -> void:
+	if node_id == "":
+		return
+	for level in galaxy_nodes_by_level.keys():
+		var nodes: Array = galaxy_nodes_by_level[level]
+		for i in range(nodes.size()):
+			if String(nodes[i].get("id", "")) == node_id:
+				nodes[i]["done"] = true
+				galaxy_nodes_by_level[level] = nodes
+				if not galaxy_completed_nodes.has(node_id):
+					galaxy_completed_nodes.append(node_id)
+				return
+
+
+func get_galaxy_available_nodes() -> Array:
+	if not galaxy_map_unlocked and galaxy_current_level == 0:
+		return []
+	if galaxy_sector_cleared:
+		return []
+	var level := galaxy_current_level
+	if level < 1:
+		level = 1
+	if not galaxy_nodes_by_level.has(level):
+		return []
+	return galaxy_nodes_by_level[level]
 
 
 func ensure_storage_crates() -> void:
@@ -2038,6 +2265,9 @@ func set_game_mode(mode: String) -> void:
 	close_pilot_power_menu()
 	close_scrap_processor_menu()
 	close_crafting_table_menu()
+	hide_galaxy_story_popup()
+	hide_galaxy_event_popup()
+	hide_galaxy_map_menu()
 	apply_selected_character_to_local_crew()
 	game_mode = mode
 	if start_overlay:
@@ -2911,12 +3141,14 @@ func build_hud() -> void:
 	node_a_button.text = "Jump: salvage field"
 	node_a_button.visible = false
 	node_a_button.pressed.connect(select_jump_node.bind("salvage field"))
+	node_a_button.mouse_entered.connect(func() -> void: play_sound("galaxy_node_hover"))
 	root.add_child(node_a_button)
 
 	node_b_button = Button.new()
 	node_b_button.text = "Jump: distress signal"
 	node_b_button.visible = false
 	node_b_button.pressed.connect(select_jump_node.bind("distress signal"))
+	node_b_button.mouse_entered.connect(func() -> void: play_sound("galaxy_node_hover"))
 	root.add_child(node_b_button)
 
 	build_breach_popup()
@@ -2926,6 +3158,9 @@ func build_hud() -> void:
 	build_storage_crate_menu()
 	build_inventory_menu()
 	build_inventory_drag_preview()
+	build_galaxy_story_popup()
+	build_galaxy_event_popup()
+	build_galaxy_map_menu()
 	build_pause_overlay()
 	build_start_overlay()
 	connect_button_sounds(hud_layer)
@@ -3932,6 +4167,31 @@ func build_pause_overlay() -> void:
 	pause_menu_button.icon = make_atlas_icon(hud_widget_texture, 2, 16)
 	pause_menu_button.pressed.connect(return_to_mode_menu)
 	title_row.add_child(pause_menu_button)
+
+	var run_actions_title := Label.new()
+	run_actions_title.text = "Run"
+	run_actions_title.add_theme_font_size_override("font_size", 18)
+	run_actions_title.add_theme_color_override("font_color", Color8(255, 205, 128))
+	root.add_child(run_actions_title)
+
+	var run_actions_row := HBoxContainer.new()
+	run_actions_row.add_theme_constant_override("separation", 8)
+	root.add_child(run_actions_row)
+
+	start_run_button = Button.new()
+	start_run_button.text = "Start Run"
+	start_run_button.custom_minimum_size = Vector2(160, 30)
+	start_run_button.icon = make_atlas_icon(event_feedback_texture, EVENT_ICON_CHECK, 16)
+	start_run_button.pressed.connect(start_galaxy_run_from_pause)
+	run_actions_row.add_child(start_run_button)
+
+	galaxy_map_button = Button.new()
+	galaxy_map_button.text = "Galaxy Map"
+	galaxy_map_button.custom_minimum_size = Vector2(160, 30)
+	galaxy_map_button.icon = make_atlas_icon(galaxy_map_nodes_texture, 0, GALAXY_MAP_COLUMNS)
+	galaxy_map_button.pressed.connect(open_galaxy_map_from_pause)
+	galaxy_map_button.mouse_entered.connect(func() -> void: play_sound("galaxy_node_hover"))
+	run_actions_row.add_child(galaxy_map_button)
 
 	build_audio_settings_controls(root)
 
@@ -5279,11 +5539,13 @@ func win_combat() -> void:
 	var reward_scrap := get_combat_reward_scrap(defeated_variant)
 	var stored_all := storage_crates_add_item("scrap", reward_scrap)
 	show_reward_popup("Enemy defeated", [{"item_id": "scrap", "amount": reward_scrap}])
+	play_sound("sector_cleared")
 	show_toast("Jump ready", Color8(126, 244, 148), EVENT_ICON_CHECK, 2.4)
 	if stored_all:
 		add_log("Enemy disabled. Reward stored in Tech crates: " + str(reward_scrap) + " scrap.")
 	else:
 		add_log("Enemy disabled. Tech crates are full; some salvage could not be stored.")
+	complete_galaxy_combat(defeated_variant, reward_scrap)
 
 
 func start_enemy_encounter() -> void:
@@ -5327,8 +5589,11 @@ func start_enemy_encounter_with_variant(variant: String) -> void:
 	heavy_breach_warning_sys_key = ""
 	if enemy_variant == "heavy":
 		enemy_hull_max = 130.0
+		play_sound("boss_node_reveal")
+		play_sound("boss_warning")
 	else:
 		enemy_hull_max = 80.0
+		play_sound("warning_incoming_enemy")
 	enemy_hull = enemy_hull_max
 	enemy_fire_timer = 3.6 if enemy_variant == "heavy" else 4.5
 	weapon_charge = min(100.0, max(weapon_charge, 35.0))
@@ -5338,7 +5603,7 @@ func start_enemy_encounter_with_variant(variant: String) -> void:
 
 
 func finish_run(node_name: String) -> void:
-	play_sound("jump_execute")
+	play_sound("galaxy_jump_arrive")
 	game_phase = "finished"
 	enemy_active = false
 	enemy_variant = "standard"
@@ -5349,8 +5614,421 @@ func finish_run(node_name: String) -> void:
 
 
 func select_jump_node(node_name: String) -> void:
-	play_sound("jump_select")
+	play_sound("galaxy_node_select")
+	if node_name.to_lower().contains("distress"):
+		play_sound("distress_signal")
+	play_sound("galaxy_jump_start")
 	finish_run(node_name)
+
+
+func start_galaxy_run_from_pause() -> void:
+	if game_mode == GAME_MODE_MENU:
+		select_singleplayer_mode()
+	set_game_paused(false)
+	start_galaxy_run()
+
+
+func open_galaxy_map_from_pause() -> void:
+	if game_mode == GAME_MODE_MENU:
+		select_singleplayer_mode()
+	set_game_paused(false)
+	open_galaxy_map_menu()
+
+
+func start_galaxy_run() -> void:
+	if game_phase == "combat" and enemy_active:
+		show_toast("Finish the current combat first", Color8(255, 170, 98), EVENT_ICON_WARNING)
+		return
+	reset_galaxy_run_state()
+	galaxy_run_active = true
+	game_phase = "standby"
+	enemy_active = false
+	enemy_variant = "standard"
+	close_galaxy_map_menu()
+	close_galaxy_event_popup()
+	open_galaxy_story_popup("story", "Alliance Warrant", GALAXY_STORY_TEXT, "Continue")
+	add_log("Galaxy run started.")
+
+
+func open_galaxy_story_popup(kind: String, title: String, body: String, button_text: String = "Continue") -> void:
+	if galaxy_story_panel == null:
+		return
+	galaxy_story_kind = kind
+	galaxy_story_title_label.text = title
+	galaxy_story_body_label.text = body
+	galaxy_story_continue_button.text = button_text
+	galaxy_story_panel.visible = true
+	play_sound("story_popup_open")
+	update_galaxy_story_popup_layout()
+	queue_redraw()
+
+
+func close_galaxy_story_popup() -> bool:
+	if galaxy_story_panel == null or not galaxy_story_panel.visible:
+		return false
+	var closed_kind := galaxy_story_kind
+	galaxy_story_panel.visible = false
+	galaxy_story_kind = ""
+	if closed_kind == "story":
+		galaxy_story_seen = true
+		open_galaxy_story_popup("warning", "Incoming Contact", GALAXY_WARNING_TEXT, "Begin Combat")
+	elif closed_kind == "warning":
+		start_galaxy_intro_combat()
+	return true
+
+
+func hide_galaxy_story_popup() -> bool:
+	if galaxy_story_panel == null or not galaxy_story_panel.visible:
+		return false
+	galaxy_story_panel.visible = false
+	galaxy_story_kind = ""
+	return true
+
+
+func start_galaxy_intro_combat() -> void:
+	galaxy_current_encounter = "intro"
+	galaxy_selected_node_id = ""
+	play_sound("warning_incoming_enemy")
+	start_enemy_encounter_with_variant("standard")
+
+
+func open_galaxy_event_popup(title: String, body: String, actions: Array = []) -> void:
+	if galaxy_event_panel == null:
+		return
+	clear_galaxy_event_buttons()
+	galaxy_event_title_label.text = title
+	galaxy_event_body_label.text = body
+	if actions.is_empty():
+		actions = [{"label": "Close", "action": "close"}]
+	for action in actions:
+		var button := Button.new()
+		button.text = String(action.get("label", "Continue"))
+		button.custom_minimum_size = Vector2(220, 30)
+		button.pressed.connect(handle_galaxy_event_action.bind(String(action.get("action", "close")), action))
+		galaxy_event_buttons_box.add_child(button)
+	galaxy_event_panel.visible = true
+	update_galaxy_event_popup_layout()
+	queue_redraw()
+
+
+func clear_galaxy_event_buttons() -> void:
+	if galaxy_event_buttons_box == null:
+		return
+	for child in galaxy_event_buttons_box.get_children():
+		galaxy_event_buttons_box.remove_child(child)
+		child.queue_free()
+
+
+func close_galaxy_event_popup() -> bool:
+	if galaxy_event_panel == null or not galaxy_event_panel.visible:
+		return false
+	galaxy_event_panel.visible = false
+	return true
+
+
+func hide_galaxy_event_popup() -> bool:
+	if galaxy_event_panel == null or not galaxy_event_panel.visible:
+		return false
+	galaxy_event_panel.visible = false
+	return true
+
+
+func open_galaxy_map_menu() -> bool:
+	if galaxy_map_panel == null:
+		return false
+	update_galaxy_map_menu_ui()
+	galaxy_map_panel.visible = true
+	play_sound("galaxy_map_open")
+	update_galaxy_map_menu_layout()
+	queue_redraw()
+	return true
+
+
+func close_galaxy_map_menu() -> bool:
+	if galaxy_map_panel == null or not galaxy_map_panel.visible:
+		return false
+	galaxy_map_panel.visible = false
+	play_sound("galaxy_map_close")
+	queue_redraw()
+	return true
+
+
+func hide_galaxy_map_menu() -> bool:
+	if galaxy_map_panel == null or not galaxy_map_panel.visible:
+		return false
+	galaxy_map_panel.visible = false
+	queue_redraw()
+	return true
+
+
+func galaxy_map_menu_is_open() -> bool:
+	return galaxy_map_panel != null and galaxy_map_panel.visible
+
+
+func update_galaxy_map_menu_ui() -> void:
+	if galaxy_map_panel == null:
+		return
+	clear_galaxy_map_node_buttons()
+	var completed_names := PackedStringArray()
+	for completed_id in galaxy_completed_nodes:
+		completed_names.append(String(completed_id))
+	var completed_text := "Completed: " + (", ".join(completed_names) if not completed_names.is_empty() else "none")
+	var level_text := "Current position: Intro lane"
+	if galaxy_current_level == 1:
+		level_text = "Current position: Level 1 approach"
+	elif galaxy_current_level == 2:
+		level_text = "Current position: Level 2 approach"
+	elif galaxy_current_level >= 3:
+		level_text = "Current position: Sector exit vector"
+	if galaxy_sector_cleared:
+		level_text = "Current position: Sector cleared"
+	galaxy_map_status_label.text = level_text + "\n" + completed_text + "\nBoss objective: Pirate Blockade"
+
+	if not galaxy_run_active and not galaxy_map_unlocked and not galaxy_sector_cleared:
+		add_galaxy_map_info_row("No active run. Use Start Run first.")
+		return
+	if not galaxy_map_unlocked:
+		add_galaxy_map_info_row("Galaxy Map locked until the intro fight is won.")
+		return
+	if galaxy_sector_cleared:
+		add_galaxy_map_info_row("Sector cleared. Prototype run complete.")
+		return
+
+	var available_nodes := get_galaxy_available_nodes()
+	if available_nodes.is_empty():
+		add_galaxy_map_info_row("No available nodes.")
+		return
+	for node in available_nodes:
+		add_galaxy_map_node_button(node)
+
+
+func clear_galaxy_map_node_buttons() -> void:
+	if galaxy_map_nodes_box == null:
+		return
+	for child in galaxy_map_nodes_box.get_children():
+		galaxy_map_nodes_box.remove_child(child)
+		child.queue_free()
+
+
+func add_galaxy_map_info_row(text: String) -> void:
+	var label := Label.new()
+	label.text = text
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_font_size_override("font_size", 17)
+	label.add_theme_color_override("font_color", Color8(224, 232, 238))
+	galaxy_map_nodes_box.add_child(label)
+
+
+func add_galaxy_map_node_button(node: Dictionary) -> void:
+	var button := Button.new()
+	var status := "DONE" if bool(node.get("done", false)) else "AVAILABLE"
+	button.text = "%s  |  Risk: %s  |  Reward: %s  |  %s" % [
+		String(node.get("label", "Node")),
+		String(node.get("risk", "Unknown")),
+		String(node.get("reward", "Unknown")),
+		status
+	]
+	button.tooltip_text = String(node.get("description", ""))
+	button.clip_text = true
+	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	button.custom_minimum_size = Vector2(720, 46)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.icon = make_atlas_icon(galaxy_map_nodes_texture, int(node.get("icon_frame", 0)), GALAXY_MAP_COLUMNS)
+	button.disabled = bool(node.get("done", false))
+	button.mouse_entered.connect(func() -> void: play_sound("galaxy_node_hover"))
+	button.pressed.connect(select_galaxy_node.bind(String(node.get("id", ""))))
+	galaxy_map_nodes_box.add_child(button)
+
+
+func select_galaxy_node(node_id: String) -> void:
+	var node := get_galaxy_node_by_id(node_id)
+	if node.is_empty() or bool(node.get("done", false)):
+		return
+	galaxy_selected_node_id = node_id
+	close_galaxy_map_menu()
+	play_sound("galaxy_node_select")
+	var node_type := String(node.get("type", ""))
+	var type_def: Dictionary = galaxy_node_type_defs.get(node_type, {})
+	var sound_key := String(type_def.get("sfx", "galaxy_node_select"))
+	if sound_key != "":
+		play_sound(sound_key)
+	if node_type == "small_enemy":
+		start_galaxy_node_combat(node_id, "standard")
+	elif node_type == "heavy_enemy":
+		start_galaxy_node_combat(node_id, "heavy")
+	elif node_type == "sector_exit":
+		start_galaxy_boss_combat(node_id)
+	else:
+		open_galaxy_event_for_node(node)
+
+
+func start_galaxy_node_combat(node_id: String, variant: String) -> void:
+	galaxy_selected_node_id = node_id
+	galaxy_current_encounter = "node"
+	play_sound("galaxy_jump_start")
+	start_enemy_encounter_with_variant(variant)
+
+
+func start_galaxy_boss_combat(node_id: String) -> void:
+	galaxy_selected_node_id = node_id
+	galaxy_current_encounter = "boss"
+	play_sound("boss_node_reveal")
+	play_sound("boss_warning")
+	start_enemy_encounter_with_variant("heavy")
+
+
+func open_galaxy_event_for_node(node: Dictionary) -> void:
+	var title := String(node.get("label", "Event"))
+	var body := String(node.get("description", "")) + "\n\nChoose how the crew handles this node."
+	var node_type := String(node.get("type", ""))
+	var action_label := "Resolve Event"
+	match node_type:
+		"distress_signal":
+			action_label = "Assist survivors"
+		"wreck":
+			action_label = "Salvage wreck"
+		"shop":
+			action_label = "Buy spare supplies"
+		"faction_checkpoint":
+			action_label = "Show Alliance Warrant"
+		"anomaly":
+			action_label = "Scan anomaly"
+		"upgrade_cache":
+			action_label = "Recover cache"
+	open_galaxy_event_popup(title, body, [
+		{"label": action_label, "action": "resolve_node", "node_id": String(node.get("id", ""))},
+		{"label": "Leave for now", "action": "open_map"}
+	])
+
+
+func handle_galaxy_event_action(action_name: String, action: Dictionary) -> void:
+	match action_name:
+		"resolve_node":
+			close_galaxy_event_popup()
+			resolve_galaxy_event_node(String(action.get("node_id", galaxy_selected_node_id)))
+		"open_map":
+			close_galaxy_event_popup()
+			open_galaxy_map_menu()
+		_:
+			close_galaxy_event_popup()
+
+
+func resolve_galaxy_event_node(node_id: String) -> void:
+	var node := get_galaxy_node_by_id(node_id)
+	if node.is_empty():
+		return
+	var node_type := String(node.get("type", ""))
+	var rewards := get_galaxy_event_rewards(node_type)
+	if not rewards.is_empty():
+		award_galaxy_rewards(String(node.get("label", "Event complete")), rewards)
+	apply_galaxy_event_side_effect(node_type)
+	complete_galaxy_node(node_id)
+	open_galaxy_map_menu()
+
+
+func get_galaxy_event_rewards(node_type: String) -> Array:
+	match node_type:
+		"distress_signal":
+			return [{"item_id": "scrap", "amount": 8}]
+		"wreck":
+			return [{"item_id": "scrap", "amount": 12}]
+		"shop":
+			return [{"item_id": "metal", "amount": 1}]
+		"faction_checkpoint":
+			return [{"item_id": "scrap", "amount": 6}]
+		"anomaly":
+			return [{"item_id": "metal", "amount": 2}]
+		"upgrade_cache":
+			return [{"item_id": "metal", "amount": 3}]
+	return []
+
+
+func award_galaxy_rewards(title: String, rewards: Array) -> void:
+	for reward in rewards:
+		var item_id := String(reward.get("item_id", ""))
+		var amount := int(reward.get("amount", 0))
+		if item_id != "" and amount > 0:
+			storage_crates_add_item(item_id, amount)
+	show_reward_popup(title, rewards)
+	add_log(title + ": " + format_reward_list(rewards) + " stored in Tech crates.")
+
+
+func format_reward_list(rewards: Array) -> String:
+	var parts := PackedStringArray()
+	for reward in rewards:
+		var item_id := String(reward.get("item_id", ""))
+		var amount := int(reward.get("amount", 0))
+		if item_id != "" and amount > 0:
+			var label := item_id.capitalize()
+			if item_definitions.has(item_id):
+				label = String(item_definitions[item_id].get("name", label))
+			parts.append("+" + str(amount) + " " + label)
+	return ", ".join(parts) if not parts.is_empty() else "no reward"
+
+
+func apply_galaxy_event_side_effect(node_type: String) -> void:
+	if node_type == "wreck":
+		if randf() < 0.45:
+			create_random_hull_breach()
+	elif node_type == "anomaly":
+		create_random_fire_hazard("anomaly")
+
+
+func create_random_fire_hazard(source: String = "") -> int:
+	var candidates := []
+	for room in rooms:
+		for cell in get_walkable_cells_in_room(String(room["name"])):
+			if cell_has_hazard(cell) or cell_has_system(cell):
+				continue
+			candidates.append({"cell": cell, "room": String(room["name"])})
+	if candidates.is_empty():
+		return -1
+	var picked: Dictionary = candidates[randi() % candidates.size()]
+	return create_hazard_at(picked["cell"], "fire", String(picked["room"]), "", source)
+
+
+func complete_galaxy_node(node_id: String) -> void:
+	var node := get_galaxy_node_by_id(node_id)
+	if node.is_empty():
+		return
+	set_galaxy_node_done(node_id)
+	var level := int(node.get("level", galaxy_current_level))
+	if level == 1:
+		galaxy_current_level = 2
+	elif level == 2:
+		galaxy_current_level = 3
+	elif level >= 3:
+		galaxy_sector_cleared = true
+	galaxy_selected_node_id = ""
+
+
+func complete_galaxy_combat(defeated_variant: String, reward_scrap: int) -> void:
+	if galaxy_current_encounter == "":
+		return
+	var encounter := galaxy_current_encounter
+	galaxy_current_encounter = ""
+	if encounter == "intro":
+		galaxy_map_unlocked = true
+		galaxy_current_level = 1
+		game_phase = "standby"
+		show_toast("Galaxy Map unlocked", Color8(130, 215, 255), EVENT_ICON_CHECK, 2.4)
+		add_log("Intro fight won. Galaxy Map unlocked.")
+		open_galaxy_map_menu()
+	elif encounter == "node":
+		complete_galaxy_node(galaxy_selected_node_id)
+		game_phase = "standby"
+		show_toast("Route advanced", Color8(130, 215, 255), EVENT_ICON_CHECK, 2.2)
+		add_log("Galaxy node combat won against " + defeated_variant + ".")
+		open_galaxy_map_menu()
+	elif encounter == "boss":
+		complete_galaxy_node(galaxy_selected_node_id)
+		galaxy_sector_cleared = true
+		galaxy_run_active = false
+		game_phase = "finished"
+		play_sound("sector_cleared")
+		show_reward_popup("Sector Cleared", [{"item_id": "scrap", "amount": max(10, reward_scrap)}])
+		open_galaxy_event_popup("Sector Cleared", "The pirate blockade breaks apart. The first prototype sector is clear.", [{"label": "Close", "action": "close"}])
+		add_log("Sector cleared.")
 
 
 func find_bulkhead_index(bulkhead_id: String) -> int:
@@ -5666,6 +6344,7 @@ func queue_heavy_enemy_breach_warning(sys_key: String) -> bool:
 	heavy_breach_warning_duration = HEAVY_BREACH_WARNING_DURATION
 	heavy_breach_warning_timer = HEAVY_BREACH_WARNING_DURATION
 	var sys: Dictionary = systems[sys_key]
+	play_sound("boss_warning")
 	show_world_event("BREACH WARNING", get_system_world_position(sys_key), Color8(255, 92, 74), EVENT_ICON_WARNING, 2.0)
 	show_toast("Breach warning: " + String(sys["label"]), Color8(255, 104, 82), EVENT_ICON_WARNING, 1.8)
 	start_ship_shake(0.18, 4.5)
@@ -6197,6 +6876,185 @@ func update_inventory_menu_layout() -> void:
 	apply_popup_layout(POPUP_INVENTORY, inventory_menu, panel_size, default_position)
 
 
+func build_galaxy_story_popup() -> void:
+	galaxy_story_panel = PanelContainer.new()
+	galaxy_story_panel.visible = false
+	galaxy_story_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	galaxy_story_panel.custom_minimum_size = Vector2(720, 430)
+	hud_layer.add_child(galaxy_story_panel)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 20)
+	margin.add_theme_constant_override("margin_top", 18)
+	margin.add_theme_constant_override("margin_right", 20)
+	margin.add_theme_constant_override("margin_bottom", 18)
+	galaxy_story_panel.add_child(margin)
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 12)
+	margin.add_child(root)
+
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 8)
+	root.add_child(title_row)
+
+	galaxy_story_title_label = Label.new()
+	galaxy_story_title_label.text = "Alliance Warrant"
+	galaxy_story_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	galaxy_story_title_label.add_theme_font_size_override("font_size", 24)
+	galaxy_story_title_label.add_theme_color_override("font_color", Color8(238, 244, 250))
+	title_row.add_child(galaxy_story_title_label)
+	configure_popup_drag_handle(POPUP_GALAXY_STORY, galaxy_story_panel, title_row)
+
+	galaxy_story_continue_button = Button.new()
+	galaxy_story_continue_button.text = "Continue"
+	galaxy_story_continue_button.custom_minimum_size = Vector2(130, 30)
+	galaxy_story_continue_button.pressed.connect(close_galaxy_story_popup)
+	title_row.add_child(galaxy_story_continue_button)
+
+	galaxy_story_body_label = Label.new()
+	galaxy_story_body_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	galaxy_story_body_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	galaxy_story_body_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	galaxy_story_body_label.add_theme_font_size_override("font_size", 17)
+	galaxy_story_body_label.add_theme_color_override("font_color", Color8(226, 233, 240))
+	root.add_child(galaxy_story_body_label)
+
+
+func build_galaxy_event_popup() -> void:
+	galaxy_event_panel = PanelContainer.new()
+	galaxy_event_panel.visible = false
+	galaxy_event_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	galaxy_event_panel.custom_minimum_size = Vector2(560, 280)
+	hud_layer.add_child(galaxy_event_panel)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 18)
+	margin.add_theme_constant_override("margin_top", 16)
+	margin.add_theme_constant_override("margin_right", 18)
+	margin.add_theme_constant_override("margin_bottom", 18)
+	galaxy_event_panel.add_child(margin)
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 10)
+	margin.add_child(root)
+
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 8)
+	root.add_child(title_row)
+
+	galaxy_event_title_label = Label.new()
+	galaxy_event_title_label.text = "Event"
+	galaxy_event_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	galaxy_event_title_label.add_theme_font_size_override("font_size", 22)
+	galaxy_event_title_label.add_theme_color_override("font_color", Color8(238, 244, 250))
+	title_row.add_child(galaxy_event_title_label)
+	configure_popup_drag_handle(POPUP_GALAXY_EVENT, galaxy_event_panel, title_row)
+
+	var close_button := Button.new()
+	close_button.text = "Close"
+	close_button.custom_minimum_size = Vector2(100, 30)
+	close_button.pressed.connect(close_galaxy_event_popup)
+	title_row.add_child(close_button)
+
+	galaxy_event_body_label = Label.new()
+	galaxy_event_body_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	galaxy_event_body_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	galaxy_event_body_label.add_theme_font_size_override("font_size", 16)
+	galaxy_event_body_label.add_theme_color_override("font_color", Color8(226, 233, 240))
+	root.add_child(galaxy_event_body_label)
+
+	galaxy_event_buttons_box = VBoxContainer.new()
+	galaxy_event_buttons_box.add_theme_constant_override("separation", 8)
+	root.add_child(galaxy_event_buttons_box)
+
+
+func build_galaxy_map_menu() -> void:
+	galaxy_map_panel = PanelContainer.new()
+	galaxy_map_panel.visible = false
+	galaxy_map_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	galaxy_map_panel.custom_minimum_size = Vector2(820, 540)
+	hud_layer.add_child(galaxy_map_panel)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 20)
+	margin.add_theme_constant_override("margin_top", 18)
+	margin.add_theme_constant_override("margin_right", 20)
+	margin.add_theme_constant_override("margin_bottom", 18)
+	galaxy_map_panel.add_child(margin)
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 10)
+	margin.add_child(root)
+
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 8)
+	root.add_child(title_row)
+
+	galaxy_map_title_label = Label.new()
+	galaxy_map_title_label.text = "Galaxy Map"
+	galaxy_map_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	galaxy_map_title_label.add_theme_font_size_override("font_size", 24)
+	galaxy_map_title_label.add_theme_color_override("font_color", Color8(238, 244, 250))
+	title_row.add_child(galaxy_map_title_label)
+	configure_popup_drag_handle(POPUP_GALAXY_MAP, galaxy_map_panel, title_row)
+
+	galaxy_map_close_button = Button.new()
+	galaxy_map_close_button.text = "Close"
+	galaxy_map_close_button.custom_minimum_size = Vector2(110, 30)
+	galaxy_map_close_button.pressed.connect(close_galaxy_map_menu)
+	title_row.add_child(galaxy_map_close_button)
+
+	galaxy_map_status_label = Label.new()
+	galaxy_map_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	galaxy_map_status_label.add_theme_font_size_override("font_size", 16)
+	galaxy_map_status_label.add_theme_color_override("font_color", Color8(204, 218, 232))
+	root.add_child(galaxy_map_status_label)
+
+	galaxy_map_background_rect = TextureRect.new()
+	galaxy_map_background_rect.texture = galaxy_map_background_texture
+	galaxy_map_background_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	galaxy_map_background_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	galaxy_map_background_rect.custom_minimum_size = Vector2(760, 96)
+	galaxy_map_background_rect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root.add_child(galaxy_map_background_rect)
+
+	galaxy_map_nodes_box = VBoxContainer.new()
+	galaxy_map_nodes_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	galaxy_map_nodes_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	galaxy_map_nodes_box.add_theme_constant_override("separation", 8)
+	root.add_child(galaxy_map_nodes_box)
+
+
+func update_galaxy_story_popup_layout() -> void:
+	if galaxy_story_panel == null:
+		return
+	var viewport_size := get_viewport_rect().size
+	var panel_size := Vector2(min(760.0, viewport_size.x - 48.0), min(500.0, viewport_size.y - 72.0))
+	apply_popup_layout(POPUP_GALAXY_STORY, galaxy_story_panel, panel_size, (viewport_size - panel_size) * 0.5)
+
+
+func update_galaxy_event_popup_layout() -> void:
+	if galaxy_event_panel == null:
+		return
+	var viewport_size := get_viewport_rect().size
+	var panel_size := Vector2(min(620.0, viewport_size.x - 48.0), min(340.0, viewport_size.y - 72.0))
+	apply_popup_layout(POPUP_GALAXY_EVENT, galaxy_event_panel, panel_size, (viewport_size - panel_size) * 0.5)
+
+
+func update_galaxy_map_menu_layout() -> void:
+	if galaxy_map_panel == null:
+		return
+	var viewport_size := get_viewport_rect().size
+	var view_rect := get_play_view_rect()
+	var panel_size := Vector2(min(860.0, viewport_size.x - 48.0), min(590.0, viewport_size.y - 72.0))
+	var default_position := Vector2(
+		view_rect.position.x + max(12.0, (view_rect.size.x - panel_size.x) * 0.5),
+		max(24.0, min(view_rect.position.y + 22.0, viewport_size.y - panel_size.y - 24.0))
+	)
+	apply_popup_layout(POPUP_GALAXY_MAP, galaxy_map_panel, panel_size, default_position)
+
+
 func update_hull_breach_alert_layout() -> void:
 	if not hull_breach_alert_label:
 		return
@@ -6208,7 +7066,7 @@ func update_hull_breach_alert_layout() -> void:
 
 func toggle_map_view() -> void:
 	map_view_active = not map_view_active
-	play_sound("map_open" if map_view_active else "map_close")
+	play_sound("galaxy_map_open" if map_view_active else "galaxy_map_close")
 	update_camera(0.0)
 	update_world_labels()
 	queue_redraw()
@@ -7353,6 +8211,7 @@ func format_reward_line(reward: Dictionary) -> String:
 
 
 func show_reward_popup(title: String, rewards: Array, duration: float = REWARD_POPUP_DURATION) -> void:
+	play_sound("story_popup_open" if rewards.is_empty() else "reward_popup")
 	var lines: Array[String] = []
 	for reward in rewards:
 		if reward is Dictionary:
@@ -7516,6 +8375,9 @@ func update_hud() -> void:
 	update_scrap_processor_menu_layout()
 	update_crafting_table_menu_layout()
 	update_inventory_menu_layout()
+	update_galaxy_story_popup_layout()
+	update_galaxy_event_popup_layout()
+	update_galaxy_map_menu_layout()
 	update_start_overlay_layout()
 	if hull_breach_alert_label:
 		hull_breach_alert_label.visible = hull_breach_alert_timer > 0.0
@@ -7563,7 +8425,7 @@ func update_hud() -> void:
 		ship_prompt_label.text = current_task["label"] + " " + str(clampi(pct, 0, 100)) + "%"
 	ship_prompt_label.visible = game_mode != GAME_MODE_MENU
 
-	if game_phase == "reward":
+	if game_phase == "reward" and not galaxy_run_active:
 		reward_label.text = "Enemy disabled. Choose one jump node. The prototype ends after the jump."
 		node_a_button.visible = true
 		node_b_button.visible = true
@@ -7584,6 +8446,10 @@ func update_hud() -> void:
 	spawn_enemy_button.disabled = not can_spawn_enemy
 	spawn_heavy_enemy_button.visible = can_spawn_enemy
 	spawn_heavy_enemy_button.disabled = not can_spawn_enemy
+	if start_run_button:
+		start_run_button.disabled = game_phase == "combat" and enemy_active
+	if galaxy_map_button:
+		galaxy_map_button.disabled = false
 
 	update_breach_panel()
 	update_pause_overlay_ui()
@@ -8605,7 +9471,11 @@ func run_smoke_checks() -> Dictionary:
 		"workshop_machines_64.png": workshop_machine_texture,
 		"resource_crafting_icons_32.png": resource_crafting_icon_texture,
 		"inventory_items_32.png": inventory_items_texture,
-		"inventory_ui_32.png": inventory_ui_texture
+		"inventory_ui_32.png": inventory_ui_texture,
+		"galaxy_map_nodes_32.png": galaxy_map_nodes_texture,
+		"galaxy_map_factions_32.png": galaxy_map_factions_texture,
+		"galaxy_map_ui_32.png": galaxy_map_ui_texture,
+		"galaxy_map_background.png": galaxy_map_background_texture
 	}
 	for texture_name in texture_checks.keys():
 		if texture_checks[texture_name] == null:
@@ -8657,6 +9527,32 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Missing basic audio file: " + audio_path)
 		elif load_audio_track(audio_path, LOOPING_SFX_KEYS.has(sound_key)) == null:
 			failures.append("Basic audio file is not importable: " + audio_path)
+	var galaxy_audio_sfx := {
+		"galaxy_map_open": "res://assets/audio/sfx/galaxy_map_open.wav",
+		"galaxy_map_close": "res://assets/audio/sfx/galaxy_map_close.wav",
+		"galaxy_node_hover": "res://assets/audio/sfx/galaxy_node_hover.wav",
+		"galaxy_node_select": "res://assets/audio/sfx/galaxy_node_select.wav",
+		"galaxy_jump_start": "res://assets/audio/sfx/galaxy_jump_start.wav",
+		"galaxy_jump_arrive": "res://assets/audio/sfx/galaxy_jump_arrive.wav",
+		"story_popup_open": "res://assets/audio/sfx/story_popup_open.wav",
+		"warning_incoming_enemy": "res://assets/audio/sfx/warning_incoming_enemy.wav",
+		"reward_popup": "res://assets/audio/sfx/reward_popup.wav",
+		"sector_cleared": "res://assets/audio/sfx/sector_cleared.wav",
+		"boss_node_reveal": "res://assets/audio/sfx/boss_node_reveal.wav",
+		"boss_warning": "res://assets/audio/sfx/boss_warning.wav",
+		"faction_checkpoint": "res://assets/audio/sfx/faction_checkpoint.wav",
+		"anomaly_pulse": "res://assets/audio/sfx/anomaly_pulse.wav",
+		"shop_open": "res://assets/audio/sfx/shop_open.wav",
+		"distress_signal": "res://assets/audio/sfx/distress_signal.wav"
+	}
+	for sound_key in galaxy_audio_sfx.keys():
+		var audio_path := String(galaxy_audio_sfx[sound_key])
+		if not SFX_PATHS.has(sound_key):
+			failures.append("Galaxy audio SFX is not registered: " + String(sound_key))
+		if not FileAccess.file_exists(audio_path):
+			failures.append("Missing galaxy audio file: " + audio_path)
+		elif load_audio_track(audio_path, false) == null:
+			failures.append("Galaxy audio file is not importable: " + audio_path)
 	if sound_players.has("scrap_processor_loop"):
 		var loop_player: AudioStreamPlayer = sound_players["scrap_processor_loop"]
 		if loop_player.stream is AudioStreamOggVorbis:
@@ -9442,6 +10338,92 @@ func run_smoke_checks() -> Dictionary:
 			failures.append("Debug/test action buttons have unexpected labels.")
 		if not spawn_enemy_button.is_visible_in_tree() or not spawn_heavy_enemy_button.is_visible_in_tree() or not breach_test_button.is_visible_in_tree():
 			failures.append("Debug/test action buttons should be visible in the standby pause menu.")
+	if start_run_button == null or galaxy_map_button == null:
+		failures.append("Pause menu is missing Start Run or Galaxy Map buttons.")
+	else:
+		if not pause_panel.is_ancestor_of(start_run_button) or not pause_panel.is_ancestor_of(galaxy_map_button):
+			failures.append("Galaxy run buttons are not inside the pause menu.")
+		if start_run_button.text != "Start Run" or galaxy_map_button.text != "Galaxy Map":
+			failures.append("Galaxy run buttons have unexpected labels.")
+
+	var galaxy_saved_phase := game_phase
+	var galaxy_saved_paused := game_paused
+	var galaxy_saved_enemy_active := enemy_active
+	var galaxy_saved_enemy_variant := enemy_variant
+	var galaxy_saved_enemy_hull := enemy_hull
+	var galaxy_saved_enemy_hull_max := enemy_hull_max
+	var galaxy_saved_storage_crates: Array = storage_crates.duplicate(true)
+	var galaxy_saved_hazards: Array = hazards.duplicate(true)
+	var galaxy_saved_next_hazard_id := next_hazard_id
+	var galaxy_saved_popups: Array = reward_popup_events.duplicate(true)
+	var galaxy_saved_current_level := galaxy_current_level
+	var galaxy_saved_selected_node_id := galaxy_selected_node_id
+	var galaxy_saved_current_encounter := galaxy_current_encounter
+	var galaxy_saved_run_active := galaxy_run_active
+	var galaxy_saved_story_seen := galaxy_story_seen
+	var galaxy_saved_map_unlocked := galaxy_map_unlocked
+	var galaxy_saved_sector_cleared := galaxy_sector_cleared
+	var galaxy_saved_completed_nodes: Array = galaxy_completed_nodes.duplicate(true)
+	var galaxy_saved_nodes_by_level: Dictionary = galaxy_nodes_by_level.duplicate(true)
+	start_galaxy_run_from_pause()
+	if game_paused or galaxy_story_panel == null or not galaxy_story_panel.visible or galaxy_story_kind != "story":
+		failures.append("Start Run should close pause and open the story popup.")
+	close_galaxy_story_popup()
+	if galaxy_story_panel == null or not galaxy_story_panel.visible or galaxy_story_kind != "warning":
+		failures.append("Closing the story should open the incoming enemy warning.")
+	close_galaxy_story_popup()
+	if game_phase != "combat" or not enemy_active or galaxy_current_encounter != "intro":
+		failures.append("Closing the warning should start the intro enemy fight.")
+	win_combat()
+	if reward_popup_events.is_empty() or not String(reward_popup_events.back().get("title", "")).contains("Enemy defeated"):
+		failures.append("Intro fight win should show a reward popup.")
+	if not galaxy_map_unlocked or galaxy_current_level != 1 or galaxy_map_panel == null or not galaxy_map_panel.visible:
+		failures.append("Intro fight win should unlock and open the Galaxy Map at Level 1.")
+	if galaxy_map_nodes_box == null or galaxy_map_nodes_box.get_child_count() != GALAXY_LEVEL_1_NODE_COUNT:
+		failures.append("Galaxy Map Level 1 should show exactly 3 options.")
+	select_galaxy_node("l1_small_enemy")
+	if game_phase != "combat" or not enemy_active or galaxy_current_encounter != "node":
+		failures.append("Selecting a Small Enemy node should start node combat.")
+	win_combat()
+	if galaxy_current_level != 2 or galaxy_map_nodes_box.get_child_count() != GALAXY_LEVEL_2_NODE_COUNT:
+		failures.append("After Level 1 combat, Galaxy Map should show exactly 5 Level 2 options.")
+	select_galaxy_node("l2_heavy_enemy")
+	if game_phase != "combat" or not enemy_active or enemy_variant != "heavy":
+		failures.append("Selecting a Heavy Enemy node should start a heavy encounter.")
+	win_combat()
+	if galaxy_current_level != 3 or galaxy_map_nodes_box.get_child_count() != 1:
+		failures.append("After Level 2, the boss node should be reachable.")
+	select_galaxy_node("sector_exit")
+	if game_phase != "combat" or not enemy_active or galaxy_current_encounter != "boss":
+		failures.append("Selecting the Sector Exit should start the boss encounter.")
+	win_combat()
+	if not galaxy_sector_cleared or game_phase != "finished":
+		failures.append("Winning the boss encounter should clear the sector.")
+	if galaxy_event_panel == null or not galaxy_event_panel.visible or galaxy_event_title_label.text != "Sector Cleared":
+		failures.append("Sector Cleared popup should be visible after the boss.")
+	hide_galaxy_story_popup()
+	hide_galaxy_event_popup()
+	hide_galaxy_map_menu()
+	game_phase = galaxy_saved_phase
+	game_paused = galaxy_saved_paused
+	enemy_active = galaxy_saved_enemy_active
+	enemy_variant = galaxy_saved_enemy_variant
+	enemy_hull = galaxy_saved_enemy_hull
+	enemy_hull_max = galaxy_saved_enemy_hull_max
+	storage_crates = galaxy_saved_storage_crates
+	hazards = galaxy_saved_hazards
+	next_hazard_id = galaxy_saved_next_hazard_id
+	reward_popup_events = galaxy_saved_popups
+	galaxy_current_level = galaxy_saved_current_level
+	galaxy_selected_node_id = galaxy_saved_selected_node_id
+	galaxy_current_encounter = galaxy_saved_current_encounter
+	galaxy_run_active = galaxy_saved_run_active
+	galaxy_story_seen = galaxy_saved_story_seen
+	galaxy_map_unlocked = galaxy_saved_map_unlocked
+	galaxy_sector_cleared = galaxy_saved_sector_cleared
+	galaxy_completed_nodes = galaxy_saved_completed_nodes
+	galaxy_nodes_by_level = galaxy_saved_nodes_by_level
+	set_game_paused(true)
 	var paused_timer_before: float = enemy_fire_timer
 	_process(1.0)
 	if absf(enemy_fire_timer - paused_timer_before) > 0.001:
