@@ -1685,8 +1685,8 @@ function transferStackToFirstTarget(fromRef, targetSource) {
 
 function openDeviceTargetsForItem(item) {
   const targets = [];
-  if ((state.inventoryOpen || state.processorOpen) && slotAcceptsItem("processorIn", item)) targets.push("processorIn");
-  if ((state.inventoryOpen || state.craftingOpen) && slotAcceptsItem("craftingIn", item)) targets.push("craftingIn");
+  if (state.processorOpen && slotAcceptsItem("processorIn", item)) targets.push("processorIn");
+  if (state.craftingOpen && slotAcceptsItem("craftingIn", item)) targets.push("craftingIn");
   return targets;
 }
 
@@ -1723,8 +1723,9 @@ function transferSlot(source, index) {
   if (!slot || !slot.item || slot.amount <= 0) return false;
   const item = slot.item;
   let moved = false;
-  if (source === "char") moved = transferFirstItem([slot], allStorageSlots());
-  else if (source.startsWith("crate")) moved = transferFirstItem([slot], activeCrewInventory());
+  if (source === "char") {
+    if (state.storageOpen) moved = transferFirstItem([slot], activeStorageSlots());
+  } else if (source.startsWith("crate")) moved = transferFirstItem([slot], activeCrewInventory());
   else moved = transferFirstItem([slot], activeCrewInventory());
   if (moved) {
     playInventoryMoveSound(source, source === "char" ? "crate" : "char");
@@ -1879,12 +1880,16 @@ function fireMitigationFactor() {
   return state.research.fireInsulation.unlocked ? 0.5 : 1;
 }
 
-function usePatchKit() {
-  if (state.inventory.patchKits <= 0) {
-    log("No patch kit ready.");
+function usePatchKit(carriedOnly = false) {
+  const carriedPatchKits = countItemInSlots(activeCrewInventory(), "patch_kit");
+  if ((carriedOnly ? carriedPatchKits : state.inventory.patchKits) <= 0) {
+    log(carriedOnly ? "No carried patch kit ready." : "No patch kit ready.");
     return false;
   }
-  if (!removeInventoryItem("patch_kit", 1)) return false;
+  if (carriedOnly) {
+    if (!removeItemFromSlots(activeCrewInventory(), "patch_kit", 1)) return false;
+    refreshResourceTotals();
+  } else if (!removeInventoryItem("patch_kit", 1)) return false;
   state.hull = clamp(state.hull + 18, 0, 100);
   sfx("repair");
   showReward("+hull");
@@ -2827,7 +2832,7 @@ function commandTooltip(command, element = null) {
     fire: "Fire - shoot the current enemy when weapon charge is full.",
     map: "Map - toggle tactical room pressure, oxygen, hazards, and bulkheads.",
     galaxy: "Route - open or close jump choices.",
-    inventory: "Inventory - open or close character pack, device slots, and storage.",
+    inventory: "Inventory - open or close the active crew inventory.",
     "storage-close": "Close - close the Workshop Storage crate.",
     "processor-load": "Load - move one Scrap into Scrap Processor input.",
     "processor-start": "Start - begin processing loaded Scrap into Metal.",
@@ -2844,6 +2849,7 @@ function commandTooltip(command, element = null) {
     "breach-weld": "Weld - finish the breach repair. Non-engineers may require an Engineer for final weld.",
     "seal-breach": "Route - move the active crew toward the hull breach.",
     "patch-hull": "Patch Hull - spend one Patch Kit to apply emergency hull repair near an active breach.",
+    "patch-hull-carried": "Patch Hull - spend one carried Patch Kit to restore hull integrity.",
     "close-bulkheads": "Lock Down - close all bulkheads.",
     "open-bulkheads": "Open All - open every bulkhead.",
     "auto-fire": "Auto-fire - weapons fire automatically after charge and delay are ready.",
@@ -3176,39 +3182,17 @@ function renderCraftingPopup() {
 
 function renderInventoryPanel() {
   if (!state.inventoryOpen) return "";
-  const selectedCrateIndex = clamp(state.inventoryCrate, 0, state.storageCrates.length - 1);
-  const selectedCrate = state.storageCrates[selectedCrateIndex];
-  const crateTabs = state.storageCrates
-    .map((crate, index) => {
-      const usedSlots = crate.slots.filter((slot) => slot.amount > 0).length;
-      return `<button class="command ${index === selectedCrateIndex ? "active" : ""}" data-command="crate-select:${index}">${String.fromCharCode(65 + index)} ${usedSlots}</button>`;
-    })
-    .join("");
+  const carriedPatchKits = countItemInSlots(activeCrewInventory(), "patch_kit");
+  const patchAction = carriedPatchKits > 0
+    ? `<button class="command" data-command="patch-hull-carried">Patch Hull</button>`
+    : "";
   return `
       <section class="panel inventory-popup mini-console" ${popupStyle("inventory")}>
         ${draggableHeader("inventory", "Inventory", currentCrew().role)}
-        <div class="inventory-grid resource-strip">
-          <span>Scrap</span><strong>${state.scrap}</strong>
-          <span>Metal</span><strong>${state.metal}</strong>
-          <span>Parts</span><strong>${state.parts}</strong>
-          <span>Patch Kits</span><strong>${state.inventory.patchKits}</strong>
-        </div>
-        <div class="slot-heading"><span>Character Pack</span><small>click to store</small></div>
+        <div class="slot-heading"><span>Character Pack</span><small>${currentCrew().name}</small></div>
         ${renderSlotGrid(activeCrewInventory(), "char")}
-        <div class="inventory-transfer-row">
-          <button class="command" data-command="transfer-storage:scrap">Store Scrap</button>
-          <button class="command" data-command="pull-storage:scrap">Pull Scrap</button>
-          <button class="command" data-command="pull-storage:metal">Pull Metal</button>
-          <button class="command" data-command="pull-storage:patch_kit">Pull Kit</button>
-        </div>
-        ${renderProcessorPanel()}
-        ${renderCraftingResearchPanel()}
-        <div class="crate-tabs">${crateTabs}</div>
-        <div class="slot-heading"><span>${selectedCrate.name}</span><small>click to pull</small></div>
-        ${renderSlotGrid(selectedCrate.slots, `crate${selectedCrateIndex}`)}
         <div class="command-row">
-          <button class="command" data-command="use">Use Nearby</button>
-          <button class="command" data-command="patch-hull">Patch Hull</button>
+          ${patchAction}
           <button class="command" data-command="inventory">Close</button>
         </div>
       </section>`;
@@ -3469,11 +3453,19 @@ function handleHudCommand(command) {
     return;
   }
   if (command.startsWith("transfer-storage:")) {
+    if (!state.storageOpen) {
+      sfx("inventoryInvalid");
+      return;
+    }
     if (transferFirstItem(activeCrewInventory(), activeStorageSlots(), command.slice(17))) sfx("shipStorage");
     else sfx("inventoryInvalid");
     return;
   }
   if (command.startsWith("pull-storage:")) {
+    if (!state.storageOpen) {
+      sfx("inventoryInvalid");
+      return;
+    }
     if (transferFirstItem(activeStorageSlots(), activeCrewInventory(), command.slice(13))) sfx("shipStorage");
     else sfx("inventoryInvalid");
     return;
@@ -3538,6 +3530,7 @@ function handleHudCommand(command) {
   if (command === "craft-kit") craftPatchKit();
   if (command === "craft-parts") craftParts();
   if (command === "patch-hull") usePatchKit();
+  if (command === "patch-hull-carried") usePatchKit(true);
   if (command === "use") interact();
   if (command === "fire") fireWeapon(true);
   if (command === "map") {
