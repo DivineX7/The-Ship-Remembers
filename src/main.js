@@ -383,8 +383,16 @@ function inventoryItemTooltip(item) {
 }
 
 function inventoryItemStyle(item, size = 24) {
+  const meta = SHEET_META.inventoryItems;
+  const tileSize = Array.isArray(meta.tile) ? meta.tile[0] : meta.tile;
   const frame = inventoryItemFrame(item);
-  return `background-position:-${frame * size}px 0; background-size:${size * 8}px ${size}px`;
+  const scale = size / tileSize;
+  return `--item-scale:${scale}; background-position:-${frame * tileSize}px 0; background-size:${meta.columns * tileSize}px ${tileSize}px`;
+}
+
+function inventoryIconMarkup(item, size = 24) {
+  if (!item) return `<span class="slot-icon-wrap empty-icon" style="width:${size}px;height:${size}px"></span>`;
+  return `<span class="slot-icon-wrap" style="width:${size}px;height:${size}px"><span class="slot-icon" style="${inventoryItemStyle(item, size)}"></span></span>`;
 }
 
 function createStorageCrates() {
@@ -1736,7 +1744,7 @@ function renderSlotGrid(slots, source) {
         return `
         <button class="inventory-slot ${slot.item ? "filled" : "empty"} ${source}" data-slot-source="${source}" data-slot-index="${index}" ${tooltipAttr(title)}>
           <span class="slot-frame" style="background-position:-${slotFrame * 30}px 0"></span>
-          ${slot.item ? `<span class="slot-icon" style="${inventoryItemStyle(slot.item, 24)}"></span>` : `<span class="slot-icon empty-icon"></span>`}
+          ${inventoryIconMarkup(slot.item, 24)}
           <span class="slot-label">${slot.item ? inventoryItemLabel(slot.item) : ""}</span>
           <strong>${slot.amount > 1 ? slot.amount : ""}</strong>
         </button>`;
@@ -3629,7 +3637,7 @@ function updateInventoryDragPreview(event) {
   if (!inventoryDragging?.item) return;
   const preview = ensureInventoryDragPreview();
   preview.innerHTML = `
-    <span class="slot-icon" style="${inventoryItemStyle(inventoryDragging.item, 28)}"></span>
+    ${inventoryIconMarkup(inventoryDragging.item, 28)}
     <span>${inventoryItemLabel(inventoryDragging.item)}</span>
     <strong>${inventoryDragging.amount > 1 ? inventoryDragging.amount : ""}</strong>`;
   preview.style.left = `${event.clientX + 14}px`;
