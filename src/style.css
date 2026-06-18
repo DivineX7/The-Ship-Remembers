@@ -149,6 +149,34 @@ body {
   min-width: 0;
 }
 
+.prompt-status {
+  display: grid;
+  gap: 4px;
+  justify-items: end;
+  min-width: 0;
+}
+
+.breach-alert {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 100%;
+  color: #ffd5c8;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.breach-alert strong {
+  color: #fff1b8;
+  font-size: 11px;
+}
+
+.breach-alert.blocked strong {
+  color: #ff9b8f;
+}
+
 .quick-actions,
 .command-row {
   display: flex;
@@ -627,6 +655,7 @@ body {
 
 .breach-panel {
   top: 72px;
+  z-index: 6;
   border-color: rgba(255, 132, 100, 0.45);
 }
 
@@ -1145,6 +1174,15 @@ body {
     transform: none;
     grid-template-columns: 1fr;
     justify-items: stretch;
+  }
+
+  .prompt-status {
+    justify-items: stretch;
+  }
+
+  .breach-alert {
+    justify-content: space-between;
+    white-space: normal;
   }
 
   .quick-actions {

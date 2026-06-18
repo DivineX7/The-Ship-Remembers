@@ -207,6 +207,12 @@ let musicPlayer = null;
 let currentMusicKey = "";
 let currentMusicSource = "";
 const lastMusicSourceByKey = {};
+const musicResumeStateByKey = {
+  peace: { source: "", time: 0 },
+  battle: { source: "", time: 0 },
+};
+const RESUMABLE_MUSIC_KEYS = new Set(["peace", "battle"]);
+const MUSIC_RESTART_NEAR_END_SECONDS = 2;
 const AUDIO_PROFILE = "suno-music-assets-1";
 const UI_SCREEN = {
   title: "title",
@@ -989,8 +995,38 @@ function pickMusicSource(key) {
   return choices[Math.floor(Math.random() * choices.length)] ?? sources[0];
 }
 
-function stopMusicAsset() {
+function saveCurrentMusicPosition() {
+  if (!musicPlayer || !RESUMABLE_MUSIC_KEYS.has(currentMusicKey) || !currentMusicSource) return;
+  const duration = Number.isFinite(musicPlayer.duration) ? musicPlayer.duration : 0;
+  let time = Number.isFinite(musicPlayer.currentTime) ? musicPlayer.currentTime : 0;
+  if (duration > MUSIC_RESTART_NEAR_END_SECONDS && duration - time <= MUSIC_RESTART_NEAR_END_SECONDS) time = 0;
+  musicResumeStateByKey[currentMusicKey] = { source: currentMusicSource, time };
+}
+
+function musicStartStateFor(key) {
+  if (!RESUMABLE_MUSIC_KEYS.has(key)) return { source: pickMusicSource(key), time: 0 };
+  const saved = musicResumeStateByKey[key];
+  if (saved?.source) return saved;
+  return { source: pickMusicSource(key), time: 0 };
+}
+
+function setMusicStartTime(player, time) {
+  const startTime = Math.max(0, time);
+  if (startTime <= 0) return;
+  const applyTime = () => {
+    try {
+      const duration = Number.isFinite(player.duration) ? player.duration : 0;
+      const boundedTime = duration > 0 ? Math.min(startTime, Math.max(0, duration - 0.1)) : startTime;
+      player.currentTime = boundedTime;
+    } catch {}
+  };
+  if (player.readyState >= 1) applyTime();
+  else player.addEventListener("loadedmetadata", applyTime, { once: true });
+}
+
+function stopMusicAsset(savePosition = true) {
   if (!musicPlayer) return;
+  if (savePosition) saveCurrentMusicPosition();
   musicPlayer.pause();
   musicPlayer = null;
   currentMusicKey = "";
@@ -1006,7 +1042,7 @@ function updateMusicAsset() {
   if (!AUDIO_MUSIC[key]?.length) return false;
   try {
     if (currentMusicKey !== key || !musicPlayer) {
-      const source = pickMusicSource(key);
+      const { source, time } = musicStartStateFor(key);
       if (!source) return false;
       stopMusicAsset();
       musicPlayer = new Audio(source);
@@ -1015,6 +1051,7 @@ function updateMusicAsset() {
       currentMusicKey = key;
       currentMusicSource = source;
       lastMusicSourceByKey[key] = source;
+      setMusicStartTime(musicPlayer, time);
       musicPlayer.play().catch(() => {});
     }
     musicPlayer.volume = clamp(musicVolume, 0, 1);
@@ -2393,14 +2430,8 @@ function interact() {
 
   if (state.paused) return;
 
-  if (state.breach && state.player.distance(vec2(state.breach.x + 0.5, state.breach.y + 0.5)) < 1.25) {
-    const duration = currentCrew().key === "engineer" ? 2.1 : 3.4;
-    const label = state.breach.needsEngineer || state.breach.needs_engineer
-      ? "Final weld"
-      : state.breach.alignment < 100 ? "Align breach" : state.breach.clamps < 4 ? "Set clamp" : "Weld breach";
-    state.task = { type: "breach", label, timer: duration, duration };
-    sfx("taskStarted");
-    log(`${label}.`);
+  if (isNearActiveBreach()) {
+    startBreachRepairTask();
     return;
   }
 
@@ -2535,6 +2566,45 @@ function completeBreachRepair() {
   return true;
 }
 
+function isNearActiveBreach(range = 1.25) {
+  return Boolean(state.breach && state.player.distance(cellCenter(state.breach.x, state.breach.y)) < range);
+}
+
+function breachRepairStage(breach = state.breach) {
+  if (!breach) return { label: "", shortLabel: "", progress: 0, blocked: false };
+  if (breach.needsEngineer || breach.needs_engineer) {
+    return {
+      label: currentCrew().key === "engineer" ? "Final weld" : "Engineer required",
+      shortLabel: currentCrew().key === "engineer" ? "Final" : "Engineer",
+      progress: breach.integrity ?? 40,
+      blocked: currentCrew().key !== "engineer",
+    };
+  }
+  if (breach.alignment < 100) {
+    return { label: "Align breach", shortLabel: "Align", progress: breach.alignment, blocked: false };
+  }
+  if (breach.clamps < 4) {
+    return { label: "Set clamp", shortLabel: "Clamp", progress: (breach.clamps / 4) * 100, blocked: false };
+  }
+  return { label: "Weld breach", shortLabel: "Weld", progress: breach.weld, blocked: false };
+}
+
+function startBreachRepairTask(autoContinue = false) {
+  if (!state.breach || !isNearActiveBreach()) return false;
+  if (state.task?.type === "breach") return true;
+  const stage = breachRepairStage();
+  if (stage.blocked) {
+    log("Engineer required for final weld.");
+    sfx("inventoryInvalid");
+    return false;
+  }
+  const duration = currentCrew().key === "engineer" ? 2.1 : 3.4;
+  state.task = { type: "breach", label: stage.label, timer: duration, duration };
+  sfx("taskStarted");
+  log(autoContinue ? `${stage.label} continuing.` : `${stage.label}.`);
+  return true;
+}
+
 function alignBreachRig() {
   if (!state.breach) return false;
   if (state.breach.patched) {
@@ -2651,7 +2721,16 @@ function updateTask(dt) {
     addFloatingText("EVASIVE", state.player, "#9ad6ff");
     log("Evasive maneuver active.");
   }
-  if (task.type === "breach") advanceBreachRepairStep();
+  if (task.type === "breach") {
+    if (!isNearActiveBreach(1.35)) {
+      log("Breach repair interrupted.");
+      return;
+    }
+    const advanced = advanceBreachRepairStep();
+    if (advanced && state.breach && isNearActiveBreach(1.35) && !breachRepairStage().blocked) {
+      startBreachRepairTask(true);
+    }
+  }
 }
 
 function updateCombat(dt) {
@@ -2864,8 +2943,10 @@ function updatePrompt() {
     state.prompt = "Paused. Esc resumes.";
     return;
   }
-  if (state.breach && state.player.distance(vec2(state.breach.x + 0.5, state.breach.y + 0.5)) < 1.25) {
-    state.prompt = "Nearby: Hull Breach - press E to seal";
+  if (isNearActiveBreach()) {
+    const stage = breachRepairStage();
+    const progress = Math.floor(stage.progress);
+    state.prompt = `Nearby: Hull Breach - ${stage.label}${stage.blocked ? "" : ` ${progress}%`} - press E`;
     return;
   }
   const storageCrate = nearestStorageCrate();
@@ -3071,10 +3152,34 @@ function renderBreachRigPreview(roomState) {
     </div>`;
 }
 
+function renderBreachActionStrip() {
+  if (!state.breach) return "";
+  const stage = breachRepairStage();
+  const roomState = getRoomState(state.breach.room);
+  const near = isNearActiveBreach();
+  const busy = state.task?.type === "breach";
+  const command = near ? "use" : "seal-breach";
+  const disabled = near && (stage.blocked || busy) ? " disabled" : "";
+  const actionLabel = near
+    ? busy ? "Working" : stage.shortLabel
+    : "Route";
+  return `
+    <span class="breach-alert ${stage.blocked ? "blocked" : ""}">
+      <span>Breach ${state.breach.room}</span>
+      <strong>${stage.shortLabel} ${Math.floor(stage.progress)}% | P ${Math.floor(roomState.pressure)}%</strong>
+      <button class="command compact" data-command="${command}"${disabled}>${actionLabel}</button>
+    </span>`;
+}
+
 function renderBreachPanel() {
   if (!state.breach || state.mode !== "playing") return "";
+  const stage = breachRepairStage();
+  const needsEngineer = state.breach.needsEngineer || state.breach.needs_engineer;
+  const canAlign = !needsEngineer && state.breach.alignment < 100;
+  const canClamp = !needsEngineer && state.breach.alignment >= 100 && state.breach.clamps < 4;
+  const canWeld = state.breach.clamps >= 4 && !(needsEngineer && currentCrew().key !== "engineer");
   const roomState = getRoomState(state.breach.room);
-  const weldLabel = state.breach.needsEngineer || state.breach.needs_engineer
+  const weldLabel = needsEngineer
     ? currentCrew().key === "engineer" ? "Final Weld" : "Engineer Required"
     : "Weld";
   const linkedBulkheads = connectedBulkheads(state.breach.room)
@@ -3091,7 +3196,7 @@ function renderBreachPanel() {
         <span>Alignment</span><strong>${Math.floor(state.breach.alignment)}%</strong>
         <span>Clamps</span><strong>${state.breach.clamps}/4</strong>
         <span>Weld</span><strong>${Math.floor(state.breach.weld)}%</strong>
-        <span>Status</span><strong>${state.breach.needsEngineer || state.breach.needs_engineer ? "Engineer required" : state.breach.patched ? "Patched" : "Open"}</strong>
+        <span>Next Step</span><strong>${stage.label}</strong>
         <span>Patch Kits</span><strong>${state.inventory.patchKits}</strong>
       </div>
       <div class="breach-minigame">
@@ -3102,9 +3207,9 @@ function renderBreachPanel() {
       <div class="subtle">${linkedBulkheads || "No linked bulkheads."}</div>
       <div class="command-row">
         <button class="command" data-command="isolate-breach">Isolate</button>
-        <button class="command" data-command="breach-align">Align</button>
-        <button class="command" data-command="breach-clamp">Clamp</button>
-        <button class="command" data-command="breach-weld">${weldLabel}</button>
+        <button class="command" data-command="breach-align"${canAlign ? "" : " disabled"}>Align</button>
+        <button class="command" data-command="breach-clamp"${canClamp ? "" : " disabled"}>Clamp</button>
+        <button class="command" data-command="breach-weld"${canWeld ? "" : " disabled"}>${weldLabel}</button>
         <button class="command" data-command="seal-breach">Route</button>
         <button class="command" data-command="inventory">Inventory</button>
       </div>
@@ -3414,7 +3519,17 @@ function updateHud() {
     log: state.log,
     prompt: state.prompt,
     enemy: state.enemy ? [state.enemy.heavy, Math.ceil(state.enemy.hull)] : null,
-    breach: state.breach ? [state.breach.room, Math.floor(state.breachTimer)] : null,
+    breach: state.breach ? [
+      state.breach.room,
+      state.breach.severity,
+      Math.floor(state.breachTimer),
+      Math.floor(state.breach.alignment),
+      state.breach.clamps,
+      Math.floor(state.breach.weld),
+      state.breach.patched,
+      state.breach.sealed,
+      state.breach.needsEngineer || state.breach.needs_engineer,
+    ] : null,
     bulkheads: { ...state.bulkheadClosed },
     task: state.task ? [state.task.type, Math.floor(state.task.timer * 10)] : null,
     rooms: Object.entries(state.roomStates).map(([name, data]) => [name, Math.floor(data.pressure), Math.floor(data.oxygen)]),
@@ -3456,6 +3571,8 @@ function updateHud() {
     ? `${state.enemy.heavy ? "Heavy raider" : "Raider"} ${Math.max(0, Math.ceil(state.enemy.hull))}/${state.enemy.maxHull}`
     : "No enemy contact";
   const breachLine = state.breach ? `Breach: ${state.breach.room}` : "No breach";
+  const breachActionStrip = renderBreachActionStrip();
+  const promptStatusLine = breachActionStrip ? enemyLine : `${enemyLine} | ${breachLine}`;
   const recentLog = state.log.slice(0, 3).map((line) => `<div>${line}</div>`).join("");
   const playingActions = state.mode === "playing" && !state.paused
     ? `<div class="quick-actions">
@@ -3523,7 +3640,7 @@ function updateHud() {
       </aside>
       <div class="panel prompt-bar">
         <span>${state.prompt || "Ship stable."}</span>
-        <span class="subtle">${enemyLine} | ${breachLine}</span>
+        <span class="prompt-status"><span class="subtle">${promptStatusLine}</span>${breachActionStrip}</span>
         ${playingActions}
       </div>
       ${breachPanel}
@@ -4284,6 +4401,7 @@ function gameInit() {
       profile: AUDIO_PROFILE,
       hasAssetAudio: Boolean(AUDIO_MUSIC.peace && AUDIO_SFX.click),
       musicCatalog: AUDIO_MUSIC,
+      musicResumeStateByKey,
       sfxCatalog: Object.keys(AUDIO_SFX),
       currentMusicKey,
       currentMusicSource,
