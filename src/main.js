@@ -39,6 +39,11 @@ const AUTO_FIRE_DELAY = 2;
 const AUX_BOOST_DURATION = 60;
 const EVASIVE_BOOST_DURATION = 120;
 const HEAVY_BREACH_WARNING_DURATION = 1.15;
+const FIRE_SPREAD_INTERVAL = 60;
+const FIRE_EXTINGUISH_DURATION = 2.4;
+const FIRE_INTERACT_RANGE = 1.35;
+const LOW_SHIELD_FIRE_THRESHOLD = 12;
+const MACHINE_REPAIR_DURATION = 2.4;
 const BREACH_SEVERITIES = ["crack", "hole", "rupture"];
 const WEAK_SEAL_REOPEN_WEIGHT = 1.5;
 const balance = {
@@ -821,6 +826,11 @@ function handleWorldClick(event) {
     toggleBulkhead(bulkhead);
     return;
   }
+  const fire = fireAtCell(cell.x, cell.y);
+  if (fire) {
+    setPathToCell({ x: fire.x, y: fire.y }, "interact");
+    return;
+  }
   const system = systemAtCell(cell.x, cell.y);
   if (system) {
     setPathToCell({ x: system.x, y: system.y }, "interact");
@@ -910,6 +920,30 @@ function systemHealth(key) {
   return state.systemHp?.[key] ?? 100;
 }
 
+function systemByKey(key) {
+  return systems.find((system) => system.key === key) ?? null;
+}
+
+function systemNeedsRepair(key) {
+  return systemHealth(key) < 100;
+}
+
+function systemReadyForUse(key) {
+  return systemHealth(key) >= 100;
+}
+
+function systemRepairLabel(system) {
+  return systemHealth(system.key) <= 0 ? `${system.label} offline` : `${system.label} damaged`;
+}
+
+function requireSystemReady(key, action = "use") {
+  if (systemReadyForUse(key)) return true;
+  const system = systemByKey(key);
+  const label = system?.label ?? key;
+  log(`${label} needs repair before ${action}.`);
+  return false;
+}
+
 function atlasTileSize(meta) {
   return Array.isArray(meta.tile) ? vec2(meta.tile[0], meta.tile[1]) : meta.tile;
 }
@@ -959,6 +993,10 @@ function breachTileFrame(breach) {
   if (breach.severity === "crack") return FRAME.breachTiles.crack;
   if (breach.severity === "rupture") return FRAME.breachTiles.rupture;
   return FRAME.breachTiles.hole;
+}
+
+function weakSealTileFrame(seal) {
+  return seal?.reopened ? FRAME.breachTiles.warningOpen : FRAME.breachTiles.patched;
 }
 
 function systemDamageFrame(systemKey, hp) {
@@ -1582,6 +1620,9 @@ function applyScenarioFromUrl() {
   } else if (scenario === "breach") {
     beginRun();
     spawnBreach();
+  } else if (scenario === "weak_seal") {
+    beginRun();
+    state.weakSeals = [{ x: 19, y: 10, room: "Engineering", severity: "hole", reopened: false }];
   } else if (scenario === "fire") {
     beginRun();
     spawnFire("Engineering");
@@ -1730,6 +1771,10 @@ function transferFirstItem(fromSlots, toSlots, item = "") {
 }
 
 function loadScrapProcessor(silent = false) {
+  if (!systemReadyForUse("scrap_processor")) {
+    if (!silent) log("Scrap Processor needs repair before loading.");
+    return false;
+  }
   const input = state.deviceSlots.scrapProcessorInput;
   if (!slotsHaveSpace(input, "scrap")) {
     if (!silent) log("Processor input slots are full.");
@@ -1760,12 +1805,9 @@ function unloadScrapProcessor() {
 
 function startScrapProcessor() {
   const processor = state.scrapProcessor;
+  if (!requireSystemReady("scrap_processor", "processing scrap")) return false;
   if (!processor.powered) {
     log("Processor power is off.");
-    return false;
-  }
-  if (systemHealth("scrap_processor") <= 0) {
-    log("Scrap Processor offline.");
     return false;
   }
   if (countItemInSlots(state.deviceSlots.scrapProcessorInput, "scrap") <= 0 && !loadScrapProcessor(true)) {
@@ -1791,7 +1833,7 @@ function scrapProcessingSpeedMultiplier() {
 
 function updateScrapProcessor(dt) {
   const processor = state.scrapProcessor;
-  if (!processor.powered || systemHealth("scrap_processor") <= 0) {
+  if (!processor.powered || !systemReadyForUse("scrap_processor")) {
     processor.active = false;
     return;
   }
@@ -2056,6 +2098,7 @@ function processScrap() {
 }
 
 function craftPatchKit() {
+  if (!requireSystemReady("crafting_table", "crafting")) return false;
   if (state.metal < 2) {
     log("Crafting needs 2 metal.");
     return false;
@@ -2069,6 +2112,7 @@ function craftPatchKit() {
 }
 
 function craftParts() {
+  if (!requireSystemReady("crafting_table", "crafting")) return false;
   if (state.metal < 1) {
     log("No metal for parts.");
     return false;
@@ -2082,6 +2126,7 @@ function craftParts() {
 }
 
 function startFireInsulationResearch() {
+  if (!requireSystemReady("crafting_table", "research")) return false;
   const research = state.research.fireInsulation;
   if (research.unlocked) {
     log("Fire-retardant insulation is already installed.");
@@ -2107,6 +2152,7 @@ function startFireInsulationResearch() {
 function updateResearch(dt) {
   const research = state.research.fireInsulation;
   if (!research.active) return;
+  if (!systemReadyForUse("crafting_table")) return;
   research.progress += dt / research.duration;
   if (research.progress < 1) return;
   research.progress = 1;
@@ -2193,17 +2239,155 @@ function setAllBulkheads(closed) {
   return true;
 }
 
-function spawnFire(roomName = "") {
+function fireKey(fire) {
+  return cellKey(fire.x, fire.y);
+}
+
+function fireAtCell(x, y) {
+  return state.fires.find((fire) => fire.x === x && fire.y === y) ?? null;
+}
+
+function fireByKey(key) {
+  return state.fires.find((fire) => fireKey(fire) === key) ?? null;
+}
+
+function roomHasFire(roomName) {
   const normalizedRoom = normalizeRoomName(roomName);
-  const cell = chooseWalkableCell((candidate) => !normalizedRoom || candidate.room === normalizedRoom);
-  if (!cell) return;
-  if (state.fires.some((fire) => fire.x === cell.x && fire.y === cell.y)) return;
-  state.fires.push({ x: cell.x, y: cell.y, room: cell.room, timer: 0, intensity: 1 });
+  return Boolean(normalizedRoom && state.fires.some((fire) => fire.room === normalizedRoom));
+}
+
+function shieldAtFireThreshold() {
+  return state.shield <= LOW_SHIELD_FIRE_THRESHOLD;
+}
+
+function spawnFire(roomName = "", preferredCell = null) {
+  const normalizedRoom = normalizeRoomName(roomName);
+  const preferredRoom = preferredCell ? getRoomAtCell(preferredCell.x, preferredCell.y) : "";
+  const usePreferred = preferredCell
+    && isWalkableCell(preferredCell.x, preferredCell.y)
+    && (!normalizedRoom || preferredRoom === normalizedRoom);
+  const cell = usePreferred
+    ? { x: preferredCell.x, y: preferredCell.y, room: preferredRoom }
+    : chooseWalkableCell((candidate) => !normalizedRoom || candidate.room === normalizedRoom);
+  if (!cell) return null;
+  if (state.fires.some((fire) => fire.x === cell.x && fire.y === cell.y)) return null;
+  const fire = { x: cell.x, y: cell.y, room: cell.room, timer: 0, intensity: 1, beingExtinguished: false };
+  state.fires.push(fire);
   sfx("fire");
   addImpactRing(cellCenter(cell.x, cell.y), "#ff9b55", 0.85, 0.55);
   addParticles(cellCenter(cell.x, cell.y), "#ff9b55", 14, 1.1, 0.82, 0.07);
   addFloatingText("FIRE", cellCenter(cell.x, cell.y), "#ff9b55");
   log(`Fire in ${cell.room || "ship"}.`);
+  return fire;
+}
+
+function trySpawnFireBeforeBreach(roomName) {
+  const normalizedRoom = normalizeRoomName(roomName);
+  if (!shieldAtFireThreshold() || !normalizedRoom || roomHasFire(normalizedRoom)) return false;
+  const fire = spawnFire(normalizedRoom);
+  if (!fire) return false;
+  addFloatingText("BREACH WARN", cellCenter(fire.x, fire.y), "#ffcf8a");
+  log(`Low shields: fire broke out in ${fire.room} before a hull breach formed.`);
+  return true;
+}
+
+function fireSpreadCandidates(fire) {
+  const fireRoom = fire.room || getRoomAtCell(fire.x, fire.y);
+  const dirs = [
+    { x: 1, y: 0 },
+    { x: -1, y: 0 },
+    { x: 0, y: 1 },
+    { x: 0, y: -1 },
+  ];
+  const candidates = dirs
+    .map((dir) => {
+      const x = fire.x + dir.x;
+      const y = fire.y + dir.y;
+      return { x, y, room: getRoomAtCell(x, y) };
+    })
+    .filter((cell) => cell.room && isWalkableCell(cell.x, cell.y) && !fireAtCell(cell.x, cell.y));
+  const sameRoom = candidates.filter((cell) => cell.room === fireRoom);
+  return sameRoom.length ? sameRoom : candidates;
+}
+
+function spreadFire(fire) {
+  fire.timer = 0;
+  const candidates = fireSpreadCandidates(fire);
+  if (!candidates.length) return false;
+  const cell = candidates[Math.floor(Math.random() * candidates.length)];
+  const newFire = spawnFire(cell.room, cell);
+  if (!newFire) return false;
+  addFloatingText("FIRE SPREADING", cellCenter(newFire.x, newFire.y), "#ff9b55");
+  return true;
+}
+
+function isNearFire(fire, range = FIRE_INTERACT_RANGE) {
+  return Boolean(fire && state.player.distance(cellCenter(fire.x, fire.y)) < range);
+}
+
+function nearestFire(range = FIRE_INTERACT_RANGE) {
+  let best = null;
+  let bestDistance = range;
+  for (const fire of state.fires) {
+    const distance = state.player.distance(cellCenter(fire.x, fire.y));
+    if (distance < bestDistance) {
+      best = fire;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+function extinguishFire(fire) {
+  if (!fire) return false;
+  const key = fireKey(fire);
+  state.fires = state.fires.filter((entry) => fireKey(entry) !== key);
+  sfx("fireOut");
+  addImpactRing(cellCenter(fire.x, fire.y), "#8fd9ff", 0.72, 0.42);
+  addFloatingText("FIRE OUT", cellCenter(fire.x, fire.y), "#8fd9ff");
+  log(`Fire extinguished in ${fire.room || "ship"}.`);
+  return true;
+}
+
+function startFireExtinguishTask(fire = nearestFire()) {
+  if (!fire || !isNearFire(fire)) return false;
+  if (state.task) {
+    log("Finish the current task first.");
+    return false;
+  }
+  fire.beingExtinguished = true;
+  state.task = {
+    type: "fire",
+    label: "Extinguishing fire",
+    timer: FIRE_EXTINGUISH_DURATION,
+    duration: FIRE_EXTINGUISH_DURATION,
+    fireKey: fireKey(fire),
+  };
+  sfx("taskStarted");
+  log("Extinguishing fire.");
+  return true;
+}
+
+function startMachineRepairTask(system) {
+  if (!system) return false;
+  if (!systemNeedsRepair(system.key)) {
+    log(`${system.label} already stable.`);
+    return false;
+  }
+  if (state.task) {
+    log("Finish the current task first.");
+    return false;
+  }
+  state.task = {
+    type: "system_repair",
+    label: `Repair ${system.label}`,
+    timer: MACHINE_REPAIR_DURATION,
+    duration: MACHINE_REPAIR_DURATION,
+    systemKey: system.key,
+  };
+  sfx("taskStarted");
+  log(`Repairing ${system.label}.`);
+  return true;
 }
 
 function updateDirector(dt) {
@@ -2263,7 +2447,6 @@ function applyEnemyHit(damage, heavy = false) {
     addHitStop(0.07);
     const damagedSystem = damageRandomSystemInRoom(targetRoom, heavy ? 18 : 10);
     injureCrew(undefined, heavy ? 16 : 9);
-    if (heavy && Math.random() < 0.35) spawnFire(targetRoom);
     addFloatingText("HIT", state.player, "#ff8a6a");
     return damagedSystem ?? systems.find((system) => system.room === targetRoom) ?? null;
   }
@@ -2277,6 +2460,7 @@ function queueHeavyEnemyBreachWarning(systemKey) {
   if (state.breach || state.heavyBreachWarningTimer > 0) return false;
   const system = systems.find((entry) => entry.key === systemKey);
   if (!system) return false;
+  if (trySpawnFireBeforeBreach(system.room)) return false;
   state.heavyBreachWarningSystem = systemKey;
   state.heavyBreachWarningDuration = HEAVY_BREACH_WARNING_DURATION;
   state.heavyBreachWarningTimer = HEAVY_BREACH_WARNING_DURATION;
@@ -2291,6 +2475,7 @@ function createHeavyEnemyBreachNearSystem(systemKey) {
   if (state.breach) return false;
   const system = systems.find((entry) => entry.key === systemKey);
   if (!system) return false;
+  if (trySpawnFireBeforeBreach(system.room)) return false;
   return spawnBreach(system.room);
 }
 
@@ -2380,28 +2565,28 @@ function powerUsed() {
 }
 
 function activeReactorBoostBonus() {
-  return state.reactorBoostTimer > 0 ? Math.max(1, state.reactorBoostBonus) : 0;
+  return state.reactorBoostTimer > 0 && systemReadyForUse("reactor") ? Math.max(1, state.reactorBoostBonus) : 0;
 }
 
 function activeShieldBoostBonus() {
-  return state.shieldBoostTimer > 0 ? Math.max(1, state.shieldBoostBonus) : 0;
+  return state.shieldBoostTimer > 0 && systemReadyForUse("shields") ? Math.max(1, state.shieldBoostBonus) : 0;
 }
 
 function activeEngineBoostBonus() {
-  return state.engineBoostTimer > 0 ? Math.max(1, state.engineBoostBonus) : 0;
+  return state.engineBoostTimer > 0 && systemReadyForUse("engines") ? Math.max(1, state.engineBoostBonus) : 0;
 }
 
 function activeEngineDodgeBonus() {
-  return state.engineBoostTimer > 0 ? 0.16 : 0;
+  return state.engineBoostTimer > 0 && systemReadyForUse("engines") ? 0.16 : 0;
 }
 
 function activeEvasiveDodgeBonus() {
-  return state.power.evasiveTimer > 0 ? Math.max(0, state.power.evasiveDodgeBonus || 0) : 0;
+  return state.power.evasiveTimer > 0 && systemReadyForUse("pilot") && systemReadyForUse("engines") ? Math.max(0, state.power.evasiveDodgeBonus || 0) : 0;
 }
 
 function baseReactorOutput() {
   const reactorHp = systemHealth("reactor");
-  if (reactorHp <= 0) return 1;
+  if (reactorHp <= 0) return 0;
   let output = 4 + Math.floor((reactorHp / 100) * 2);
   const reactor = systems.find((system) => system.key === "reactor");
   if (reactor && currentCrew().key === "engineer" && state.player.distance(cellCenter(reactor.x, reactor.y)) <= 1.25) output += 1;
@@ -2419,13 +2604,25 @@ function powerLevel(key) {
   return base;
 }
 
+function powerSystemKey(key) {
+  if (key === "lifeSupport") return "life_support";
+  return key;
+}
+
+function effectivePowerLevel(key) {
+  const systemKey = powerSystemKey(key);
+  return systemHealth(systemKey) > 0 ? powerLevel(key) : 0;
+}
+
 function powerEffect(key) {
-  const level = powerLevel(key);
+  if (systemHealth(powerSystemKey(key)) <= 0) return 0;
+  const level = effectivePowerLevel(key);
   return level <= 0 ? 0.18 : 0.55 + level * 0.28;
 }
 
 function adjustPower(key, delta) {
   if (!["shields", "weapons", "engines", "lifeSupport", "medbay"].includes(key)) return false;
+  if (!requireSystemReady("pilot", "power control")) return false;
   const current = state.power[key];
   const output = reactorOutput();
   if (delta > 0 && powerUsed() >= output) {
@@ -2446,6 +2643,7 @@ function openPilotPowerMenu(force = false) {
     log("Move closer to the Pilot Console.");
     return false;
   }
+  if (!requireSystemReady("pilot", "opening power control")) return false;
   state.powerOpen = true;
   sfx("map");
   log("Pilot power menu opened.");
@@ -2475,6 +2673,8 @@ function triggerEvasiveManeuver() {
     log("Finish the current task first.");
     return false;
   }
+  if (!requireSystemReady("pilot", "evasive maneuvers")) return false;
+  if (!requireSystemReady("engines", "evasive maneuvers")) return false;
   if (powerLevel("engines") <= 0) {
     log("Engines need power for evasive maneuvers.");
     return false;
@@ -2577,6 +2777,12 @@ function interact() {
     return;
   }
 
+  const fire = nearestFire();
+  if (fire) {
+    startFireExtinguishTask(fire);
+    return;
+  }
+
   const storageCrate = nearestStorageCrate();
   if (storageCrate) {
     openStorageCrate(storageCrate.index);
@@ -2585,6 +2791,11 @@ function interact() {
 
   const system = nearestSystem();
   if (!system) return;
+
+  if (systemNeedsRepair(system.key)) {
+    startMachineRepairTask(system);
+    return;
+  }
 
   if (system.key === "reactor") {
     state.task = { type: "reactor", label: "Boost reactor", timer: 2, duration: 2 };
@@ -2625,13 +2836,13 @@ function fireWeapon(manual = false) {
     if (manual) log("No enemy target.");
     return;
   }
-  if (state.weaponCharge < 100) {
-    if (manual) log(`Weapons charging: ${Math.floor(state.weaponCharge)}%.`);
+  const weaponHealth = systemHealth("weapons");
+  if (weaponHealth < 100) {
+    if (manual) log(weaponHealth <= 0 ? "Weapons offline. Repair them first." : `Weapons damaged (${Math.floor(weaponHealth)}%). Repair them first.`);
     return;
   }
-  const weaponHealth = systemHealth("weapons");
-  if (weaponHealth <= 0) {
-    if (manual) log("Weapons offline.");
+  if (state.weaponCharge < 100) {
+    if (manual) log(`Weapons charging: ${Math.floor(state.weaponCharge)}%.`);
     return;
   }
   const roleBonus = currentCrew().key === "security" ? 9 : 0;
@@ -2737,8 +2948,9 @@ function finishBreachPermanentRepair(message = "Breach permanently repaired.") {
 }
 
 function finishBreachWeakSeal() {
+  if (state.breach && !state.breach.finalChoice && state.breach.alignment >= 100) openBreachSealChoice();
   if (!state.breach?.finalChoice) {
-    log("Finish the weld before sealing the breach.");
+    log("Finish alignment before sealing the breach.");
     return false;
   }
   const breach = { ...state.breach };
@@ -2753,12 +2965,25 @@ function finishBreachWeakSeal() {
 }
 
 function finishBreachWithPatchKit() {
+  if (state.breach && !state.breach.finalChoice && state.breach.alignment >= 100) openBreachSealChoice();
   if (!state.breach?.finalChoice) {
-    log("Finish the weld before using a Patch Kit on the breach.");
+    log("Finish alignment before using a Patch Kit on the breach.");
     return false;
   }
   if (!consumeCarriedPatchKitForBreachRepair()) return false;
   return finishBreachPermanentRepair("Patch Kit fused the breach into a permanent repair.");
+}
+
+function openBreachSealChoice() {
+  if (!state.breach) return false;
+  state.breach.alignment = 100;
+  state.breach.patched = true;
+  state.breach.sealed = true;
+  state.breach.finalChoice = true;
+  setBreachFeedback("success", "Patch seated");
+  addFloatingText("SEAL READY", state.player, "#ffcf8a");
+  log("Alignment complete. Press E to leave a weak seal, or use a carried Patch Kit for permanent repair.");
+  return true;
 }
 
 function shuffleClampOrder() {
@@ -2873,14 +3098,11 @@ function isBreachAlignStageActive() {
 
 function breachRepairStage(breach = state.breach) {
   if (!breach) return { label: "", shortLabel: "", progress: 0, blocked: false, finalChoice: false };
-  if (breach.finalChoice) return { label: "Choose final seal", shortLabel: "Choice", progress: 100, blocked: false, finalChoice: true };
+  if (breach.finalChoice) return { label: "Choose patch finish", shortLabel: "Finish", progress: 100, blocked: false, finalChoice: true };
   if (breach.alignment < 100) {
     return { label: "Align breach", shortLabel: "Align", progress: breach.alignment, blocked: false, finalChoice: false };
   }
-  if (breach.clamps < 4) {
-    return { label: "Set clamp", shortLabel: "Clamp", progress: (breach.clamps / 4) * 100, blocked: false, finalChoice: false };
-  }
-  return { label: "Weld breach", shortLabel: "Weld", progress: breach.weld, blocked: false, finalChoice: false };
+  return { label: "Choose patch finish", shortLabel: "Finish", progress: 100, blocked: false, finalChoice: true };
 }
 
 function startBreachRepairTask(autoContinue = false) {
@@ -2903,9 +3125,7 @@ function handleBreachPrimaryAction() {
   const stage = breachRepairStage();
   state.breachInputCooldown = BREACH_PRIMARY_ACTION_COOLDOWN;
   if (stage.finalChoice) {
-    log("Choose Seal Only or Use Patch Kit to finish the breach.");
-    sfx("inventoryInvalid");
-    return false;
+    return finishBreachWeakSeal();
   }
 
   return advanceBreachRepairStep();
@@ -2949,8 +3169,10 @@ function alignBreachRig() {
     state.breach.patched = true;
     state.breach.sealed = true;
     state.breach.alignment = 100;
-    setBreachFeedback("success", "Patch seated");
-    log("Emergency patch seated. Leak reduced.");
+    if (currentCrew().key === "engineer") {
+      return finishBreachPermanentRepair("Engineer permanently repaired the breach.");
+    }
+    openBreachSealChoice();
   }
   return true;
 }
@@ -3015,20 +3237,71 @@ function weldBreachRig() {
 
 function advanceBreachRepairStep() {
   if (!state.breach) return false;
-  if (state.breach.finalChoice) return false;
+  if (state.breach.finalChoice) return finishBreachWeakSeal();
   if (state.breach.alignment < 100) return alignBreachRig();
-  if (state.breach.clamps < 4) return clampBreachRig();
-  return weldBreachRig();
+  if (currentCrew().key === "engineer") return finishBreachPermanentRepair("Engineer permanently repaired the breach.");
+  return openBreachSealChoice();
 }
 
 function updateTask(dt) {
   if (!state.task) return;
+  if (state.task.type === "fire") {
+    const fire = fireByKey(state.task.fireKey);
+    if (!fire) {
+      state.task = null;
+      return;
+    }
+    if (!isNearFire(fire)) {
+      fire.beingExtinguished = false;
+      state.task = null;
+      log("Fire suppression interrupted.");
+      return;
+    }
+    fire.beingExtinguished = true;
+  }
+  if (state.task.type === "system_repair") {
+    const system = systemByKey(state.task.systemKey);
+    if (!system) {
+      state.task = null;
+      return;
+    }
+    const fire = nearestFire();
+    if (fire) {
+      state.task = null;
+      log("Machine repair interrupted by nearby fire.");
+      startFireExtinguishTask(fire);
+      return;
+    }
+    if (distanceToSystem(system.key) > 1.35) {
+      state.task = null;
+      log("Machine repair interrupted.");
+      return;
+    }
+    if (!systemNeedsRepair(system.key)) {
+      state.task = null;
+      return;
+    }
+  }
   state.task.timer -= dt;
   if (state.task.timer > 0) return;
 
   const task = state.task;
   state.task = null;
+  if (task.type === "fire") {
+    const fire = fireByKey(task.fireKey);
+    extinguishFire(fire);
+  }
+  if (task.type === "system_repair") {
+    const system = systemByKey(task.systemKey);
+    if (system) {
+      repairSystem(system.key, 100);
+      sfx("repair");
+      addFloatingText("REPAIRED", cellCenter(system.x, system.y), "#78f2e1");
+      log(`${system.label} repaired.`);
+    }
+  }
   if (task.type === "reactor") {
+    if (!requireSystemReady("reactor", "boosting reactor")) return;
     const boostBonus = currentCrew().key === "engineer" ? 2 : 1;
     state.reactorBoostBonus = Math.max(activeReactorBoostBonus(), boostBonus);
     state.reactorBoostTimer = 120;
@@ -3038,6 +3311,7 @@ function updateTask(dt) {
     log(`Boost Reactor active: +${state.reactorBoostBonus} energy for 120s.`);
   }
   if (task.type === "shield_boost") {
+    if (!requireSystemReady("shields", "boosting shields")) return;
     state.shieldBoostBonus = Math.max(activeShieldBoostBonus(), 1);
     state.shieldBoostTimer = AUX_BOOST_DURATION;
     repairSystem("shields", 6);
@@ -3046,6 +3320,7 @@ function updateTask(dt) {
     log("Shield boost active: +1 shield level for 60s.");
   }
   if (task.type === "engine_boost") {
+    if (!requireSystemReady("engines", "boosting engines")) return;
     state.engineBoostBonus = Math.max(activeEngineBoostBonus(), 1);
     state.engineBoostTimer = AUX_BOOST_DURATION;
     repairSystem("engines", 6);
@@ -3054,6 +3329,7 @@ function updateTask(dt) {
     log("Engine boost active: improved dodge for 60s.");
   }
   if (task.type === "evasive") {
+    if (!requireSystemReady("pilot", "evasive maneuvers") || !requireSystemReady("engines", "evasive maneuvers")) return;
     const dodgeBonus = currentCrew().key === "pilot" ? 0.5 : 0.25;
     state.power.evasiveTimer = EVASIVE_BOOST_DURATION;
     state.power.evasiveDodgeBonus = dodgeBonus;
@@ -3093,12 +3369,15 @@ function updateBreachMinigame(dt) {
 }
 
 function updateCombat(dt) {
-  const weaponHealth = systemHealth("weapons") / 100;
+  const weaponsReady = systemReadyForUse("weapons");
+  const weaponHealth = weaponsReady ? systemHealth("weapons") / 100 : 0;
   const reactorHealth = systemHealth("reactor") / 100;
-  const chargeRate = (currentCrew().key === "security" ? balance.weaponChargeSecurity : balance.weaponChargeBase) * (0.45 + weaponHealth * 0.35 + reactorHealth * 0.2) * powerEffect("weapons");
+  const chargeRate = weaponsReady
+    ? (currentCrew().key === "security" ? balance.weaponChargeSecurity : balance.weaponChargeBase) * (0.45 + weaponHealth * 0.35 + reactorHealth * 0.2) * powerEffect("weapons")
+    : 0;
   state.weaponCharge = clamp(state.weaponCharge + chargeRate * dt, 0, 100);
 
-  if (state.enemy && state.autoFire && state.weaponCharge >= 100 && powerLevel("weapons") > 0 && weaponHealth > 0) {
+  if (state.enemy && state.autoFire && state.weaponCharge >= 100 && weaponsReady && effectivePowerLevel("weapons") > 0 && weaponHealth > 0) {
     state.autoFireDelayTimer += dt;
     if (state.autoFireDelayTimer >= AUTO_FIRE_DELAY) {
       fireWeapon(false);
@@ -3116,7 +3395,7 @@ function updateCombat(dt) {
   state.enemy.fireTimer -= dt;
   if (state.enemy.fireTimer <= 0) {
     state.enemy.fireTimer = state.enemy.heavy ? 2.9 : 4;
-    const baseDodge = (currentCrew().key === "pilot" ? 0.23 : 0.1) + powerLevel("engines") * 0.055 + activeEngineDodgeBonus();
+    const baseDodge = (currentCrew().key === "pilot" ? 0.23 : 0.1) + effectivePowerLevel("engines") * 0.055 + activeEngineDodgeBonus();
     const dodge = clamp(baseDodge * (1 + activeEvasiveDodgeBonus()), 0, 0.85);
     if (Math.random() < dodge) {
       log("Pilot evaded incoming fire.");
@@ -3192,8 +3471,14 @@ function updateRoomSimulation(dt) {
     });
   }
 
-  for (const fire of state.fires) {
-    fire.timer += dt;
+  for (const fire of [...state.fires]) {
+    if (!fireAtCell(fire.x, fire.y)) continue;
+    const activelyExtinguishing = state.task?.type === "fire" && state.task.fireKey === fireKey(fire) && isNearFire(fire);
+    fire.beingExtinguished = Boolean(activelyExtinguishing);
+    if (!fire.beingExtinguished) {
+      fire.timer = (fire.timer ?? 0) + dt;
+      if (fire.timer >= FIRE_SPREAD_INTERVAL) spreadFire(fire);
+    }
     const roomName = fire.room || getRoomAtCell(fire.x, fire.y);
     const roomState = getRoomState(roomName);
     const insulationFactor = fireMitigationFactor();
@@ -3202,7 +3487,7 @@ function updateRoomSimulation(dt) {
       pressure: roomState.pressure - dt * 0.15,
     });
     for (const system of systems) {
-      if (system.room === roomName && Math.abs(system.x - fire.x) <= 2 && Math.abs(system.y - fire.y) <= 2) {
+      if (system.room === roomName && Math.abs(system.x - fire.x) <= 1 && Math.abs(system.y - fire.y) <= 1) {
         damageSystem(system.key, dt * balance.fireSystemDamage * fire.intensity * insulationFactor);
       }
     }
@@ -3305,8 +3590,16 @@ function updatePrompt() {
     const stage = breachRepairStage();
     const progress = Math.floor(stage.progress);
     state.prompt = stage.finalChoice
-      ? "Nearby: Hull Breach - choose Seal Only or Use Patch Kit"
+      ? "Nearby: Hull Breach - press E for weak seal or use Patch Kit"
       : `Nearby: Hull Breach - ${stage.label} ${progress}% - press E or use panel controls`;
+    return;
+  }
+  const fire = nearestFire();
+  if (fire) {
+    const spread = Math.floor(clamp((fire.timer ?? 0) / FIRE_SPREAD_INTERVAL, 0, 1) * 100);
+    state.prompt = fire.beingExtinguished
+      ? "Nearby: Fire - extinguishing"
+      : `Nearby: Fire - press E to extinguish - spread ${spread}%`;
     return;
   }
   const storageCrate = nearestStorageCrate();
@@ -3315,7 +3608,11 @@ function updatePrompt() {
     return;
   }
   const system = nearestSystem();
-  state.prompt = system ? `Nearby: ${system.label} - press E` : "";
+  state.prompt = system
+    ? systemNeedsRepair(system.key)
+      ? `Nearby: ${systemRepairLabel(system)} - press E to repair`
+      : `Nearby: ${system.label} - press E`
+    : "";
 }
 
 function roomHazardSummary(roomName) {
@@ -3364,7 +3661,7 @@ function commandTooltip(command, element = null) {
     "debug-close": "Back - return to the pause menu.",
     sound: "Sound - toggle all audio playback.",
     fullscreen: "Fullscreen - toggle browser fullscreen.",
-    use: "Use - interact with the nearest system, crate, or hull breach.",
+    use: "Use - interact with the nearest system, crate, fire, or hull breach.",
     fire: "Fire - shoot the current enemy when weapon charge is full.",
     galaxy: "Galaxy Map - open or close jump choices.",
     inventory: "Inventory - open or close the active crew inventory.",
@@ -3379,10 +3676,10 @@ function commandTooltip(command, element = null) {
     "craft-parts": "Parts - craft repair parts from available materials.",
     "research-fire": "Fire Insulation - costs 3 Metal. Research time: 3 seconds. Effect: halves fire damage and oxygen drain.",
     "isolate-breach": "Isolate - close linked bulkheads around the breached room.",
-    "breach-align": "Align - time the marker inside the safe zone. Hold Space to speed the marker. Engineers get a wider zone and slower marker.",
+    "breach-align": "Align - press E when the marker is inside the green zone. Hold Space to speed the marker. Engineers repair permanently at 100%.",
     "breach-clamp": "Clamp - lock the highlighted clamp around the breach. Wrong clamps give feedback.",
     "breach-weld": "Weld - Engineers permanently repair at 100%. Other crew seal the breach and then choose a finish.",
-    "breach-seal-only": "Seal Only - closes the breach but leaves a weak seal with higher reopen chance.",
+    "breach-seal-only": "Seal Only - closes the breach but leaves a weak seal with 50% higher reopen weight.",
     "breach-patch-kit": "Use Patch Kit - consumes one carried Patch Kit and permanently repairs the breach.",
     "seal-breach": "Route - move the active crew toward the hull breach.",
     "patch-hull": "Patch Hull - spend one Patch Kit to apply emergency hull repair near an active breach.",
@@ -3498,8 +3795,8 @@ function renderBreachRigPreview(roomState) {
   const clampCount = state.breach.clamps;
   const lockedClamps = state.breach.lockedClamps ?? [];
   const nextClamp = nextRequiredClamp();
-  const clampStage = state.breach.patched && clampCount < 4 && !state.breach.finalChoice;
-  const stage = state.breach.finalChoice ? "FINAL" : state.breach.alignment < 100 ? "ALIGN" : state.breach.clamps < 4 ? "CLAMP" : "WELD";
+  const clampStage = false;
+  const stage = state.breach.finalChoice ? "FINISH" : state.breach.alignment < 100 ? "ALIGN" : "SEAL";
   const pressure = Math.floor(roomState.pressure);
   return `
     <div class="breach-rig-preview severity-${state.breach.severity}">
@@ -3563,14 +3860,10 @@ function renderBreachActionStrip() {
     ? "seal-breach"
     : stage.finalChoice
       ? "breach-seal-only"
-      : state.breach.alignment < 100
-        ? "breach-align"
-        : state.breach.clamps < 4
-          ? "breach-clamp"
-          : "breach-weld";
-  const disabled = near && (stage.finalChoice || busy) ? " disabled" : "";
+      : "breach-align";
+  const disabled = near && busy ? " disabled" : "";
   const actionLabel = near
-    ? stage.finalChoice ? "Choose" : busy ? "Working" : stage.shortLabel
+    ? stage.finalChoice ? "Seal Only" : busy ? "Working" : stage.shortLabel
     : "Route";
   return `
     <span class="breach-alert ${stage.finalChoice ? "blocked" : ""}">
@@ -3586,15 +3879,21 @@ function renderBreachPanel() {
   const finalChoice = stage.finalChoice;
   const carriedPatchKits = countItemInSlots(activeCrewInventory(), "patch_kit");
   const canAlign = !finalChoice && state.breach.alignment < 100;
-  const canClamp = !finalChoice && state.breach.alignment >= 100 && state.breach.clamps < 4;
-  const canWeld = !finalChoice && state.breach.clamps >= 4;
   const roomState = getRoomState(state.breach.room);
-  const statusLabel = finalChoice ? "Sealed - choose finish" : state.breach.reopenedWeakSeal ? "Weak seal reopened" : "Active breach";
-  const finalChoiceNote = finalChoice
-    ? `<div class="breach-final-choice" ${tooltipAttr("Final breach choice - Seal Only closes the breach but leaves a weak seal. Use Patch Kit consumes a carried kit and repairs it permanently.")}>
-        <strong>Final seal choice</strong>
-        <span>Seal Only leaves a weak seal. Patch Kit makes it permanent.</span>
+  const statusLabel = finalChoice ? "Patch seated - choose finish" : state.breach.reopenedWeakSeal ? "Weak seal reopened" : "Active breach";
+  const breachInstructions = finalChoice
+    ? `<div class="breach-final-choice" ${tooltipAttr("Patch finish - pressing E or Seal Only closes the breach with a weak seal and 50% higher reopen weight. Use Patch Kit consumes a carried kit and repairs it permanently.")}>
+        <strong>Patch finish</strong>
+        <span>Press E / Seal Only to close with a weak seal: 50% higher reopen chance.</span>
+        <span>Use Patch Kit consumes a carried kit for permanent repair.</span>
       </div>`
+    : `<div class="breach-instructions" ${tooltipAttr("Align - press E when the marker is inside the green zone. Hold Space to speed the marker.")}>
+        <strong>Repair check</strong>
+        <span>Press E on green. Hold Space to speed the marker.</span>
+        <span>Engineer repairs permanently at 100%. Other crew can only repair permanently with a carried Patch Kit.</span>
+      </div>`;
+  const finalChoiceNote = finalChoice
+    ? ""
     : "";
   const linkedBulkheads = connectedBulkheads(state.breach.room)
     .map((bulkhead) => `${bulkhead.label}: ${bulkheadIsClosed(bulkhead) ? "sealed" : "open"}`)
@@ -3603,32 +3902,27 @@ function renderBreachPanel() {
     <section class="panel breach-panel mini-console" ${popupStyle("breach")}>
       ${draggableHeader("breach", "Hull Breach", state.breach.room)}
       ${renderBreachRigPreview(roomState)}
-      <div class="diagnostic-grid" ${tooltipAttr(`Hull Breach - ${state.breach.severity}. Patch alignment, set 4 clamps, then weld. Pressure ${Math.floor(roomState.pressure)}%, oxygen ${Math.floor(roomState.oxygen)}%.`)}>
+      <div class="diagnostic-grid" ${tooltipAttr(`Hull Breach - ${state.breach.severity}. Press E when the marker is inside the green zone. Pressure ${Math.floor(roomState.pressure)}%, oxygen ${Math.floor(roomState.oxygen)}%.`)}>
         <span>Pressure</span><strong>${Math.floor(roomState.pressure)}%</strong>
         <span>Oxygen</span><strong>${Math.floor(roomState.oxygen)}%</strong>
         <span>Severity</span><strong>${state.breach.severity}</strong>
         <span>Alignment</span><strong>${Math.floor(state.breach.alignment)}%</strong>
-        <span>Clamps</span><strong>${state.breach.clamps}/4</strong>
-        <span>Weld</span><strong>${Math.floor(state.breach.weld)}%</strong>
         <span>Status</span><strong>${statusLabel}</strong>
         <span>Next Step</span><strong>${stage.label}</strong>
         <span>Carried Kits</span><strong>${carriedPatchKits}</strong>
       </div>
+      ${breachInstructions}
       <div class="breach-minigame">
         ${renderBreachAlignGame()}
-        ${renderBreachClampGame()}
-        <div class="machine-progress"><div style="width:${state.breach.weld}%"></div></div>
       </div>
       ${finalChoiceNote}
       <div class="subtle">${linkedBulkheads || "No linked bulkheads."}</div>
       <div class="command-row">
         <button class="command" data-command="isolate-breach">Isolate</button>
         ${finalChoice
-          ? `<button class="command" data-command="breach-seal-only" ${tooltipAttr("Seal Only - closes the breach now, restores the room, but leaves a weak seal with higher reopen chance.")}>Seal Only</button>
+          ? `<button class="command" data-command="breach-seal-only" ${tooltipAttr("Seal Only - closes the breach now, restores the room, but leaves a weak seal with 50% higher reopen weight.")}>Seal Only (E)</button>
              <button class="command" data-command="breach-patch-kit"${carriedPatchKits > 0 ? "" : " disabled"} ${tooltipAttr("Use Patch Kit - consumes one carried Patch Kit and permanently repairs this breach.")}>Use Patch Kit</button>`
-          : `<button class="command" data-command="breach-align"${canAlign ? "" : " disabled"}>Align</button>
-             <button class="command" data-command="breach-clamp"${canClamp ? "" : " disabled"}>Lock Clamp</button>
-             <button class="command" data-command="breach-weld"${canWeld ? "" : " disabled"}>Weld</button>`}
+          : `<button class="command" data-command="breach-align"${canAlign ? "" : " disabled"}>Align</button>`}
         <button class="command" data-command="seal-breach">Route</button>
         <button class="command" data-command="inventory">Inventory</button>
       </div>
@@ -3679,6 +3973,8 @@ function galaxyEdgeStatus(from, to) {
 
 function renderPowerPanel() {
   if (!state.powerOpen || state.mode !== "playing") return "";
+  const pilotReady = systemReadyForUse("pilot");
+  const enginesReady = systemReadyForUse("engines");
   const output = reactorOutput();
   const used = powerUsed();
   const spare = Math.max(0, output - used);
@@ -3700,19 +3996,20 @@ function renderPowerPanel() {
     return `
       <div class="power-row">
         <span>${label}</span>
-        <button class="command" data-command="power:${key}:down"${base <= 0 ? " disabled" : ""}>-</button>
+        <button class="command" data-command="power:${key}:down"${base <= 0 || !pilotReady ? " disabled" : ""}>-</button>
         <strong class="power-value">${base}${bonus ? `<small>+${bonus}</small>` : ""}</strong>
-        <button class="command" data-command="power:${key}:up"${spare <= 0 ? " disabled" : ""}>+</button>
+        <button class="command" data-command="power:${key}:up"${spare <= 0 || !pilotReady ? " disabled" : ""}>+</button>
       </div>`;
   }).join("");
+  const repairNote = !pilotReady ? ` | Pilot Console repair required ${Math.floor(systemHealth("pilot"))}%` : "";
   return `
     <section class="panel power-panel mini-console" ${popupStyle("power")}>
       ${draggableHeader("power", "Pilot Power", `${used}/${output}`)}
-      <div class="subtle">Allocated ${used}/${output} reactor output | Spare ${spare}${boostLine ? ` | ${boostLine}` : ""}</div>
+      <div class="subtle">Allocated ${used}/${output} reactor output | Spare ${spare}${boostLine ? ` | ${boostLine}` : ""}${repairNote}</div>
       <div class="power-list">${systemsRows}</div>
       <div class="command-row">
         <button class="command" data-command="auto-fire">${state.autoFire ? "Auto fire is on" : "Auto fire is off"}</button>
-        <button class="command" data-command="evasive"${state.task?.type === "evasive" ? " disabled" : ""}>Evasive</button>
+        <button class="command" data-command="evasive"${state.task?.type === "evasive" || !pilotReady || !enginesReady ? " disabled" : ""}>Evasive</button>
         <button class="command" data-command="galaxy">Galaxy Map</button>
         <button class="command" data-command="power-close">Close</button>
       </div>
@@ -3723,6 +4020,7 @@ function renderPowerPanel() {
 function processorStatusLabel() {
   const processor = state.scrapProcessor;
   const inputScrap = countItemInSlots(state.deviceSlots.scrapProcessorInput, "scrap");
+  if (!systemReadyForUse("scrap_processor")) return `Repair required ${Math.floor(systemHealth("scrap_processor"))}%`;
   if (processor.outputBlocked) return "Output blocked";
   if (processor.active) return `Machine on - processing scrap ${Math.floor(processor.progress * 100)}%`;
   if (!processor.powered) return "Machine off";
@@ -3733,6 +4031,7 @@ function renderProcessorPanel() {
   const processor = state.scrapProcessor;
   const progress = Math.floor(processor.progress * 100);
   const status = processorStatusLabel();
+  const processorReady = systemReadyForUse("scrap_processor");
   return `
     <div class="device-panel processor-device">
       <div class="mini-header inline"><span>Scrap Processor</span><small>${status}</small></div>
@@ -3748,10 +4047,10 @@ function renderProcessorPanel() {
         </div>
       </div>
       <div class="inventory-transfer-row">
-        <button class="command" data-command="processor-load">Load</button>
-        <button class="command" data-command="processor-start">Start</button>
+        <button class="command" data-command="processor-load"${processorReady ? "" : " disabled"}>Load</button>
+        <button class="command" data-command="processor-start"${processorReady ? "" : " disabled"}>Start</button>
         <button class="command" data-command="processor-unload">Unload</button>
-        <button class="command" data-command="processor-power">${processor.powered ? "Turn Off" : "Turn On"}</button>
+        <button class="command" data-command="processor-power"${processorReady || processor.powered ? "" : " disabled"}>${processor.powered ? "Turn Off" : "Turn On"}</button>
       </div>
       ${scrapProcessingSpeedMultiplier() > 1 ? `<div class="subtle bonus-line">Quartermaster bonus active - ${scrapProcessingSpeedMultiplier().toFixed(1)}x processing speed</div>` : ""}
     </div>`;
@@ -3774,16 +4073,17 @@ function renderCraftingResearchPanel() {
   const research = state.research.fireInsulation;
   const progress = Math.floor(research.progress * 100);
   const loadedMetal = countItemInSlots(state.deviceSlots.craftingInput, "metal");
-  const status = research.unlocked ? "Installed" : research.active ? "Researching" : `${research.costMetal} metal`;
+  const craftingReady = systemReadyForUse("crafting_table");
+  const status = !craftingReady ? `Repair required ${Math.floor(systemHealth("crafting_table"))}%` : research.unlocked ? "Installed" : research.active ? "Researching" : `${research.costMetal} metal`;
   return `
     <div class="device-panel crafting-device">
       <div class="mini-header inline"><span>Crafting / Research</span><small>${status}</small></div>
       <div class="slot-heading" ${tooltipAttr(`Upgrade Metal - load ${research.costMetal} Metal to start Fire Insulation research.`)}><span>Upgrade Metal</span><small>${loadedMetal}/${research.costMetal}</small></div>
       ${renderSlotGrid(state.deviceSlots.craftingInput, "craftingIn")}
       <div class="crafting-actions">
-        <button class="command" data-command="craft-kit">Patch Kit</button>
-        <button class="command" data-command="craft-parts">Parts</button>
-        <button class="command" data-command="research-fire" ${research.unlocked || research.active || loadedMetal < research.costMetal ? "disabled" : ""}>Fire Insulation</button>
+        <button class="command" data-command="craft-kit"${craftingReady ? "" : " disabled"}>Patch Kit</button>
+        <button class="command" data-command="craft-parts"${craftingReady ? "" : " disabled"}>Parts</button>
+        <button class="command" data-command="research-fire" ${!craftingReady || research.unlocked || research.active || loadedMetal < research.costMetal ? "disabled" : ""}>Fire Insulation</button>
       </div>
       <div class="research-row" ${tooltipAttr("Fire-Retardant Insulation - reduces fire chance, oxygen drain, and system damage after research completes.")}>
         <span>Fire-retardant insulation</span>
@@ -4158,6 +4458,7 @@ function handleHudCommand(command) {
   if (command === "processor-start") startScrapProcessor();
   if (command === "processor-unload") unloadScrapProcessor();
   if (command === "processor-power") {
+    if (!state.scrapProcessor.powered && !requireSystemReady("scrap_processor", "powering on")) return;
     state.scrapProcessor.powered = !state.scrapProcessor.powered;
     if (!state.scrapProcessor.powered) state.scrapProcessor.active = false;
     log(state.scrapProcessor.powered ? "Scrap Processor powered." : "Scrap Processor shut down.");
@@ -4683,6 +4984,7 @@ function gameInit() {
       return state.breach ? { ...state.breach } : null;
     },
     weakSeals: () => JSON.parse(JSON.stringify(state.weakSeals)),
+    addCarriedItem: (item, amount = 1) => addInventoryItem(item, amount, "character"),
     breachMetrics: (severity = "hole") => ({
       severity,
       align: breachAlignmentMultiplier(severity),
@@ -5153,6 +5455,22 @@ function drawBoostPopups(shake) {
   drawBoostPopup("pilot", "EVASIVE", `+${Math.round(activeEvasiveDodgeBonus() * 100)}% dodge`, state.power.evasiveTimer, new Color(0.62, 0.84, 1, 0.96), shake);
 }
 
+function drawWeakSealMarker(seal, shake) {
+  const p = renderCellCenter(seal.x, seal.y).add(shake);
+  const pulse = 0.78 + Math.sin(time * 4.5 + seal.x * 0.7 + seal.y * 0.35) * 0.08;
+  drawAtlasFrame("breachTiles", weakSealTileFrame(seal), p, vec2(1.02, 1.02), new Color(1, 0.88, 0.58, pulse));
+  drawRect(p, vec2(0.86, 0.86), new Color(1, 0.48, 0.12, 0.14));
+  drawLine(p.add(vec2(-0.34, -0.18)), p.add(vec2(0.34, 0.18)), 0.04, new Color(1, 0.82, 0.3, 0.84));
+  drawLine(p.add(vec2(-0.28, 0.22)), p.add(vec2(0.22, -0.26)), 0.032, new Color(0.22, 0.11, 0.06, 0.72));
+}
+
+function drawWeakSeals(shake) {
+  for (const seal of state.weakSeals ?? []) {
+    if (state.breach && state.breach.x === seal.x && state.breach.y === seal.y && state.breach.room === seal.room) continue;
+    drawWeakSealMarker(seal, shake);
+  }
+}
+
 function drawDecorations(shake) {
   for (const scorch of scorchMarks) drawScorchMark(scorch, shake);
   for (const vent of vents) drawAtlasFrame("tiles", FRAME.tiles.vent, renderCellCenter(vent.x, vent.y).add(shake), vec2(0.62, 0.62));
@@ -5213,6 +5531,7 @@ function drawShip() {
   }
 
   drawBoostPopups(shake);
+  drawWeakSeals(shake);
 
   if (state.breach) {
     const p = renderCellCenter(state.breach.x, state.breach.y).add(shake);
