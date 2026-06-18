@@ -40,6 +40,7 @@ const AUX_BOOST_DURATION = 60;
 const EVASIVE_BOOST_DURATION = 120;
 const HEAVY_BREACH_WARNING_DURATION = 1.15;
 const BREACH_SEVERITIES = ["crack", "hole", "rupture"];
+const WEAK_SEAL_REOPEN_WEIGHT = 1.5;
 const balance = {
   breachPressureDrain: 7.2,
   breachOxygenDrain: 4.4,
@@ -99,6 +100,15 @@ const systems = [
   { key: "life_support", label: "Life Support", room: "Medbay", x: 17, y: 4, kind: "power" },
   { key: "engines", label: "Engines", room: "Engines", x: 11, y: 12, kind: "power" },
   { key: "medbay", label: "Med Device", room: "Medbay", x: 15, y: 5, kind: "heal" },
+];
+
+const breachCells = [
+  { x: 10, y: 2, room: "Bridge" },
+  { x: 5, y: 6, room: "Weapons" },
+  { x: 18, y: 4, room: "Medbay" },
+  { x: 4, y: 12, room: "Workshop" },
+  { x: 19, y: 10, room: "Engineering" },
+  { x: 12, y: 13, room: "Engines" },
 ];
 
 const bulkheads = [
@@ -230,6 +240,7 @@ const UI_SCREEN = {
 const INVENTORY_MAX_STACK = 99;
 const INVENTORY_CLICK_DELAY = 180;
 const INVENTORY_DRAG_THRESHOLD = 6;
+const BREACH_PRIMARY_ACTION_COOLDOWN = 0.28;
 
 let inventorySlotClickTimer = 0;
 let inventoryDragCandidate = null;
@@ -625,21 +636,34 @@ function randomRange(min, max) {
 
 function createGalaxyMap() {
   const nodes = [
-    { id: "start", depth: 0, type: "start", label: "Start", detail: "Current drift lane", risk: "safe", reward: "route", status: "visited", x: 14, y: 50 },
-    { id: "d1_wreck", depth: 1, type: "wreck", label: "Old Wreck", detail: "Known hull markings. Scrap with fire or breach risk.", risk: "low", reward: "scrap", status: "available", x: 44, y: 16 },
-    { id: "d1_distress", depth: 1, type: "distress", label: "Distress Signal", detail: "An old call sign repeats through static.", risk: "medium", reward: "parts", status: "available", x: 44, y: 50 },
-    { id: "d1_raider", depth: 1, type: "raider", label: "Pirate Scout", detail: "Short combat contact. Clean salvage if you win.", risk: "medium", reward: "scrap", status: "available", x: 44, y: 79 },
-    { id: "boss", depth: 2, type: "boss", label: "Pirate Blockade", detail: "Sector exit. The route collapses behind this fight.", risk: "boss", reward: "clear", status: "locked", x: 84, y: 50 },
+    { id: "start", depth: 0, type: "start", label: "Start", detail: "Current drift lane", risk: "safe", reward: "route", status: "visited", x: 13, y: 50 },
+    { id: "d1_wreck", depth: 1, type: "wreck", label: "Old Wreck", detail: "Known hull markings. Scrap with fire or breach risk.", risk: "low", reward: "scrap", status: "available", x: 37, y: 16 },
+    { id: "d1_distress", depth: 1, type: "distress", label: "Distress Signal", detail: "An old call sign repeats through static.", risk: "medium", reward: "parts", status: "available", x: 37, y: 50 },
+    { id: "d1_raider", depth: 1, type: "raider", label: "Pirate Scout", detail: "Short combat contact. Clean salvage if you win.", risk: "medium", reward: "scrap", status: "available", x: 37, y: 81 },
+    { id: "d2_shop", depth: 2, type: "shop", label: "Free Shop", detail: "A station that remembers the ship's old registry.", risk: "safe", reward: "repair", status: "locked", x: 63, y: 14 },
+    { id: "d2_faction", depth: 2, type: "faction", label: "Checkpoint", detail: "Old warrant code: aid, inspection, or a political debt.", risk: "medium", reward: "shield", status: "locked", x: 63, y: 38 },
+    { id: "d2_anomaly", depth: 2, type: "anomaly", label: "Static Anomaly", detail: "Sensor noise hides a cache and system interference.", risk: "high", reward: "parts", status: "locked", x: 63, y: 62 },
+    { id: "d2_heavy", depth: 2, type: "heavy", label: "Heavy Raider", detail: "Hard contact before the sector lock.", risk: "high", reward: "scrap+", status: "locked", x: 63, y: 89 },
+    { id: "boss", depth: 3, type: "boss", label: "Pirate Blockade", detail: "Sector exit. The route collapses behind this fight.", risk: "boss", reward: "clear", status: "locked", x: 84, y: 50 },
   ];
   const edges = [
     { from: "start", to: "d1_wreck" },
     { from: "start", to: "d1_distress" },
     { from: "start", to: "d1_raider" },
-    { from: "d1_wreck", to: "boss" },
-    { from: "d1_distress", to: "boss" },
-    { from: "d1_raider", to: "boss" },
+    { from: "d1_wreck", to: "d2_shop" },
+    { from: "d1_wreck", to: "d2_faction" },
+    { from: "d1_distress", to: "d2_shop" },
+    { from: "d1_distress", to: "d2_faction" },
+    { from: "d1_distress", to: "d2_anomaly" },
+    { from: "d1_distress", to: "d2_heavy" },
+    { from: "d1_raider", to: "d2_anomaly" },
+    { from: "d1_raider", to: "d2_heavy" },
+    { from: "d2_shop", to: "boss" },
+    { from: "d2_faction", to: "boss" },
+    { from: "d2_anomaly", to: "boss" },
+    { from: "d2_heavy", to: "boss" },
   ];
-  return { depth: 0, current: "start", nodes, edges, lastChoice: "", sector: "Outer Accord Lane", maxDepth: 2 };
+  return { depth: 0, current: "start", nodes, edges, lastChoice: "", sector: "Outer Accord Lane", maxDepth: 3 };
 }
 
 function unlockGalaxyDepth(depth) {
@@ -1433,7 +1457,9 @@ function resetGame() {
     autoFire: true,
     autoFireDelayTimer: 0,
     breach: null,
+    weakSeals: [],
     breachTimer: 0,
+    breachInputCooldown: 0,
     heavyBreachWarningTimer: 0,
     heavyBreachWarningDuration: 0,
     heavyBreachWarningSystem: "",
@@ -2112,6 +2138,17 @@ function usePatchKit(carriedOnly = false) {
   return true;
 }
 
+function consumeCarriedPatchKitForBreachRepair() {
+  if (countItemInSlots(activeCrewInventory(), "patch_kit") <= 0) {
+    log("No carried Patch Kit ready.");
+    sfx("inventoryInvalid");
+    return false;
+  }
+  if (!removeItemFromSlots(activeCrewInventory(), "patch_kit", 1)) return false;
+  refreshResourceTotals();
+  return true;
+}
+
 function connectedBulkheads(roomName) {
   return bulkheads.filter((bulkhead) => bulkhead.rooms.includes(roomName));
 }
@@ -2289,8 +2326,10 @@ function baseBreachLeakRate(severity) {
 
 function breachLeakRate(breach) {
   if (!breach) return 0;
+  if (breach.finalChoice || breach.weld >= 100) return 0;
   let rate = baseBreachLeakRate(breach.severity ?? "hole");
   if (breach.patched || breach.sealed) rate *= 0.18;
+  if (breach.clamps > 0) rate *= Math.max(0.35, 1 - breach.clamps * 0.15);
   return rate;
 }
 
@@ -2534,7 +2573,7 @@ function interact() {
   if (state.paused) return;
 
   if (isNearActiveBreach()) {
-    startBreachRepairTask();
+    handleBreachPrimaryAction();
     return;
   }
 
@@ -2620,34 +2659,195 @@ function fireWeapon(manual = false) {
   }
 }
 
+function breachSpotKey(spot) {
+  return `${spot.room}:${spot.x},${spot.y}`;
+}
+
+function weakSealAt(spot) {
+  return state.weakSeals?.find((seal) => seal.room === spot.room && seal.x === spot.x && seal.y === spot.y) ?? null;
+}
+
+function removeWeakSealAt(spot) {
+  if (!state.weakSeals?.length) return false;
+  const key = breachSpotKey(spot);
+  const before = state.weakSeals.length;
+  state.weakSeals = state.weakSeals.filter((seal) => breachSpotKey(seal) !== key);
+  return state.weakSeals.length !== before;
+}
+
+function upsertWeakSealFromBreach(breach) {
+  if (!breach) return null;
+  state.weakSeals ??= [];
+  const existing = weakSealAt(breach);
+  if (existing) {
+    existing.severity = breach.severity;
+    existing.reopened = false;
+    return existing;
+  }
+  const seal = { x: breach.x, y: breach.y, room: breach.room, severity: breach.severity, reopened: false };
+  state.weakSeals.push(seal);
+  return seal;
+}
+
+function weightedChoice(options) {
+  const total = options.reduce((sum, option) => sum + (option.weight ?? 1), 0);
+  let roll = Math.random() * total;
+  for (const option of options) {
+    roll -= option.weight ?? 1;
+    if (roll <= 0) return option;
+  }
+  return options[options.length - 1];
+}
+
+function chooseBreachSpot(roomName = "") {
+  const normalizedRoom = normalizeRoomName(roomName);
+  const baseChoices = normalizedRoom ? breachCells.filter((cell) => cell.room === normalizedRoom) : breachCells;
+  const choices = baseChoices.length ? baseChoices : breachCells;
+  const byKey = new Map(choices.map((cell) => [breachSpotKey(cell), { ...cell, weight: 1, weakSeal: null }]));
+  for (const seal of state.weakSeals ?? []) {
+    if (normalizedRoom && seal.room !== normalizedRoom) continue;
+    const key = breachSpotKey(seal);
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.weight = Math.max(existing.weight, WEAK_SEAL_REOPEN_WEIGHT);
+      existing.weakSeal = seal;
+    } else {
+      byKey.set(key, { ...seal, weight: WEAK_SEAL_REOPEN_WEIGHT, weakSeal: seal });
+    }
+  }
+  return weightedChoice([...byKey.values()]);
+}
+
+function restoreBreachRoom(roomName) {
+  if (roomName) setRoomState(roomName, { pressure: 86, oxygen: Math.max(getRoomState(roomName).oxygen, 82) });
+  state.oxygen = clamp(averageRoomMetric("oxygen"), 0, 100);
+}
+
+function finishBreachPermanentRepair(message = "Breach permanently repaired.") {
+  if (!state.breach) return false;
+  const breach = { ...state.breach };
+  removeWeakSealAt(breach);
+  state.breach = null;
+  state.breachTimer = 0;
+  restoreBreachRoom(breach.room);
+  sfx("repair");
+  addFloatingText("REPAIRED", state.player, "#9dffcf");
+  log(message);
+  return true;
+}
+
+function finishBreachWeakSeal() {
+  if (!state.breach?.finalChoice) {
+    log("Finish the weld before sealing the breach.");
+    return false;
+  }
+  const breach = { ...state.breach };
+  upsertWeakSealFromBreach(breach);
+  state.breach = null;
+  state.breachTimer = 0;
+  restoreBreachRoom(breach.room);
+  sfx("repair");
+  addFloatingText("WEAK SEAL", state.player, "#ffcf8a");
+  log("Breach sealed, but a weak seal remains. That spot is more likely to reopen.");
+  return true;
+}
+
+function finishBreachWithPatchKit() {
+  if (!state.breach?.finalChoice) {
+    log("Finish the weld before using a Patch Kit on the breach.");
+    return false;
+  }
+  if (!consumeCarriedPatchKitForBreachRepair()) return false;
+  return finishBreachPermanentRepair("Patch Kit fused the breach into a permanent repair.");
+}
+
+function shuffleClampOrder() {
+  const order = [0, 1, 2, 3];
+  for (let index = order.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [order[index], order[swapIndex]] = [order[swapIndex], order[index]];
+  }
+  return order;
+}
+
+function retargetBreachAlignment(breach = state.breach) {
+  if (!breach) return;
+  breach.alignTarget = randomRange(0.24, 0.76);
+}
+
+function initializeBreachMinigame(breach) {
+  breach.alignCursor = randomRange(0.08, 0.92);
+  breach.alignDirection = Math.random() < 0.5 ? -1 : 1;
+  breach.alignFeedback = "";
+  breach.alignFeedbackTimer = 0;
+  retargetBreachAlignment(breach);
+  breach.clampOrder = shuffleClampOrder();
+  breach.lockedClamps = [];
+  breach.nextClamp = breach.clampOrder[0];
+  breach.clampFeedback = "";
+  breach.clampFeedbackTimer = 0;
+}
+
+function alignMarkerSpeed(breach = state.breach) {
+  if (!breach) return 0;
+  const severitySpeed = breach.severity === "crack" ? 0.56 : breach.severity === "rupture" ? 0.86 : 0.68;
+  const roleFactor = currentCrew().key === "engineer" ? 0.8 : 1;
+  const spaceFactor = isBreachAlignStageActive() && isDown("Space", " ") ? 1.85 : 1;
+  return severitySpeed * roleFactor * spaceFactor;
+}
+
+function alignTargetWidth(breach = state.breach) {
+  if (!breach) return 0.16;
+  const base = breach.severity === "crack" ? 0.2 : breach.severity === "rupture" ? 0.14 : 0.17;
+  return base * (currentCrew().key === "engineer" ? 1.28 : 1);
+}
+
+function setBreachFeedback(kind, text) {
+  if (!state.breach) return;
+  state.breach.alignFeedback = kind;
+  state.breach.alignFeedbackText = text;
+  state.breach.alignFeedbackTimer = 0.75;
+}
+
+function setClampFeedback(kind, text) {
+  if (!state.breach) return;
+  state.breach.clampFeedback = kind;
+  state.breach.clampFeedbackText = text;
+  state.breach.clampFeedbackTimer = 0.85;
+}
+
+function nextRequiredClamp(breach = state.breach) {
+  if (!breach) return 0;
+  breach.clampOrder ??= [0, 1, 2, 3];
+  breach.lockedClamps ??= [];
+  breach.nextClamp = breach.clampOrder[breach.lockedClamps.length] ?? breach.clamps ?? 0;
+  return breach.nextClamp;
+}
+
 function spawnBreach(roomName = "", forcedSeverity = "") {
   if (state.breach) return false;
-  const normalizedRoom = normalizeRoomName(roomName);
-  const cells = [
-    { x: 10, y: 2, room: "Bridge" },
-    { x: 5, y: 6, room: "Weapons" },
-    { x: 18, y: 4, room: "Medbay" },
-    { x: 4, y: 12, room: "Workshop" },
-    { x: 19, y: 10, room: "Engineering" },
-    { x: 12, y: 13, room: "Engines" },
-  ];
-  const choices = normalizedRoom ? cells.filter((cell) => cell.room === normalizedRoom) : cells;
-  const choice = (choices.length ? choices : cells)[Math.floor(Math.random() * (choices.length ? choices.length : cells.length))];
+  const choice = chooseBreachSpot(roomName);
+  if (choice.weakSeal) choice.weakSeal.reopened = true;
   const severity = BREACH_SEVERITIES.includes(forcedSeverity)
     ? forcedSeverity
+    : choice.weakSeal?.severity && BREACH_SEVERITIES.includes(choice.weakSeal.severity)
+      ? choice.weakSeal.severity
     : BREACH_SEVERITIES[Math.floor(Math.random() * BREACH_SEVERITIES.length)];
   state.breach = {
-    ...choice,
+    x: choice.x,
+    y: choice.y,
+    room: choice.room,
     severity,
     alignment: 0,
     clamps: 0,
     weld: 0,
     patched: false,
     sealed: false,
-    needsEngineer: false,
-    needs_engineer: false,
+    finalChoice: false,
+    reopenedWeakSeal: Boolean(choice.weakSeal),
     integrity: 100,
   };
+  initializeBreachMinigame(state.breach);
   state.breachTimer = 0;
   addScreenShake(0.48, 0.48, 78);
   sfx("breach");
@@ -2660,54 +2860,55 @@ function spawnBreach(roomName = "", forcedSeverity = "") {
 }
 
 function completeBreachRepair() {
-  if (!state.breach) return false;
-  const roomName = state.breach.room;
-  state.breach = null;
-  if (roomName) setRoomState(roomName, { pressure: 86, oxygen: Math.max(getRoomState(roomName).oxygen, 82) });
-  state.oxygen = clamp(averageRoomMetric("oxygen"), 0, 100);
-  sfx("repair");
-  addFloatingText("SEALED", state.player, "#9dffcf");
-  log("Breach sealed.");
-  return true;
+  return finishBreachPermanentRepair();
 }
 
 function isNearActiveBreach(range = 1.25) {
   return Boolean(state.breach && state.player.distance(cellCenter(state.breach.x, state.breach.y)) < range);
 }
 
+function isBreachAlignStageActive() {
+  return Boolean(state.breach && isNearActiveBreach() && state.breach.alignment < 100 && !state.breach.finalChoice);
+}
+
 function breachRepairStage(breach = state.breach) {
-  if (!breach) return { label: "", shortLabel: "", progress: 0, blocked: false };
-  if (breach.needsEngineer || breach.needs_engineer) {
-    return {
-      label: currentCrew().key === "engineer" ? "Final weld" : "Engineer required",
-      shortLabel: currentCrew().key === "engineer" ? "Final" : "Engineer",
-      progress: breach.integrity ?? 40,
-      blocked: currentCrew().key !== "engineer",
-    };
-  }
+  if (!breach) return { label: "", shortLabel: "", progress: 0, blocked: false, finalChoice: false };
+  if (breach.finalChoice) return { label: "Choose final seal", shortLabel: "Choice", progress: 100, blocked: false, finalChoice: true };
   if (breach.alignment < 100) {
-    return { label: "Align breach", shortLabel: "Align", progress: breach.alignment, blocked: false };
+    return { label: "Align breach", shortLabel: "Align", progress: breach.alignment, blocked: false, finalChoice: false };
   }
   if (breach.clamps < 4) {
-    return { label: "Set clamp", shortLabel: "Clamp", progress: (breach.clamps / 4) * 100, blocked: false };
+    return { label: "Set clamp", shortLabel: "Clamp", progress: (breach.clamps / 4) * 100, blocked: false, finalChoice: false };
   }
-  return { label: "Weld breach", shortLabel: "Weld", progress: breach.weld, blocked: false };
+  return { label: "Weld breach", shortLabel: "Weld", progress: breach.weld, blocked: false, finalChoice: false };
 }
 
 function startBreachRepairTask(autoContinue = false) {
   if (!state.breach || !isNearActiveBreach()) return false;
-  if (state.task?.type === "breach") return true;
   const stage = breachRepairStage();
-  if (stage.blocked) {
-    log("Engineer required for final weld.");
+  if (stage.finalChoice) {
+    log("Choose Seal Only or Use Patch Kit to finish the breach.");
     sfx("inventoryInvalid");
     return false;
   }
-  const duration = currentCrew().key === "engineer" ? 2.1 : 3.4;
-  state.task = { type: "breach", label: stage.label, timer: duration, duration };
-  sfx("taskStarted");
-  log(autoContinue ? `${stage.label} continuing.` : `${stage.label}.`);
-  return true;
+  const advanced = advanceBreachRepairStep();
+  if (advanced && autoContinue) log(`${stage.label} advanced.`);
+  return advanced;
+}
+
+function handleBreachPrimaryAction() {
+  if (!state.breach || !isNearActiveBreach()) return false;
+  if (state.breachInputCooldown > 0) return false;
+
+  const stage = breachRepairStage();
+  state.breachInputCooldown = BREACH_PRIMARY_ACTION_COOLDOWN;
+  if (stage.finalChoice) {
+    log("Choose Seal Only or Use Patch Kit to finish the breach.");
+    sfx("inventoryInvalid");
+    return false;
+  }
+
+  return advanceBreachRepairStep();
 }
 
 function alignBreachRig() {
@@ -2716,23 +2917,45 @@ function alignBreachRig() {
     log("Emergency patch is already aligned.");
     return false;
   }
-  const roomPressure = getRoomState(state.breach.room).pressure;
-  const pressureFactor = roomPressure > 65 ? 0.65 : 1;
-  const roleFactor = currentCrew().key === "engineer" ? 1.15 : 1;
-  const gain = 34 * pressureFactor * breachAlignmentMultiplier(state.breach.severity) * roleFactor;
+  state.breach.alignCursor ??= 0.5;
+  state.breach.alignTarget ??= 0.5;
+  const cursor = state.breach.alignCursor;
+  const target = state.breach.alignTarget;
+  const width = alignTargetWidth();
+  const distance = Math.abs(cursor - target);
+  const engineerFactor = currentCrew().key === "engineer" ? 1.12 : 1;
+  let gain = 0;
+  if (distance <= width / 2) {
+    gain = 35 * engineerFactor;
+    setBreachFeedback("success", "Aligned");
+    sfx("repair");
+    addFloatingText("ALIGN", state.player, "#9dffcf");
+    log(`Alignment hit: +${Math.floor(gain)}%.`);
+  } else if (distance <= width / 2 + 0.12) {
+    gain = 15 * engineerFactor;
+    setBreachFeedback("near", "Near miss");
+    sfx("bulkheadClose");
+    addFloatingText("NEAR", state.player, "#ffcf8a");
+    log(`Near miss: +${Math.floor(gain)}% alignment.`);
+  } else {
+    setBreachFeedback("miss", "Miss");
+    sfx("inventoryInvalid");
+    addScreenShake(0.08, 0.1, 78);
+    log("Alignment missed. Time the marker inside the green zone.");
+  }
   state.breach.alignment = clamp(state.breach.alignment + gain, 0, 100);
+  retargetBreachAlignment();
   if (state.breach.alignment >= 100) {
     state.breach.patched = true;
     state.breach.sealed = true;
+    state.breach.alignment = 100;
+    setBreachFeedback("success", "Patch seated");
     log("Emergency patch seated. Leak reduced.");
-  } else {
-    log(`Breach alignment ${Math.floor(state.breach.alignment)}%.`);
   }
-  sfx("repair");
   return true;
 }
 
-function clampBreachRig() {
+function clampBreachRig(clampIndex = null) {
   if (!state.breach) return false;
   if (!state.breach.patched) {
     log("Align the emergency patch first.");
@@ -2742,8 +2965,22 @@ function clampBreachRig() {
     log("All breach clamps are set.");
     return false;
   }
-  state.breach.clamps += 1;
+  const expected = nextRequiredClamp();
+  const selected = clampIndex == null ? expected : Number.parseInt(clampIndex, 10);
+  if (selected !== expected) {
+    setClampFeedback("miss", currentCrew().key === "engineer" ? "Wrong clamp caught" : "Wrong clamp");
+    sfx("inventoryInvalid");
+    if (currentCrew().key !== "engineer") addScreenShake(0.07, 0.09, 72);
+    log(currentCrew().key === "engineer" ? "Wrong clamp, but the Engineer keeps the rig steady." : "Wrong clamp. Lock the highlighted clamp.");
+    return false;
+  }
+  state.breach.lockedClamps ??= [];
+  if (!state.breach.lockedClamps.includes(expected)) state.breach.lockedClamps.push(expected);
+  state.breach.clamps = state.breach.lockedClamps.length;
+  state.breach.nextClamp = state.breach.clampOrder?.[state.breach.clamps] ?? state.breach.clamps;
+  setClampFeedback("success", `Clamp ${state.breach.clamps}/4`);
   sfx("bulkheadClose");
+  addFloatingText("CLAMP", state.player, "#9dffcf");
   log(state.breach.clamps >= 4 ? "All clamps locked. Ready to weld." : `Clamp ${state.breach.clamps}/4 locked.`);
   return true;
 }
@@ -2754,12 +2991,9 @@ function weldBreachRig() {
     log("All clamps must be locked before welding.");
     return false;
   }
-  if (state.breach.needsEngineer || state.breach.needs_engineer) {
-    if (currentCrew().key !== "engineer") {
-      log("Engineer required for final weld.");
-      return false;
-    }
-    return completeBreachRepair();
+  if (state.breach.finalChoice) {
+    log("Choose Seal Only or Use Patch Kit to finish the breach.");
+    return false;
   }
   const roleFactor = currentCrew().key === "engineer" ? 1.15 : 1;
   const gain = 36 * breachWeldMultiplier(state.breach.severity) * roleFactor;
@@ -2767,14 +3001,13 @@ function weldBreachRig() {
   sfx("repair");
   log(`Breach weld ${Math.floor(state.breach.weld)}%.`);
   if (state.breach.weld >= 100) {
-    if (currentCrew().key === "engineer") completeBreachRepair();
+    if (currentCrew().key === "engineer") finishBreachPermanentRepair("Engineer permanently repaired the breach.");
     else {
       state.breach.sealed = true;
       state.breach.patched = true;
-      state.breach.integrity = 40;
-      state.breach.needsEngineer = true;
-      state.breach.needs_engineer = true;
-      log("Breach sealed temporarily at 40%. Engineer must finish it.");
+      state.breach.finalChoice = true;
+      addFloatingText("SEAL READY", state.player, "#ffcf8a");
+      log("Breach sealed. Choose Seal Only for a weak seal or spend a carried Patch Kit for permanent repair.");
     }
   }
   return true;
@@ -2782,6 +3015,7 @@ function weldBreachRig() {
 
 function advanceBreachRepairStep() {
   if (!state.breach) return false;
+  if (state.breach.finalChoice) return false;
   if (state.breach.alignment < 100) return alignBreachRig();
   if (state.breach.clamps < 4) return clampBreachRig();
   return weldBreachRig();
@@ -2834,9 +3068,27 @@ function updateTask(dt) {
       return;
     }
     const advanced = advanceBreachRepairStep();
-    if (advanced && state.breach && isNearActiveBreach(1.35) && !breachRepairStage().blocked) {
+    if (advanced && state.breach && isNearActiveBreach(1.35) && !breachRepairStage().finalChoice) {
       startBreachRepairTask(true);
     }
+  }
+}
+
+function updateBreachMinigame(dt) {
+  const breach = state.breach;
+  if (!breach) return;
+  if (breach.alignFeedbackTimer > 0) breach.alignFeedbackTimer = Math.max(0, breach.alignFeedbackTimer - dt);
+  if (breach.clampFeedbackTimer > 0) breach.clampFeedbackTimer = Math.max(0, breach.clampFeedbackTimer - dt);
+  if (breach.alignment >= 100 || breach.finalChoice) return;
+  breach.alignCursor ??= 0.5;
+  breach.alignDirection ??= 1;
+  breach.alignCursor += breach.alignDirection * alignMarkerSpeed(breach) * dt;
+  if (breach.alignCursor >= 1) {
+    breach.alignCursor = 1;
+    breach.alignDirection = -1;
+  } else if (breach.alignCursor <= 0) {
+    breach.alignCursor = 0;
+    breach.alignDirection = 1;
   }
 }
 
@@ -3000,9 +3252,10 @@ function updateInput(dt) {
   }
   if (state.paused) return;
 
+  state.breachInputCooldown = Math.max(0, (state.breachInputCooldown || 0) - dt);
   if (wasPressed("KeyE", "e")) interact();
   if (wasPressed("Tab")) toggleInventory();
-  if (wasPressed("Space", " ")) fireWeapon(true);
+  if (wasPressed("Space", " ") && !isBreachAlignStageActive()) fireWeapon(true);
   const input = vec2(
     (isDown("KeyD", "d", "ArrowRight") ? 1 : 0) - (isDown("KeyA", "a", "ArrowLeft") ? 1 : 0),
     (isDown("KeyS", "s", "ArrowDown") ? 1 : 0) - (isDown("KeyW", "w", "ArrowUp") ? 1 : 0),
@@ -3051,7 +3304,9 @@ function updatePrompt() {
   if (isNearActiveBreach()) {
     const stage = breachRepairStage();
     const progress = Math.floor(stage.progress);
-    state.prompt = `Nearby: Hull Breach - ${stage.label}${stage.blocked ? "" : ` ${progress}%`} - press E`;
+    state.prompt = stage.finalChoice
+      ? "Nearby: Hull Breach - choose Seal Only or Use Patch Kit"
+      : `Nearby: Hull Breach - ${stage.label} ${progress}% - press E or use panel controls`;
     return;
   }
   const storageCrate = nearestStorageCrate();
@@ -3124,9 +3379,11 @@ function commandTooltip(command, element = null) {
     "craft-parts": "Parts - craft repair parts from available materials.",
     "research-fire": "Fire Insulation - costs 3 Metal. Research time: 3 seconds. Effect: halves fire damage and oxygen drain.",
     "isolate-breach": "Isolate - close linked bulkheads around the breached room.",
-    "breach-align": "Align - apply the emergency patch until alignment reaches 100%.",
-    "breach-clamp": "Clamp - lock one of four clamps after alignment is complete.",
-    "breach-weld": "Weld - finish the breach repair. Non-engineers may require an Engineer for final weld.",
+    "breach-align": "Align - time the marker inside the safe zone. Hold Space to speed the marker. Engineers get a wider zone and slower marker.",
+    "breach-clamp": "Clamp - lock the highlighted clamp around the breach. Wrong clamps give feedback.",
+    "breach-weld": "Weld - Engineers permanently repair at 100%. Other crew seal the breach and then choose a finish.",
+    "breach-seal-only": "Seal Only - closes the breach but leaves a weak seal with higher reopen chance.",
+    "breach-patch-kit": "Use Patch Kit - consumes one carried Patch Kit and permanently repairs the breach.",
     "seal-breach": "Route - move the active crew toward the hull breach.",
     "patch-hull": "Patch Hull - spend one Patch Kit to apply emergency hull repair near an active breach.",
     "patch-hull-carried": "Patch Hull - spend one carried Patch Kit to restore hull integrity.",
@@ -3140,6 +3397,7 @@ function commandTooltip(command, element = null) {
     "test-breach": "Test hull breach - debug spawn a hull breach.",
   };
   if (staticTips[command]) return staticTips[command];
+  if (command.startsWith("breach-clamp:")) return "Clamp - click the highlighted clamp. Wrong clamps do not advance.";
   if (command.startsWith("crew:")) {
     const index = Number.parseInt(command.slice(5), 10);
     const role = crewRoles[index];
@@ -3238,16 +3496,21 @@ function renderBreachRigPreview(roomState) {
       ? FRAME.breach.patched
       : severityFrame;
   const clampCount = state.breach.clamps;
-  const stage = state.breach.needsEngineer || state.breach.needs_engineer ? "ENGINEER" : state.breach.alignment < 100 ? "ALIGN" : state.breach.clamps < 4 ? "CLAMP" : "WELD";
+  const lockedClamps = state.breach.lockedClamps ?? [];
+  const nextClamp = nextRequiredClamp();
+  const clampStage = state.breach.patched && clampCount < 4 && !state.breach.finalChoice;
+  const stage = state.breach.finalChoice ? "FINAL" : state.breach.alignment < 100 ? "ALIGN" : state.breach.clamps < 4 ? "CLAMP" : "WELD";
   const pressure = Math.floor(roomState.pressure);
   return `
     <div class="breach-rig-preview severity-${state.breach.severity}">
       <div class="breach-target">
         <span class="breach-state-sprite" style="${atlasCssFrame("hull_breach_states_64.png", stateFrame, 64, 6, 72)}"></span>
         ${[0, 1, 2, 3].map((index) => {
-          const locked = index < clampCount;
+          const locked = lockedClamps.includes(index) || (!lockedClamps.length && index < clampCount) || clampCount >= 4;
+          const highlighted = clampStage && index === nextClamp;
           const frame = locked ? FRAME.breachClamps.locked : state.breach.patched ? FRAME.breachClamps.patch : FRAME.breachClamps.open;
-          return `<span class="breach-clamp clamp-${index} ${locked ? "locked" : ""}" style="${atlasCssFrame("hull_breach_clamps_32.png", frame, 32, 4, 24)}"></span>`;
+          const disabled = locked || !clampStage ? " disabled" : "";
+          return `<button class="breach-clamp clamp-${index} ${locked ? "locked" : ""} ${highlighted ? "next" : ""}" data-command="breach-clamp:${index}"${disabled} ${tooltipAttr(highlighted ? "Clamp - click the highlighted clamp to lock it." : "Clamp - wrong clamp gives feedback; lock the highlighted one.")} style="${atlasCssFrame("hull_breach_clamps_32.png", frame, 32, 4, 24)}"></button>`;
         }).join("")}
       </div>
       <div class="breach-readout">
@@ -3257,19 +3520,60 @@ function renderBreachRigPreview(roomState) {
     </div>`;
 }
 
+function renderBreachAlignGame() {
+  const breach = state.breach;
+  if (!breach || breach.alignment >= 100 || breach.finalChoice) return "";
+  const width = alignTargetWidth(breach);
+  const targetLeft = clamp((breach.alignTarget ?? 0.5) - width / 2, 0, 1 - width) * 100;
+  const cursor = clamp(breach.alignCursor ?? 0.5, 0, 1) * 100;
+  const feedbackClass = breach.alignFeedbackTimer > 0 ? ` ${breach.alignFeedback}` : "";
+  const feedbackText = breach.alignFeedbackTimer > 0 ? breach.alignFeedbackText : "Time the marker inside the green zone. Hold Space to speed it up.";
+  const engineerHint = currentCrew().key === "engineer" ? "Engineer advantage: wider zone and slower marker." : "Engineer gets a wider zone and slower marker.";
+  return `
+    <div class="breach-align-game${feedbackClass}" ${tooltipAttr(`Align - time the marker inside the safe zone. Hold Space to speed the marker. ${engineerHint}`)}>
+      <div class="breach-mini-title"><span>Alignment</span><strong>${Math.floor(breach.alignment)}%</strong></div>
+      <div class="align-track">
+        <span class="align-zone" style="left:${targetLeft.toFixed(2)}%; width:${(width * 100).toFixed(2)}%"></span>
+        <span class="align-marker" style="left:${cursor.toFixed(2)}%"></span>
+      </div>
+      <div class="breach-feedback">${feedbackText}</div>
+    </div>`;
+}
+
+function renderBreachClampGame() {
+  const breach = state.breach;
+  if (!breach || breach.alignment < 100 || breach.clamps >= 4 || breach.finalChoice) return "";
+  const nextClamp = nextRequiredClamp();
+  const feedbackClass = breach.clampFeedbackTimer > 0 ? ` ${breach.clampFeedback}` : "";
+  const feedbackText = breach.clampFeedbackTimer > 0 ? breach.clampFeedbackText : `Click highlighted clamp ${breach.clamps + 1}/4.`;
+  return `
+    <div class="breach-clamp-game${feedbackClass}" ${tooltipAttr("Clamp - lock highlighted clamps around the breach. Wrong clamps do not advance; Engineers absorb the mistake better.")}>
+      <div class="breach-mini-title"><span>Clamp sequence</span><strong>${breach.clamps}/4</strong></div>
+      <div class="breach-feedback">Next clamp: ${nextClamp + 1}. ${feedbackText}</div>
+    </div>`;
+}
+
 function renderBreachActionStrip() {
   if (!state.breach) return "";
   const stage = breachRepairStage();
   const roomState = getRoomState(state.breach.room);
   const near = isNearActiveBreach();
   const busy = state.task?.type === "breach";
-  const command = near ? "use" : "seal-breach";
-  const disabled = near && (stage.blocked || busy) ? " disabled" : "";
+  const command = !near
+    ? "seal-breach"
+    : stage.finalChoice
+      ? "breach-seal-only"
+      : state.breach.alignment < 100
+        ? "breach-align"
+        : state.breach.clamps < 4
+          ? "breach-clamp"
+          : "breach-weld";
+  const disabled = near && (stage.finalChoice || busy) ? " disabled" : "";
   const actionLabel = near
-    ? busy ? "Working" : stage.shortLabel
+    ? stage.finalChoice ? "Choose" : busy ? "Working" : stage.shortLabel
     : "Route";
   return `
-    <span class="breach-alert ${stage.blocked ? "blocked" : ""}">
+    <span class="breach-alert ${stage.finalChoice ? "blocked" : ""}">
       <span>Breach ${state.breach.room}</span>
       <strong>${stage.shortLabel} ${Math.floor(stage.progress)}% | P ${Math.floor(roomState.pressure)}%</strong>
       <button class="command compact" data-command="${command}"${disabled}>${actionLabel}</button>
@@ -3277,16 +3581,21 @@ function renderBreachActionStrip() {
 }
 
 function renderBreachPanel() {
-  if (!state.breach || state.mode !== "playing") return "";
+  if (!state.breach || state.mode !== "playing" || !isNearActiveBreach()) return "";
   const stage = breachRepairStage();
-  const needsEngineer = state.breach.needsEngineer || state.breach.needs_engineer;
-  const canAlign = !needsEngineer && state.breach.alignment < 100;
-  const canClamp = !needsEngineer && state.breach.alignment >= 100 && state.breach.clamps < 4;
-  const canWeld = state.breach.clamps >= 4 && !(needsEngineer && currentCrew().key !== "engineer");
+  const finalChoice = stage.finalChoice;
+  const carriedPatchKits = countItemInSlots(activeCrewInventory(), "patch_kit");
+  const canAlign = !finalChoice && state.breach.alignment < 100;
+  const canClamp = !finalChoice && state.breach.alignment >= 100 && state.breach.clamps < 4;
+  const canWeld = !finalChoice && state.breach.clamps >= 4;
   const roomState = getRoomState(state.breach.room);
-  const weldLabel = needsEngineer
-    ? currentCrew().key === "engineer" ? "Final Weld" : "Engineer Required"
-    : "Weld";
+  const statusLabel = finalChoice ? "Sealed - choose finish" : state.breach.reopenedWeakSeal ? "Weak seal reopened" : "Active breach";
+  const finalChoiceNote = finalChoice
+    ? `<div class="breach-final-choice" ${tooltipAttr("Final breach choice - Seal Only closes the breach but leaves a weak seal. Use Patch Kit consumes a carried kit and repairs it permanently.")}>
+        <strong>Final seal choice</strong>
+        <span>Seal Only leaves a weak seal. Patch Kit makes it permanent.</span>
+      </div>`
+    : "";
   const linkedBulkheads = connectedBulkheads(state.breach.room)
     .map((bulkhead) => `${bulkhead.label}: ${bulkheadIsClosed(bulkhead) ? "sealed" : "open"}`)
     .join("<br>");
@@ -3301,20 +3610,25 @@ function renderBreachPanel() {
         <span>Alignment</span><strong>${Math.floor(state.breach.alignment)}%</strong>
         <span>Clamps</span><strong>${state.breach.clamps}/4</strong>
         <span>Weld</span><strong>${Math.floor(state.breach.weld)}%</strong>
+        <span>Status</span><strong>${statusLabel}</strong>
         <span>Next Step</span><strong>${stage.label}</strong>
-        <span>Patch Kits</span><strong>${state.inventory.patchKits}</strong>
+        <span>Carried Kits</span><strong>${carriedPatchKits}</strong>
       </div>
       <div class="breach-minigame">
-        <div class="machine-progress"><div style="width:${state.breach.alignment}%"></div></div>
-        <div class="machine-progress"><div style="width:${state.breach.clamps / 4 * 100}%"></div></div>
+        ${renderBreachAlignGame()}
+        ${renderBreachClampGame()}
         <div class="machine-progress"><div style="width:${state.breach.weld}%"></div></div>
       </div>
+      ${finalChoiceNote}
       <div class="subtle">${linkedBulkheads || "No linked bulkheads."}</div>
       <div class="command-row">
         <button class="command" data-command="isolate-breach">Isolate</button>
-        <button class="command" data-command="breach-align"${canAlign ? "" : " disabled"}>Align</button>
-        <button class="command" data-command="breach-clamp"${canClamp ? "" : " disabled"}>Clamp</button>
-        <button class="command" data-command="breach-weld"${canWeld ? "" : " disabled"}>${weldLabel}</button>
+        ${finalChoice
+          ? `<button class="command" data-command="breach-seal-only" ${tooltipAttr("Seal Only - closes the breach now, restores the room, but leaves a weak seal with higher reopen chance.")}>Seal Only</button>
+             <button class="command" data-command="breach-patch-kit"${carriedPatchKits > 0 ? "" : " disabled"} ${tooltipAttr("Use Patch Kit - consumes one carried Patch Kit and permanently repairs this breach.")}>Use Patch Kit</button>`
+          : `<button class="command" data-command="breach-align"${canAlign ? "" : " disabled"}>Align</button>
+             <button class="command" data-command="breach-clamp"${canClamp ? "" : " disabled"}>Lock Clamp</button>
+             <button class="command" data-command="breach-weld"${canWeld ? "" : " disabled"}>Weld</button>`}
         <button class="command" data-command="seal-breach">Route</button>
         <button class="command" data-command="inventory">Inventory</button>
       </div>
@@ -3615,8 +3929,19 @@ function updateHud() {
       Math.floor(state.breach.weld),
       state.breach.patched,
       state.breach.sealed,
-      state.breach.needsEngineer || state.breach.needs_engineer,
+      state.breach.finalChoice,
+      state.breach.reopenedWeakSeal,
+      Math.floor((state.breach.alignCursor ?? 0) * 100),
+      Math.floor((state.breach.alignTarget ?? 0) * 100),
+      state.breach.alignDirection,
+      state.breach.alignFeedback,
+      Math.ceil((state.breach.alignFeedbackTimer ?? 0) * 10),
+      state.breach.nextClamp,
+      (state.breach.lockedClamps ?? []).join(","),
+      state.breach.clampFeedback,
+      Math.ceil((state.breach.clampFeedbackTimer ?? 0) * 10),
     ] : null,
+    weakSeals: state.weakSeals.map((seal) => [seal.room, seal.x, seal.y, seal.severity, seal.reopened]),
     bulkheads: { ...state.bulkheadClosed },
     task: state.task ? [state.task.type, Math.floor(state.task.timer * 10)] : null,
     rooms: Object.entries(state.roomStates).map(([name, data]) => [name, Math.floor(data.pressure), Math.floor(data.oxygen)]),
@@ -3879,7 +4204,10 @@ function handleHudCommand(command) {
   if (command === "evasive") triggerEvasiveManeuver();
   if (command === "breach-align") alignBreachRig();
   if (command === "breach-clamp") clampBreachRig();
+  if (command.startsWith("breach-clamp:")) clampBreachRig(command.slice(13));
   if (command === "breach-weld") weldBreachRig();
+  if (command === "breach-seal-only") finishBreachWeakSeal();
+  if (command === "breach-patch-kit") finishBreachWithPatchKit();
   if (command === "isolate-breach") isolateBreachRoom();
   if (command === "seal-breach") routeToBreachSeal();
   if (command === "close-bulkheads") setAllBulkheads(true);
@@ -4316,12 +4644,22 @@ function gameInit() {
         hitStopTimer: state.hitStopTimer,
       },
       breach: state.breach ? { ...state.breach } : null,
+      breachInputCooldown: state.breachInputCooldown,
+      weakSeals: JSON.parse(JSON.stringify(state.weakSeals)),
       enemy: state.enemy ? { hull: state.enemy.hull, maxHull: state.enemy.maxHull, heavy: state.enemy.heavy } : null,
     }),
     moveTo: (x, y) => setPathToCell({ x, y }, ""),
     command: (command) => {
       handleHudCommand(command);
       return true;
+    },
+    setCrew: (roleOrIndex) => {
+      const index = typeof roleOrIndex === "number"
+        ? roleOrIndex
+        : crewRoles.findIndex((role) => role.key === roleOrIndex || role.name === roleOrIndex || role.role === roleOrIndex);
+      if (index < 0) return false;
+      state.selectedCrew = clamp(index, 0, crewRoles.length - 1);
+      return currentCrew();
     },
     selectGalaxyNode: (id) => selectGalaxyNode(id),
     clickSystem: (key) => {
@@ -4344,6 +4682,7 @@ function gameInit() {
       spawnBreach(roomName, severity);
       return state.breach ? { ...state.breach } : null;
     },
+    weakSeals: () => JSON.parse(JSON.stringify(state.weakSeals)),
     breachMetrics: (severity = "hole") => ({
       severity,
       align: breachAlignmentMultiplier(severity),
@@ -4356,6 +4695,66 @@ function gameInit() {
       if (step === "clamp") return clampBreachRig();
       if (step === "weld") return weldBreachRig();
       return advanceBreachRepairStep();
+    },
+    setBreachAlignTiming: ({ cursor = 0.5, target = 0.5, direction = 1 } = {}) => {
+      if (!state.breach) return null;
+      state.breach.alignCursor = clamp(cursor, 0, 1);
+      state.breach.alignTarget = clamp(target, 0, 1);
+      state.breach.alignDirection = direction >= 0 ? 1 : -1;
+      return {
+        cursor: state.breach.alignCursor,
+        direction: state.breach.alignDirection,
+        target: state.breach.alignTarget,
+        width: alignTargetWidth(),
+      };
+    },
+    clampBreach: (index = null) => clampBreachRig(index),
+    tickBreachMinigame: (seconds = 1) => {
+      const steps = Math.ceil(seconds * 60);
+      for (let i = 0; i < steps; i += 1) updateBreachMinigame(1 / 60);
+      return state.breach ? { ...state.breach } : null;
+    },
+    prepareBreachFinalChoice: (roomName = "Bridge", severity = "hole") => {
+      if (!state.breach) spawnBreach(roomName, severity);
+      if (!state.breach) return null;
+      state.player = cellCenter(state.breach.x, state.breach.y);
+      state.breach.alignment = 100;
+      state.breach.clamps = 4;
+      state.breach.clampOrder = [0, 1, 2, 3];
+      state.breach.lockedClamps = [0, 1, 2, 3];
+      state.breach.nextClamp = 3;
+      state.breach.weld = 100;
+      state.breach.patched = true;
+      state.breach.sealed = true;
+      state.breach.finalChoice = true;
+      return { ...state.breach };
+    },
+    prepareBreachWeldReady: (roomName = "Bridge", severity = "hole", weld = 96) => {
+      if (!state.breach) spawnBreach(roomName, severity);
+      if (!state.breach) return null;
+      state.player = cellCenter(state.breach.x, state.breach.y);
+      state.breach.alignment = 100;
+      state.breach.clamps = 4;
+      state.breach.clampOrder = [0, 1, 2, 3];
+      state.breach.lockedClamps = [0, 1, 2, 3];
+      state.breach.nextClamp = 3;
+      state.breach.weld = clamp(weld, 0, 100);
+      state.breach.patched = true;
+      state.breach.sealed = true;
+      state.breach.finalChoice = false;
+      return { ...state.breach };
+    },
+    finishBreachWeakSeal: () => finishBreachWeakSeal(),
+    finishBreachWithPatchKit: () => finishBreachWithPatchKit(),
+    setWeakSeals: (seals = []) => {
+      state.weakSeals = seals.map((seal) => ({
+        x: seal.x,
+        y: seal.y,
+        room: seal.room,
+        severity: seal.severity && BREACH_SEVERITIES.includes(seal.severity) ? seal.severity : "hole",
+        reopened: Boolean(seal.reopened),
+      }));
+      return JSON.parse(JSON.stringify(state.weakSeals));
     },
     forceCombatHit: () => {
       if (!state.enemy) startCombat(false);
@@ -4554,6 +4953,7 @@ function gameUpdate() {
   if (state.mode === "playing" && !state.paused) {
     updateDirector(dt);
     updateTask(dt);
+    updateBreachMinigame(dt);
     updatePower(dt);
     updateCombat(dt);
     updateScrapProcessor(dt);
