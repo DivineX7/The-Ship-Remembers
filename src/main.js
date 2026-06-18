@@ -37,6 +37,7 @@ const ENEMY_VIEW_Y = 10.65;
 const BUILD = "v0.1030";
 const AUTO_FIRE_DELAY = 2;
 const AUX_BOOST_DURATION = 60;
+const EVASIVE_BOOST_DURATION = 120;
 const HEAVY_BREACH_WARNING_DURATION = 1.15;
 const BREACH_SEVERITIES = ["crack", "hole", "rupture"];
 const balance = {
@@ -206,19 +207,24 @@ let processorLoopTimer = 0;
 let musicPlayer = null;
 let currentMusicKey = "";
 let currentMusicSource = "";
-const lastMusicSourceByKey = {};
+let currentMusicRequestedStartTime = 0;
+const musicTrackIndexByKey = {
+  peace: 0,
+  battle: 0,
+  win: 0,
+};
 const musicResumeStateByKey = {
   peace: { source: "", time: 0 },
   battle: { source: "", time: 0 },
 };
 const RESUMABLE_MUSIC_KEYS = new Set(["peace", "battle"]);
-const MUSIC_RESTART_NEAR_END_SECONDS = 2;
 const AUDIO_PROFILE = "suno-music-assets-1";
 const UI_SCREEN = {
   title: "title",
   playing: "playing",
   paused: "paused",
   options: "options",
+  debug: "debug",
   gameover: "gameover",
 };
 const INVENTORY_MAX_STACK = 99;
@@ -231,6 +237,8 @@ let inventoryDragging = null;
 let suppressInventoryClick = false;
 let popupDragState = null;
 let zoomDragState = null;
+let suppressPointerCommandClick = "";
+let suppressPointerCommandClickUntil = 0;
 
 const itemMeta = {
   scrap: {
@@ -617,18 +625,21 @@ function randomRange(min, max) {
 
 function createGalaxyMap() {
   const nodes = [
-    { id: "start", depth: 0, type: "start", label: "Start", detail: "Current drift lane", risk: "safe", reward: "route", status: "visited" },
-    { id: "d1_wreck", depth: 1, type: "wreck", label: "Old Wreck", detail: "Known hull markings. Scrap with fire or breach risk.", risk: "low", reward: "scrap", status: "available" },
-    { id: "d1_distress", depth: 1, type: "distress", label: "Distress Signal", detail: "An old call sign repeats through static.", risk: "medium", reward: "parts", status: "available" },
-    { id: "d1_raider", depth: 1, type: "raider", label: "Pirate Scout", detail: "Short combat contact. Clean salvage if you win.", risk: "medium", reward: "scrap", status: "available" },
-    { id: "d2_shop", depth: 2, type: "shop", label: "Free Shop", detail: "A station that remembers the ship's old registry.", risk: "safe", reward: "repair", status: "locked" },
-    { id: "d2_faction", depth: 2, type: "faction", label: "Accord Checkpoint", detail: "Old warrant code: aid, inspection, or a political debt.", risk: "medium", reward: "shield", status: "locked" },
-    { id: "d2_anomaly", depth: 2, type: "anomaly", label: "Static Anomaly", detail: "Sensor noise hides a cache and system interference.", risk: "high", reward: "parts", status: "locked" },
-    { id: "d2_upgrade", depth: 2, type: "upgrade", label: "Upgrade Cache", detail: "Sealed crate keyed to an obsolete patrol frequency.", risk: "medium", reward: "blueprint", status: "locked" },
-    { id: "d2_heavy", depth: 2, type: "heavy", label: "Heavy Raider", detail: "Hard contact before the sector lock.", risk: "high", reward: "scrap+", status: "locked" },
-    { id: "boss", depth: 3, type: "boss", label: "Pirate Blockade", detail: "Sector exit. The route collapses behind this fight.", risk: "boss", reward: "clear", status: "locked" },
+    { id: "start", depth: 0, type: "start", label: "Start", detail: "Current drift lane", risk: "safe", reward: "route", status: "visited", x: 14, y: 50 },
+    { id: "d1_wreck", depth: 1, type: "wreck", label: "Old Wreck", detail: "Known hull markings. Scrap with fire or breach risk.", risk: "low", reward: "scrap", status: "available", x: 44, y: 16 },
+    { id: "d1_distress", depth: 1, type: "distress", label: "Distress Signal", detail: "An old call sign repeats through static.", risk: "medium", reward: "parts", status: "available", x: 44, y: 50 },
+    { id: "d1_raider", depth: 1, type: "raider", label: "Pirate Scout", detail: "Short combat contact. Clean salvage if you win.", risk: "medium", reward: "scrap", status: "available", x: 44, y: 79 },
+    { id: "boss", depth: 2, type: "boss", label: "Pirate Blockade", detail: "Sector exit. The route collapses behind this fight.", risk: "boss", reward: "clear", status: "locked", x: 84, y: 50 },
   ];
-  return { depth: 0, current: "start", nodes, lastChoice: "", sector: "Outer Accord Lane" };
+  const edges = [
+    { from: "start", to: "d1_wreck" },
+    { from: "start", to: "d1_distress" },
+    { from: "start", to: "d1_raider" },
+    { from: "d1_wreck", to: "boss" },
+    { from: "d1_distress", to: "boss" },
+    { from: "d1_raider", to: "boss" },
+  ];
+  return { depth: 0, current: "start", nodes, edges, lastChoice: "", sector: "Outer Accord Lane", maxDepth: 2 };
 }
 
 function unlockGalaxyDepth(depth) {
@@ -693,7 +704,7 @@ function selectGalaxyNode(id) {
   state.galaxyOpen = false;
   sfx("galaxyJumpStart");
   applyGalaxyNode(node);
-  unlockGalaxyDepth(Math.min(node.depth + 1, 3));
+  unlockGalaxyDepth(Math.min(node.depth + 1, galaxy.maxDepth ?? 2));
   return true;
 }
 
@@ -986,42 +997,89 @@ function targetMusicKey() {
   return "peace";
 }
 
-function pickMusicSource(key) {
+function musicSourceAt(key, index = musicTrackIndexByKey[key] ?? 0) {
   const sources = AUDIO_MUSIC[key] ?? [];
   if (!sources.length) return "";
-  if (sources.length === 1) return sources[0];
-  const lastSource = lastMusicSourceByKey[key];
-  const choices = sources.filter((source) => source !== lastSource);
-  return choices[Math.floor(Math.random() * choices.length)] ?? sources[0];
+  return sources[((index % sources.length) + sources.length) % sources.length];
+}
+
+function syncMusicTrackIndex(key, source) {
+  const sources = AUDIO_MUSIC[key] ?? [];
+  const index = sources.indexOf(source);
+  if (index >= 0) musicTrackIndexByKey[key] = index;
+}
+
+function advanceMusicTrack(key, source = currentMusicSource) {
+  const sources = AUDIO_MUSIC[key] ?? [];
+  if (!sources.length) return "";
+  const currentIndex = sources.indexOf(source);
+  const nextIndex = ((currentIndex >= 0 ? currentIndex : musicTrackIndexByKey[key] ?? 0) + 1) % sources.length;
+  musicTrackIndexByKey[key] = nextIndex;
+  const nextSource = sources[nextIndex];
+  if (RESUMABLE_MUSIC_KEYS.has(key)) musicResumeStateByKey[key] = { source: nextSource, time: 0 };
+  return nextSource;
 }
 
 function saveCurrentMusicPosition() {
   if (!musicPlayer || !RESUMABLE_MUSIC_KEYS.has(currentMusicKey) || !currentMusicSource) return;
   const duration = Number.isFinite(musicPlayer.duration) ? musicPlayer.duration : 0;
-  let time = Number.isFinite(musicPlayer.currentTime) ? musicPlayer.currentTime : 0;
-  if (duration > MUSIC_RESTART_NEAR_END_SECONDS && duration - time <= MUSIC_RESTART_NEAR_END_SECONDS) time = 0;
+  let rawTime = Number.isFinite(musicPlayer.currentTime) ? musicPlayer.currentTime : 0;
+  const saved = musicResumeStateByKey[currentMusicKey];
+  if (
+    currentMusicRequestedStartTime > 0
+    && saved?.source === currentMusicSource
+    && rawTime < currentMusicRequestedStartTime - 0.25
+  ) {
+    rawTime = currentMusicRequestedStartTime;
+  }
+  const time = duration > 0 ? Math.min(rawTime, Math.max(0, duration - 0.1)) : rawTime;
+  syncMusicTrackIndex(currentMusicKey, currentMusicSource);
   musicResumeStateByKey[currentMusicKey] = { source: currentMusicSource, time };
 }
 
 function musicStartStateFor(key) {
-  if (!RESUMABLE_MUSIC_KEYS.has(key)) return { source: pickMusicSource(key), time: 0 };
+  const sources = AUDIO_MUSIC[key] ?? [];
+  if (!sources.length) return { source: "", time: 0 };
+  if (!RESUMABLE_MUSIC_KEYS.has(key)) return { source: musicSourceAt(key), time: 0 };
   const saved = musicResumeStateByKey[key];
-  if (saved?.source) return saved;
-  return { source: pickMusicSource(key), time: 0 };
+  if (saved?.source && sources.includes(saved.source)) {
+    syncMusicTrackIndex(key, saved.source);
+    return saved;
+  }
+  const source = musicSourceAt(key);
+  musicResumeStateByKey[key] = { source, time: 0 };
+  return { source, time: 0 };
 }
 
 function setMusicStartTime(player, time) {
   const startTime = Math.max(0, time);
   if (startTime <= 0) return;
+  let attempts = 0;
+  let applied = false;
   const applyTime = () => {
+    if (applied) return;
+    attempts += 1;
     try {
       const duration = Number.isFinite(player.duration) ? player.duration : 0;
       const boundedTime = duration > 0 ? Math.min(startTime, Math.max(0, duration - 0.1)) : startTime;
+      if (Math.abs(player.currentTime - boundedTime) < 0.25) {
+        applied = true;
+        return;
+      }
       player.currentTime = boundedTime;
+      applied = true;
     } catch {}
   };
   if (player.readyState >= 1) applyTime();
-  else player.addEventListener("loadedmetadata", applyTime, { once: true });
+  player.addEventListener("loadedmetadata", applyTime, { once: true });
+  player.addEventListener("canplay", applyTime, { once: true });
+  player.addEventListener("playing", applyTime, { once: true });
+  window.setTimeout(() => {
+    if (attempts < 4) applyTime();
+  }, 120);
+  window.setTimeout(() => {
+    if (attempts < 5) applyTime();
+  }, 420);
 }
 
 function stopMusicAsset(savePosition = true) {
@@ -1031,6 +1089,19 @@ function stopMusicAsset(savePosition = true) {
   musicPlayer = null;
   currentMusicKey = "";
   currentMusicSource = "";
+  currentMusicRequestedStartTime = 0;
+}
+
+function handleMusicEnded(key, source) {
+  if (key !== currentMusicKey || source !== currentMusicSource) return;
+  const sources = AUDIO_MUSIC[key] ?? [];
+  if (!RESUMABLE_MUSIC_KEYS.has(key) && sources.length <= 1) {
+    stopMusicAsset(false);
+    return;
+  }
+  advanceMusicTrack(key, source);
+  stopMusicAsset(false);
+  updateMusicAsset();
 }
 
 function updateMusicAsset() {
@@ -1042,15 +1113,17 @@ function updateMusicAsset() {
   if (!AUDIO_MUSIC[key]?.length) return false;
   try {
     if (currentMusicKey !== key || !musicPlayer) {
+      if (musicPlayer && currentMusicKey !== key) saveCurrentMusicPosition();
       const { source, time } = musicStartStateFor(key);
       if (!source) return false;
-      stopMusicAsset();
+      stopMusicAsset(false);
       musicPlayer = new Audio(source);
-      musicPlayer.loop = key !== "win";
+      musicPlayer.loop = false;
       musicPlayer.preload = "auto";
+      musicPlayer.addEventListener("ended", () => handleMusicEnded(key, source), { once: true });
       currentMusicKey = key;
       currentMusicSource = source;
-      lastMusicSourceByKey[key] = source;
+      currentMusicRequestedStartTime = time;
       setMusicStartTime(musicPlayer, time);
       musicPlayer.play().catch(() => {});
     }
@@ -1336,6 +1409,7 @@ function resetGame() {
     craftingOpen: false,
     popupPositions: {},
     optionsOpen: false,
+    debugOpen: false,
     galaxyOpen: false,
     galaxy: createGalaxyMap(),
     powerOpen: false,
@@ -1347,6 +1421,7 @@ function resetGame() {
       lifeSupport: 1,
       medbay: 0,
       evasiveTimer: 0,
+      evasiveDodgeBonus: 0,
     },
     reactorBoostTimer: 0,
     reactorBoostBonus: 0,
@@ -1365,7 +1440,6 @@ function resetGame() {
     fires: [],
     floaters: [],
     bulkheadClosed: {},
-    mapView: false,
     task: null,
     prompt: "",
     rewardText: "",
@@ -1394,6 +1468,7 @@ function setUiScreen(screen) {
     state.mode = "menu";
     state.paused = false;
     state.optionsOpen = false;
+    state.debugOpen = false;
     stopMusicAsset();
     return;
   }
@@ -1401,6 +1476,7 @@ function setUiScreen(screen) {
     state.mode = "playing";
     state.paused = false;
     state.optionsOpen = false;
+    state.debugOpen = false;
     updateMusicAsset();
     return;
   }
@@ -1408,6 +1484,7 @@ function setUiScreen(screen) {
     state.mode = "playing";
     state.paused = true;
     state.optionsOpen = false;
+    state.debugOpen = false;
     stopMusicAsset();
     return;
   }
@@ -1415,6 +1492,15 @@ function setUiScreen(screen) {
     state.mode = state.mode === "menu" ? "menu" : "playing";
     state.paused = state.mode === "playing";
     state.optionsOpen = true;
+    state.debugOpen = false;
+    stopMusicAsset();
+    return;
+  }
+  if (screen === UI_SCREEN.debug) {
+    state.mode = "playing";
+    state.paused = true;
+    state.optionsOpen = false;
+    state.debugOpen = true;
     stopMusicAsset();
     return;
   }
@@ -1422,6 +1508,7 @@ function setUiScreen(screen) {
     state.mode = "playing";
     state.paused = true;
     state.optionsOpen = false;
+    state.debugOpen = false;
     updateMusicAsset();
   }
 }
@@ -1430,6 +1517,8 @@ function togglePauseScreen() {
   if (state.outcome) return;
   if (state.uiScreen === UI_SCREEN.options) {
     setUiScreen(state.mode === "menu" ? UI_SCREEN.title : UI_SCREEN.paused);
+  } else if (state.uiScreen === UI_SCREEN.debug) {
+    setUiScreen(UI_SCREEN.paused);
   } else if (state.paused) {
     setUiScreen(UI_SCREEN.playing);
   } else {
@@ -1477,7 +1566,6 @@ function applyScenarioFromUrl() {
   } else if (scenario === "panels") {
     beginRun();
     spawnBreach();
-    state.mapView = true;
     state.inventoryOpen = true;
     addInventoryItem("metal", 3, "character");
     addInventoryItem("parts", 2, "storage");
@@ -2089,6 +2177,7 @@ function updateDirector(dt) {
 
 function startCombat(heavy = false) {
   if (state.enemy) return;
+  saveCurrentMusicPosition();
   state.enemy = {
     heavy,
     hull: heavy ? 130 : 80,
@@ -2100,6 +2189,7 @@ function startCombat(heavy = false) {
   state.heavyBreachWarningTimer = 0;
   state.heavyBreachWarningDuration = 0;
   state.heavyBreachWarningSystem = "";
+  updateMusicAsset();
   sfx("warningIncomingEnemy");
   log(heavy ? "Heavy raider contact. Breach warning armed." : "Raider contact. Weapons free.");
 }
@@ -2266,6 +2356,10 @@ function activeEngineDodgeBonus() {
   return state.engineBoostTimer > 0 ? 0.16 : 0;
 }
 
+function activeEvasiveDodgeBonus() {
+  return state.power.evasiveTimer > 0 ? Math.max(0, state.power.evasiveDodgeBonus || 0) : 0;
+}
+
 function baseReactorOutput() {
   const reactorHp = systemHealth("reactor");
   if (reactorHp <= 0) return 1;
@@ -2297,12 +2391,14 @@ function adjustPower(key, delta) {
   const output = reactorOutput();
   if (delta > 0 && powerUsed() >= output) {
     log("Reactor output is fully allocated.");
+    invalidateHud();
     return false;
   }
   const next = clamp(current + delta, 0, output);
   if (next === current) return false;
   state.power[key] = next;
   log(`Power ${key}: ${next}.`);
+  invalidateHud();
   return true;
 }
 
@@ -2317,9 +2413,12 @@ function openPilotPowerMenu(force = false) {
   return true;
 }
 
-function closePilotPowerMenu(cancelEvasive = true, quiet = false) {
+function closePilotPowerMenu(cancelEvasive = false, quiet = false) {
   state.powerOpen = false;
-  if (cancelEvasive) state.power.evasiveTimer = 0;
+  if (cancelEvasive) {
+    state.power.evasiveTimer = 0;
+    state.power.evasiveDodgeBonus = 0;
+  }
   if (cancelEvasive && state.task?.type === "evasive") {
     state.task = null;
     sfx("taskCancelled");
@@ -2333,14 +2432,18 @@ function triggerEvasiveManeuver() {
     log("Open the Pilot Console power menu first.");
     return false;
   }
+  if (state.task) {
+    log("Finish the current task first.");
+    return false;
+  }
   if (powerLevel("engines") <= 0) {
     log("Engines need power for evasive maneuvers.");
     return false;
   }
-  if (state.task?.type === "evasive") return false;
-  state.task = { type: "evasive", label: "Evasive maneuver", timer: 1.4, duration: 1.4 };
+  state.task = { type: "evasive", label: "Evasive", timer: 2, duration: 2 };
   sfx("taskStarted");
-  log("Evasive maneuver plotting.");
+  log("Evasive maneuver charging.");
+  invalidateHud();
   return true;
 }
 
@@ -2510,7 +2613,9 @@ function fireWeapon(manual = false) {
     addInventoryItem("scrap", reward, "storage");
     if (currentCrew().key === "quartermaster") addInventoryItem("parts", 1, "storage");
     showReward(`+${reward} scrap`);
+    saveCurrentMusicPosition();
     state.enemy = null;
+    updateMusicAsset();
     log("Enemy disabled. Salvage recovered.");
   }
 }
@@ -2715,11 +2820,13 @@ function updateTask(dt) {
     log("Engine boost active: improved dodge for 60s.");
   }
   if (task.type === "evasive") {
-    state.power.evasiveTimer = 4.2;
+    const dodgeBonus = currentCrew().key === "pilot" ? 0.5 : 0.25;
+    state.power.evasiveTimer = EVASIVE_BOOST_DURATION;
+    state.power.evasiveDodgeBonus = dodgeBonus;
     state.weaponCharge = Math.max(0, state.weaponCharge - 12);
     sfx("map");
-    addFloatingText("EVASIVE", state.player, "#9ad6ff");
-    log("Evasive maneuver active.");
+    addFloatingText(`EVASIVE +${Math.round(dodgeBonus * 100)}% 2:00`, state.player, "#9ad6ff");
+    log(`Evasive maneuver active: +${Math.round(dodgeBonus * 100)}% dodge for 120s.`);
   }
   if (task.type === "breach") {
     if (!isNearActiveBreach(1.35)) {
@@ -2757,8 +2864,8 @@ function updateCombat(dt) {
   state.enemy.fireTimer -= dt;
   if (state.enemy.fireTimer <= 0) {
     state.enemy.fireTimer = state.enemy.heavy ? 2.9 : 4;
-    const evasiveBonus = state.power.evasiveTimer > 0 ? 0.24 : 0;
-    const dodge = clamp((currentCrew().key === "pilot" ? 0.23 : 0.1) + powerLevel("engines") * 0.055 + evasiveBonus + activeEngineDodgeBonus(), 0, 0.62);
+    const baseDodge = (currentCrew().key === "pilot" ? 0.23 : 0.1) + powerLevel("engines") * 0.055 + activeEngineDodgeBonus();
+    const dodge = clamp(baseDodge * (1 + activeEvasiveDodgeBonus()), 0, 0.85);
     if (Math.random() < dodge) {
       log("Pilot evaded incoming fire.");
       return;
@@ -2798,7 +2905,10 @@ function applyLifeSupport(dt) {
 }
 
 function updatePower(dt) {
-  if (state.power.evasiveTimer > 0) state.power.evasiveTimer = Math.max(0, state.power.evasiveTimer - dt);
+  if (state.power.evasiveTimer > 0) {
+    state.power.evasiveTimer = Math.max(0, state.power.evasiveTimer - dt);
+    if (state.power.evasiveTimer <= 0) state.power.evasiveDodgeBonus = 0;
+  }
   if (state.reactorBoostTimer > 0) {
     state.reactorBoostTimer = Math.max(0, state.reactorBoostTimer - dt);
     if (state.reactorBoostTimer <= 0) state.reactorBoostBonus = 0;
@@ -2893,11 +3003,6 @@ function updateInput(dt) {
   if (wasPressed("KeyE", "e")) interact();
   if (wasPressed("Tab")) toggleInventory();
   if (wasPressed("Space", " ")) fireWeapon(true);
-  if (wasPressed("KeyM", "m")) {
-    state.mapView = !state.mapView;
-    sfx(state.mapView ? "map" : "mapClose");
-    log(state.mapView ? "Tactical map opened." : "Tactical map closed.");
-  }
   const input = vec2(
     (isDown("KeyD", "d", "ArrowRight") ? 1 : 0) - (isDown("KeyA", "a", "ArrowLeft") ? 1 : 0),
     (isDown("KeyS", "s", "ArrowDown") ? 1 : 0) - (isDown("KeyW", "w", "ArrowUp") ? 1 : 0),
@@ -3000,12 +3105,13 @@ function commandTooltip(command, element = null) {
     resume: "Resume - return to real-time control.",
     "mode-menu": "Mode Menu - return to the title crew selection.",
     options: "Options - open or close sound and display settings.",
+    debug: "Debug - open test tools.",
+    "debug-close": "Back - return to the pause menu.",
     sound: "Sound - toggle all audio playback.",
     fullscreen: "Fullscreen - toggle browser fullscreen.",
     use: "Use - interact with the nearest system, crate, or hull breach.",
     fire: "Fire - shoot the current enemy when weapon charge is full.",
-    map: "Map - toggle tactical room pressure, oxygen, hazards, and bulkheads.",
-    galaxy: "Route - open or close jump choices.",
+    galaxy: "Galaxy Map - open or close jump choices.",
     inventory: "Inventory - open or close the active crew inventory.",
     "storage-close": "Close - close the Workshop Storage crate.",
     "processor-load": "Load - move one Scrap into Scrap Processor input.",
@@ -3027,8 +3133,8 @@ function commandTooltip(command, element = null) {
     "close-bulkheads": "Lock Down - close all bulkheads.",
     "open-bulkheads": "Open All - open every bulkhead.",
     "auto-fire": "Auto-fire - weapons fire automatically after charge and delay are ready.",
-    evasive: "Evasive - start a Pilot task that briefly raises dodge and drains weapon charge.",
-    "power-close": "Close - close Pilot Power menu and end active evasive maneuver.",
+    evasive: "Evasive - charge an evasive maneuver, then raise dodge for 2 minutes and drain weapon charge.",
+    "power-close": "Close - close Pilot Power menu.",
     small: "Small enemy - debug spawn a standard raider.",
     heavy: "Heavy enemy - debug spawn a heavy raider with breach warning.",
     "test-breach": "Test hull breach - debug spawn a hull breach.",
@@ -3076,7 +3182,6 @@ function popupFallbackSize(id) {
   const maxHeight = Math.max(180, window.innerHeight - 16);
   const sizes = {
     breach: { width: 320, height: 190 },
-    map: { width: 320, height: 420 },
     galaxy: { width: 460, height: 520 },
     power: { width: 300, height: 280 },
     processor: { width: 430, height: 270 },
@@ -3216,87 +3321,58 @@ function renderBreachPanel() {
     </section>`;
 }
 
-function renderMapPanel() {
-  if (!state.mapView || state.mode !== "playing") return "";
-  const roomRows = rooms
-    .map((room) => {
-      const roomState = getRoomState(room.name);
-      const pressureClass = roomState.pressure < 70 || roomState.oxygen < 70 ? "danger" : roomState.pressure < 90 || roomState.oxygen < 90 ? "warn" : "";
-      return `
-        <div class="room-row ${pressureClass}" ${tooltipAttr(`${room.name} - pressure ${Math.floor(roomState.pressure)}%, oxygen ${Math.floor(roomState.oxygen)}%, ${roomHazardSummary(room.name)}.`)}>
-          <span>${room.name}</span>
-          <span>P${Math.floor(roomState.pressure)} O${Math.floor(roomState.oxygen)}</span>
-          <span>${roomHazardSummary(room.name)}</span>
-        </div>`;
-    })
-    .join("");
-  const bulkheadRows = bulkheads
-    .map((bulkhead) => `
-      <button class="bulkhead-button ${bulkheadIsClosed(bulkhead) ? "closed" : "open"}" data-command="bulkhead:${bulkhead.id}" ${tooltipAttr(`${bulkhead.label} - ${bulkheadIsClosed(bulkhead) ? "sealed" : "open"}. Toggle to isolate rooms or restore passage.`)}>
-        <span>${bulkhead.label}</span><strong>${bulkheadIsClosed(bulkhead) ? "sealed" : "open"}</strong>
-      </button>`)
-    .join("");
-  return `
-    <section class="panel map-panel ${state.breach ? "stacked" : ""}" ${popupStyle("map")}>
-      ${draggableHeader("map", "Tactical Map")}
-      <div class="room-list">${roomRows}</div>
-      <div class="bulkhead-list">${bulkheadRows}</div>
-      <div class="command-row">
-        <button class="command" data-command="close-bulkheads">Lock Down</button>
-        <button class="command" data-command="open-bulkheads">Open All</button>
-      </div>
-    </section>`;
-}
-
 function renderGalaxyPanel() {
   if (!state.galaxyOpen || state.mode !== "playing") return "";
+  const nodesById = new Map(state.galaxy.nodes.map((node) => [node.id, node]));
+  const edges = (state.galaxy.edges ?? [])
+    .map((edge) => {
+      const from = nodesById.get(edge.from);
+      const to = nodesById.get(edge.to);
+      if (!from || !to) return "";
+      const status = galaxyEdgeStatus(from, to);
+      return `<line class="galaxy-edge ${status}" x1="${from.x}" y1="${from.y}" x2="${to.x}" y2="${to.y}" />`;
+    })
+    .join("");
   const nodes = state.galaxy.nodes
-    .filter((node) => node.type !== "start")
     .map((node) => `
-      <button class="galaxy-node ${node.status} ${node.type}" data-command="galaxy-node:${node.id}" ${node.status !== "available" ? "disabled" : ""} ${tooltipAttr(`${node.label} - ${node.detail} Risk: ${node.risk}. Reward: ${node.reward}.`)}>
-        <span class="node-depth">${node.depth}</span>
+      <button class="galaxy-node ${node.status} ${node.type} ${node.id === state.galaxy.current ? "current" : ""}" style="--node-x:${node.x}%;--node-y:${node.y}%" data-command="galaxy-node:${node.id}" ${node.status !== "available" ? "disabled" : ""} ${tooltipAttr(`${node.label} - ${node.detail} Risk: ${node.risk}. Reward: ${node.reward}.`)}>
+        <span class="galaxy-node-ring" aria-hidden="true"><span class="galaxy-node-icon"></span></span>
         <span class="node-main">
-          <strong><i>${galaxyNodeIcon(node.type)}</i>${node.label}</strong>
-          <small>${node.detail}</small>
-          <span class="node-tags"><b class="risk-${node.risk}">${node.risk}</b><b>${node.reward}</b></span>
+          <strong>${node.label}</strong>
+          <small>${node.risk} / ${node.reward}</small>
         </span>
-        <em>${node.status}</em>
       </button>`)
     .join("");
   return `
     <section class="panel galaxy-panel" ${popupStyle("galaxy")}>
-      ${draggableHeader("galaxy", "Galaxy Route")}
+      ${draggableHeader("galaxy", "Galaxy Map")}
       <div class="galaxy-route-meta"><span>${state.galaxy.sector}</span><strong>${state.galaxy.lastChoice || "Start"}</strong></div>
-      <div class="subtle">Choose the next jump. Alternative lanes lock after each jump.</div>
-      <div class="galaxy-list">${nodes}</div>
+      <div class="galaxy-map" role="group" aria-label="Galaxy map">
+        <svg class="galaxy-edges" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${edges}</svg>
+        ${nodes}
+      </div>
       <div class="command-row">
         <button class="command" data-command="galaxy">Close</button>
       </div>
     </section>`;
 }
 
-function galaxyNodeIcon(type) {
-  const icons = {
-    wreck: "◇",
-    distress: "!",
-    raider: "▲",
-    shop: "$",
-    faction: "◆",
-    anomaly: "~",
-    upgrade: "+",
-    heavy: "▲",
-    boss: "X",
-  };
-  return icons[type] ?? "·";
+function galaxyEdgeStatus(from, to) {
+  if (from.status === "visited" && to.status === "visited") return "visited";
+  if (from.status === "visited" && to.status === "available") return "available";
+  return "locked";
 }
 
 function renderPowerPanel() {
   if (!state.powerOpen || state.mode !== "playing") return "";
   const output = reactorOutput();
+  const used = powerUsed();
+  const spare = Math.max(0, output - used);
   const boostLine = [
     state.reactorBoostTimer > 0 ? `Reactor +${activeReactorBoostBonus()} ${Math.ceil(state.reactorBoostTimer)}s` : "",
     state.shieldBoostTimer > 0 ? `Shields +${activeShieldBoostBonus()} ${Math.ceil(state.shieldBoostTimer)}s` : "",
     state.engineBoostTimer > 0 ? `Engines +${activeEngineBoostBonus()} ${Math.ceil(state.engineBoostTimer)}s` : "",
+    state.power.evasiveTimer > 0 ? `Evasive +${Math.round(activeEvasiveDodgeBonus() * 100)}% ${Math.ceil(state.power.evasiveTimer)}s` : "",
   ].filter(Boolean).join(" | ");
   const systemsRows = [
     ["lifeSupport", "Life Support"],
@@ -3304,24 +3380,29 @@ function renderPowerPanel() {
     ["engines", "Engines"],
     ["weapons", "Weapons"],
     ["medbay", "Medbay"],
-  ].map(([key, label]) => `
-    <div class="power-row">
-      <span>${label}</span>
-      <button class="command" data-command="power:${key}:down">-</button>
-      <strong>${powerLevel(key)}${key === "shields" && activeShieldBoostBonus() ? "*" : key === "engines" && activeEngineBoostBonus() ? "*" : ""}</strong>
-      <button class="command" data-command="power:${key}:up">+</button>
-    </div>`).join("");
+  ].map(([key, label]) => {
+    const base = state.power[key] ?? 0;
+    const bonus = Math.max(0, powerLevel(key) - base);
+    return `
+      <div class="power-row">
+        <span>${label}</span>
+        <button class="command" data-command="power:${key}:down"${base <= 0 ? " disabled" : ""}>-</button>
+        <strong class="power-value">${base}${bonus ? `<small>+${bonus}</small>` : ""}</strong>
+        <button class="command" data-command="power:${key}:up"${spare <= 0 ? " disabled" : ""}>+</button>
+      </div>`;
+  }).join("");
   return `
     <section class="panel power-panel mini-console" ${popupStyle("power")}>
-      ${draggableHeader("power", "Pilot Power", `${powerUsed()}/${output}`)}
-      <div class="subtle">Allocated ${powerUsed()}/${output} reactor output${boostLine ? ` | ${boostLine}` : ""}</div>
+      ${draggableHeader("power", "Pilot Power", `${used}/${output}`)}
+      <div class="subtle">Allocated ${used}/${output} reactor output | Spare ${spare}${boostLine ? ` | ${boostLine}` : ""}</div>
       <div class="power-list">${systemsRows}</div>
       <div class="command-row">
-        <button class="command" data-command="auto-fire">${state.autoFire ? "Auto-fire On" : "Auto-fire Off"}</button>
-        <button class="command" data-command="evasive">Evasive</button>
+        <button class="command" data-command="auto-fire">${state.autoFire ? "Auto fire is on" : "Auto fire is off"}</button>
+        <button class="command" data-command="evasive"${state.task?.type === "evasive" ? " disabled" : ""}>Evasive</button>
+        <button class="command" data-command="galaxy">Galaxy Map</button>
         <button class="command" data-command="power-close">Close</button>
       </div>
-      <div class="subtle">${state.power.evasiveTimer > 0 ? `Evasive active ${state.power.evasiveTimer.toFixed(1)}s` : "Evasive drains weapon charge but raises dodge briefly."}</div>
+      <div class="subtle">${state.power.evasiveTimer > 0 ? `Evasive active ${state.power.evasiveTimer.toFixed(1)}s | +${Math.round(activeEvasiveDodgeBonus() * 100)}% dodge` : "Evasive drains weapon charge and raises current dodge by 25%, or 50% with the Pilot."}</div>
     </section>`;
 }
 
@@ -3466,22 +3547,27 @@ function updateHud() {
     mode: state.mode,
     uiScreen: state.uiScreen,
     paused: state.paused,
-    map: state.mapView,
     powerOpen: state.powerOpen,
     processorOpen: state.processorOpen,
     craftingOpen: state.craftingOpen,
     storageOpen: state.storageOpen,
     activeStorageCrate: state.activeStorageCrate,
     power: {
-      ...state.power,
+      shields: state.power.shields,
+      weapons: state.power.weapons,
+      engines: state.power.engines,
+      lifeSupport: state.power.lifeSupport,
+      medbay: state.power.medbay,
+      evasiveTimer: Math.ceil(state.power.evasiveTimer),
+      evasiveDodgeBonus: activeEvasiveDodgeBonus(),
       reactorOutput: reactorOutput(),
       baseReactorOutput: baseReactorOutput(),
       reactorBoostBonus: activeReactorBoostBonus(),
-      reactorBoostTimer: state.reactorBoostTimer,
+      reactorBoostTimer: Math.ceil(state.reactorBoostTimer),
       shieldBoostBonus: activeShieldBoostBonus(),
-      shieldBoostTimer: state.shieldBoostTimer,
+      shieldBoostTimer: Math.ceil(state.shieldBoostTimer),
       engineBoostBonus: activeEngineBoostBonus(),
-      engineBoostTimer: state.engineBoostTimer,
+      engineBoostTimer: Math.ceil(state.engineBoostTimer),
       used: powerUsed(),
       autoFire: state.autoFire,
     },
@@ -3491,6 +3577,7 @@ function updateHud() {
     sfxVolume,
     musicVolume,
     options: state.optionsOpen,
+    debug: state.debugOpen,
     crew: state.selectedCrew,
     crewStatus: state.crewStatus.map((crew) => [Math.floor(crew.hp), Math.floor(crew.stress), Math.floor(crew.fatigue)]),
     hull: Math.floor(state.hull),
@@ -3577,35 +3664,36 @@ function updateHud() {
   const playingActions = state.mode === "playing" && !state.paused
     ? `<div class="quick-actions">
         <button class="command" data-command="use">Use</button>
-        <button class="command" data-command="fire">Fire</button>
-        <button class="command" data-command="map">Map</button>
-        <button class="command" data-command="galaxy">Route</button>
         <button class="command" data-command="inventory">Inv</button>
       </div>`
     : "";
   const breachPanel = renderBreachPanel();
-  const mapPanel = renderMapPanel();
   const powerPanel = renderPowerPanel();
   const galaxyPanel = renderGalaxyPanel();
   const inventoryPanel = renderInventoryPanel();
   const storageCratePanel = renderStorageCratePanel();
   const processorPanel = renderProcessorPopup();
   const craftingPanel = renderCraftingPopup();
-  const soundLabel = soundEnabled ? "SFX On" : "SFX Off";
   const musicMuteLabel = musicVolume <= 0 ? "Unmute" : "Mute";
   const sfxMuteLabel = sfxVolume <= 0 ? "Unmute" : "Mute";
   const zoomPercent = gameZoomPercent();
   const zoomRatio = gameZoomRatio();
   const canSpawnEnemyFromPause = state.mode === "playing" && !state.outcome && !state.enemy;
   const canTestBreachFromPause = state.mode === "playing" && !state.outcome;
-  const pauseDebugActions = state.paused && !state.outcome ? `
+  const debugPanel = state.debugOpen ? `
+      <section class="panel pause-menu debug-menu">
+        <h1>Debug</h1>
+        <p class="subtle">Test tools.</p>
+        <div class="command-row">
           ${canSpawnEnemyFromPause ? `<button class="command" data-command="small">Small enemy</button>` : ""}
           ${canSpawnEnemyFromPause ? `<button class="command" data-command="heavy">Heavy enemy</button>` : ""}
-          ${canTestBreachFromPause ? `<button class="command" data-command="test-breach">Test hull breach</button>` : ""}` : "";
+          ${canTestBreachFromPause ? `<button class="command" data-command="test-breach">Test hull breach</button>` : ""}
+          <button class="command" data-command="debug-close">Back</button>
+        </div>
+      </section>` : "";
   const optionsPanel = state.optionsOpen ? `
       <section class="panel options-menu">
         <div class="status-title">Options</div>
-        <div class="option-row"><span>Sound</span><button class="command" data-command="sound">${soundLabel}</button></div>
         <div class="option-row"><span>Music</span><span><button class="command" data-command="music-vol:down">-</button> <strong>${Math.round(musicVolume * 100)}%</strong> <button class="command" data-command="music-vol:up">+</button> <button class="command" data-command="music-mute">${musicMuteLabel}</button></span></div>
         <div class="option-row"><span>SFX</span><span><button class="command" data-command="sfx-vol:down">-</button> <strong>${Math.round(sfxVolume * 100)}%</strong> <button class="command" data-command="sfx-vol:up">+</button> <button class="command" data-command="sfx-mute">${sfxMuteLabel}</button></span></div>
         <div class="option-row zoom-row">
@@ -3644,7 +3732,6 @@ function updateHud() {
         ${playingActions}
       </div>
       ${breachPanel}
-      ${mapPanel}
       ${powerPanel}
       ${galaxyPanel}
       ${processorPanel}
@@ -3658,7 +3745,7 @@ function updateHud() {
           <button class="command" data-command="start">Singleplayer</button>
         </div>
       </section>` : ""}
-    ${state.paused && !state.optionsOpen ? `
+    ${state.paused && !state.optionsOpen && !state.debugOpen ? `
       <section class="panel pause-menu">
         <h1>${state.outcome === "win" ? "Vector Stable" : state.outcome === "loss" ? "Run Failed" : "Paused"}</h1>
         <p class="subtle">${state.outcome ? state.log[0] : "Game paused."}</p>
@@ -3666,13 +3753,11 @@ function updateHud() {
           ${state.outcome ? `<button class="command" data-command="restart">Restart</button>` : `<button class="command" data-command="resume">Resume</button>`}
           <button class="command" data-command="mode-menu">Mode Menu</button>
           <button class="command" data-command="options">Options</button>
-          ${pauseDebugActions}
-          <button class="command" data-command="map">Map</button>
-          <button class="command" data-command="inventory">Inventory</button>
-          <button class="command" data-command="sound">${soundLabel}</button>
+          ${!state.outcome ? `<button class="command" data-command="debug">Debug</button>` : ""}
         </div>
       </section>` : ""}
     ${optionsPanel}
+    ${debugPanel}
     ${inventoryPanel}
   `;
   clampOpenPopupsToViewport();
@@ -3777,6 +3862,8 @@ function handleHudCommand(command) {
     if (state.optionsOpen) setUiScreen(state.mode === "menu" ? UI_SCREEN.title : UI_SCREEN.paused);
     else setUiScreen(UI_SCREEN.options);
   }
+  if (command === "debug") setUiScreen(UI_SCREEN.debug);
+  if (command === "debug-close") setUiScreen(UI_SCREEN.paused);
   if (command === "galaxy") setGalaxyOpen(!state.galaxyOpen);
   if (command === "power") {
     if (state.powerOpen) closePilotPowerMenu();
@@ -3787,6 +3874,7 @@ function handleHudCommand(command) {
     state.autoFire = !state.autoFire;
     state.autoFireDelayTimer = 0;
     log(state.autoFire ? "Auto-fire enabled." : "Auto-fire disabled.");
+    invalidateHud();
   }
   if (command === "evasive") triggerEvasiveManeuver();
   if (command === "breach-align") alignBreachRig();
@@ -3802,11 +3890,6 @@ function handleHudCommand(command) {
   if (command === "patch-hull-carried") usePatchKit(true);
   if (command === "use") interact();
   if (command === "fire") fireWeapon(true);
-  if (command === "map") {
-    state.mapView = !state.mapView;
-    sfx(state.mapView ? "map" : "mapClose");
-    log(state.mapView ? "Tactical map opened." : "Tactical map closed.");
-  }
   if (command === "sound") {
     soundEnabled = !soundEnabled;
     if (soundEnabled) {
@@ -3848,12 +3931,12 @@ function handleHudCommand(command) {
   }
   if (command === "pause") setUiScreen(UI_SCREEN.paused);
   if (command === "small") {
-    setUiScreen(UI_SCREEN.playing);
     startCombat(false);
+    setUiScreen(UI_SCREEN.playing);
   }
   if (command === "heavy") {
-    setUiScreen(UI_SCREEN.playing);
     startCombat(true);
+    setUiScreen(UI_SCREEN.playing);
   }
   if (command === "test-breach") {
     setUiScreen(UI_SCREEN.playing);
@@ -4103,6 +4186,25 @@ function handleZoomKeydown(event) {
   event.stopPropagation();
 }
 
+function handleHudCommandPointerDown(event) {
+  const button = event.target.closest("[data-command]");
+  const command = button?.getAttribute("data-command") || "";
+  const immediateCommand = command.startsWith("power:")
+    || command === "auto-fire"
+    || command === "evasive"
+    || command === "galaxy"
+    || command === "power-close";
+  if (!immediateCommand) return;
+  if (button.disabled) return;
+  if (event.isTrusted) unlockAudio();
+  sfx("click");
+  handleHudCommand(command);
+  suppressPointerCommandClick = command;
+  suppressPointerCommandClickUntil = performance.now() + 800;
+  event.preventDefault();
+  event.stopPropagation();
+}
+
 function gameInit() {
   hud = document.querySelector("#hud");
   setGLEnable(false);
@@ -4110,6 +4212,7 @@ function gameInit() {
   bindInventoryInteractions();
   bindPopupDragging();
   hud.addEventListener("input", handleHudInput);
+  hud.addEventListener("pointerdown", handleHudCommandPointerDown);
   hud.addEventListener("pointerdown", startZoomDrag);
   window.addEventListener("pointermove", updateZoomDrag);
   window.addEventListener("pointerup", finishZoomDrag);
@@ -4119,9 +4222,21 @@ function gameInit() {
     if (event.target.closest(".inventory-slot")) return;
     const button = event.target.closest("[data-command]");
     if (!button) return;
+    const command = button.getAttribute("data-command");
+    if (command === suppressPointerCommandClick && performance.now() <= suppressPointerCommandClickUntil) {
+      suppressPointerCommandClick = "";
+      suppressPointerCommandClickUntil = 0;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (performance.now() > suppressPointerCommandClickUntil) {
+      suppressPointerCommandClick = "";
+      suppressPointerCommandClickUntil = 0;
+    }
     if (event.isTrusted) unlockAudio();
     sfx("click");
-    handleHudCommand(button.getAttribute("data-command"));
+    handleHudCommand(command);
   });
   document.querySelector("#app").addEventListener("pointerdown", (event) => {
     if (event.target.closest("#hud")) return;
@@ -4165,6 +4280,7 @@ function gameInit() {
       activeStorageCrate: state.activeStorageCrate,
       popupPositions: JSON.parse(JSON.stringify(state.popupPositions)),
       optionsOpen: state.optionsOpen,
+      debugOpen: state.debugOpen,
       display: {
         gameZoom,
         gameZoomPercent: gameZoomPercent(),
@@ -4192,7 +4308,6 @@ function gameInit() {
         system: state.heavyBreachWarningSystem,
       },
       galaxy: JSON.parse(JSON.stringify(state.galaxy)),
-      mapView: state.mapView,
       fx: {
         particles: state.particles.length,
         impactRings: state.impactRings.length,
@@ -4255,6 +4370,7 @@ function gameInit() {
       };
     },
     startCombat: (heavy = false) => {
+      saveCurrentMusicPosition();
       state.enemy = null;
       startCombat(Boolean(heavy));
       return state.enemy ? { hull: state.enemy.hull, maxHull: state.enemy.maxHull, heavy: state.enemy.heavy } : null;
@@ -4289,11 +4405,13 @@ function gameInit() {
       return true;
     },
     clearCombat: () => {
+      saveCurrentMusicPosition();
       state.enemy = null;
       state.autoFireDelayTimer = 0;
       state.heavyBreachWarningTimer = 0;
       state.heavyBreachWarningDuration = 0;
       state.heavyBreachWarningSystem = "";
+      updateMusicAsset();
       return true;
     },
     grantResources: ({ scrap = 0, metal = 0, parts = 0, patchKits = 0 } = {}) => {
@@ -4383,6 +4501,7 @@ function gameInit() {
         reactor: { bonus: activeReactorBoostBonus(), timer: state.reactorBoostTimer },
         shields: { bonus: activeShieldBoostBonus(), timer: state.shieldBoostTimer },
         engines: { bonus: activeEngineBoostBonus(), timer: state.engineBoostTimer, dodge: activeEngineDodgeBonus() },
+        evasive: { bonus: activeEvasiveDodgeBonus(), timer: state.power.evasiveTimer },
       };
     },
     fireMitigationFactor: () => fireMitigationFactor(),
@@ -4401,10 +4520,12 @@ function gameInit() {
       profile: AUDIO_PROFILE,
       hasAssetAudio: Boolean(AUDIO_MUSIC.peace && AUDIO_SFX.click),
       musicCatalog: AUDIO_MUSIC,
+      musicTrackIndexByKey,
       musicResumeStateByKey,
       sfxCatalog: Object.keys(AUDIO_SFX),
       currentMusicKey,
       currentMusicSource,
+      currentMusicRequestedStartTime,
       sfxVolume,
       musicVolume,
       sfxLastNonzeroVolume,
@@ -4629,6 +4750,7 @@ function drawBoostPopups(shake) {
   drawBoostPopup("reactor", "REACTOR", `+${activeReactorBoostBonus()} energy`, state.reactorBoostTimer, new Color(0.47, 0.95, 0.88, 0.96), shake);
   drawBoostPopup("shields", "SHIELDS", `+${activeShieldBoostBonus()} shield`, state.shieldBoostTimer, new Color(0.49, 0.82, 1, 0.96), shake);
   drawBoostPopup("engines", "ENGINES", "+dodge", state.engineBoostTimer, new Color(0.6, 0.84, 1, 0.96), shake);
+  drawBoostPopup("pilot", "EVASIVE", `+${Math.round(activeEvasiveDodgeBonus() * 100)}% dodge`, state.power.evasiveTimer, new Color(0.62, 0.84, 1, 0.96), shake);
 }
 
 function drawDecorations(shake) {
@@ -4685,11 +4807,9 @@ function drawShip() {
       ? vec2(room.x + room.w / 2 + 0.58, room.y + room.h / 2 - 0.2)
       : vec2(room.x + room.w / 2, room.y + room.h / 2);
     const center = renderPos(labelAnchor).add(shake);
-    const roomState = getRoomState(room.name);
     const roomLabel = room.name === "Main Corridor" ? "Main\nCorridor" : room.name;
-    const label = state.mapView ? `${roomLabel}\nP${Math.floor(roomState.pressure)} O${Math.floor(roomState.oxygen)}` : roomLabel;
     const labelSize = room.name === "Main Corridor" ? 0.22 : room.w <= 4 || room.h <= 3 ? 0.28 : 0.34;
-    drawText(label, center, labelSize, new Color(0.78, 0.88, 0.96, 0.78), 0.02, new Color(0.02, 0.03, 0.04, 0.74));
+    drawText(roomLabel, center, labelSize, new Color(0.78, 0.88, 0.96, 0.78), 0.02, new Color(0.02, 0.03, 0.04, 0.74));
   }
 
   drawBoostPopups(shake);
@@ -4811,9 +4931,6 @@ function gameRender() {
     drawRect(p.add(vec2(-0.6 + 0.6 * ratio, 0)), vec2(1.2 * ratio, 0.12), new Color(0.41, 0.91, 0.77));
   }
 
-  if (state.mapView) {
-    drawRect(vec2(11.8, 7.4), vec2(24.5, 15.5), new Color(0.02, 0.08, 0.12, 0.42));
-  }
 }
 
 function gameRenderPost() {

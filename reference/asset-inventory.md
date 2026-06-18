@@ -17,6 +17,7 @@ Visual target is the Godot backup under `backup/godot-prototype`.
 | `fire_set_32.png` | 384x32 | 12x1 @ 32px | Fire and smoke frames |
 | `hud_widgets_32.png` | 512x64 | 16x2 @ 32px | HUD/status icons |
 | `toast_panels_160x40.png` | 640x40 | 4x1 @ 160x40 | Toast/reward panel skins |
+| `galaxy_map_nodes.svg` | 640x64 | 10x1 @ 64px | Galaxy route node icons for start, events, raiders, upgrades and boss |
 
 Canonical LittleJS frame names live in `src/assets.js`.
 
