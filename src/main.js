@@ -32,19 +32,36 @@ const GAME_ZOOM_DEFAULT = 1;
 const GAME_ZOOM_MIN = 0.75;
 const GAME_ZOOM_MAX = 1.45;
 const GAME_ZOOM_STEP = 0.05;
+const UI_SCALE_STORAGE_KEY = "routine-drift-ui-scale";
+const UI_SCALE_DEFAULT = 1.25;
+const UI_SCALE_MIN = 1;
+const UI_SCALE_MAX = 1.75;
+const UI_SCALE_STEP = 0.05;
 const ENEMY_VIEW_X = 23.15;
 const ENEMY_VIEW_Y = 10.65;
 const BUILD = "v0.1030";
 const AUTO_FIRE_DELAY = 2;
 const AUX_BOOST_DURATION = 60;
 const EVASIVE_BOOST_DURATION = 120;
+const POWER_TRANSFER_DURATION = 5;
+const PILOT_POWER_TRANSFER_DURATION = 1;
 const HEAVY_BREACH_WARNING_DURATION = 1.15;
 const FIRE_SPREAD_INTERVAL = 60;
 const FIRE_EXTINGUISH_DURATION = 2.4;
 const FIRE_INTERACT_RANGE = 1.35;
 const LOW_SHIELD_FIRE_THRESHOLD = 12;
 const MACHINE_REPAIR_DURATION = 2.4;
+const MED_DEVICE_REVIVE_DELAY = 3;
+const MED_DEVICE_REVIVE_FRACTION = 0.35;
+const ROOM_OXYGEN_SLOW_DAMAGE_THRESHOLD = 35;
+const ROOM_OXYGEN_FAST_DAMAGE_THRESHOLD = 15;
+const ROOM_OXYGEN_CRITICAL_THRESHOLD = 5;
+const ROOM_OXYGEN_SLOW_DAMAGE_RATE = 0.006;
+const ROOM_OXYGEN_FAST_DAMAGE_RATE = 0.016;
+const ROOM_OXYGEN_ZERO_DAMAGE_RATE = 0.034;
+const OXYGEN_TUNNEL_RAMP_DURATION = 30;
 const BREACH_SEVERITIES = ["crack", "hole", "rupture"];
+const OPEN_BREACH_LEAK_MULTIPLIER = 2;
 const WEAK_SEAL_REOPEN_WEIGHT = 1.5;
 const balance = {
   breachPressureDrain: 7.2,
@@ -52,7 +69,6 @@ const balance = {
   fireOxygenDrain: 1.8,
   fireSystemDamage: 2.2,
   weaponChargeBase: 20,
-  weaponChargeSecurity: 28,
   enemyStandardDamage: 9,
   enemyHeavyDamage: 14,
   starfield: true,
@@ -68,12 +84,21 @@ const galaxyNodeTemplates = [
 ];
 
 const crewRoles = [
-  { key: "engineer", name: "Mara", role: "Engineer", color: "#58d68d", skill: "Repairs and seals breaches faster" },
-  { key: "pilot", name: "Ivo", role: "Pilot", color: "#61a8ff", skill: "Improves evade and jump readiness" },
-  { key: "doctor", name: "Nia", role: "Medical Doctor", color: "#69f0d2", skill: "Stabilizes injured crew under pressure" },
-  { key: "security", name: "Rook", role: "Security Officer", color: "#ff8b64", skill: "Charges weapons faster" },
-  { key: "quartermaster", name: "Sera", role: "Quartermaster", color: "#f0c45a", skill: "Finds extra salvage" },
+  { key: "engineer", name: "Mara", role: "Engineer", color: "#58d68d", maxHp: 150, skill: "Repairs breaches permanently without Patch Kits" },
+  { key: "pilot", name: "Ivo", role: "Pilot", color: "#61a8ff", maxHp: 80, skill: "Improves evade readiness and switches power faster" },
+  { key: "doctor", name: "Nia", role: "Medical Droid", color: "#69f0d2", maxHp: 80, skill: "Droid medic. Slowly heals crew, self-repairs faster, needs no oxygen" },
+  { key: "quartermaster", name: "Sera", role: "Quartermaster", color: "#f0c45a", maxHp: 100, skill: "Doubles loot and makes Processor jobs take 1s" },
 ];
+
+const POWER_SYSTEM_KEYS = ["lifeSupport", "shields", "engines", "weapons", "medbay"];
+const POWER_SYSTEM_LABELS = {
+  lifeSupport: "Life Support",
+  shields: "Shields",
+  engines: "Engines",
+  weapons: "Weapons",
+  medbay: "Medbay",
+};
+const POWER_TRANSFER_POPUP_DURATION = 2;
 
 const roomColors = {
   Bridge: "#273e49",
@@ -97,8 +122,8 @@ const rooms = [
 
 const systems = [
   { key: "reactor", label: "Reactor", room: "Engineering", x: 16, y: 10, kind: "power" },
-  { key: "scrap_processor", label: "Scrap Processor", room: "Workshop", x: 6, y: 11, kind: "craft" },
-  { key: "crafting_table", label: "Crafting Table", room: "Workshop", x: 8, y: 12, kind: "craft" },
+  { key: "scrap_processor", label: "Processor", room: "Workshop", x: 6, y: 11, kind: "craft" },
+  { key: "crafting_table", label: "Research", room: "Workshop", x: 8, y: 12, kind: "craft" },
   { key: "pilot", label: "Pilot Console", room: "Bridge", x: 11, y: 2, kind: "pilot" },
   { key: "weapons", label: "Weapons", room: "Weapons", x: 7, y: 5, kind: "weapon" },
   { key: "shields", label: "Shields", room: "Engineering", x: 18, y: 9, kind: "power" },
@@ -135,9 +160,9 @@ const chairs = [
 ];
 
 const storageCrateDefs = [
-  { label: "Workshop Crate 1", x: 4, y: 12 },
+  { label: "Workshop Crate 1", x: 4, y: 10 },
   { label: "Workshop Crate 2", x: 5, y: 13 },
-  { label: "Workshop Crate 3", x: 8, y: 10 },
+  { label: "Workshop Crate 3", x: 4, y: 11 },
 ];
 
 const crateStacks = [
@@ -207,6 +232,7 @@ let lastHudUpdate = -1;
 let cameraWorldPos = vec2(12.85, 7.5);
 let cameraWorldScale = 44;
 let gameZoom = readStoredGameZoom();
+let uiScale = readStoredUiScale();
 const pressedKeys = new Set();
 const heldKeys = new Set();
 let audioContext = null;
@@ -246,6 +272,9 @@ const INVENTORY_MAX_STACK = 99;
 const INVENTORY_CLICK_DELAY = 180;
 const INVENTORY_DRAG_THRESHOLD = 6;
 const BREACH_PRIMARY_ACTION_COOLDOWN = 0.28;
+const PATCH_KIT_METAL_COST = 1;
+const BULKHEAD_CLOSE_LOCK_DELAY = 1;
+const BULKHEAD_CLOSE_DURATION = 5;
 
 let inventorySlotClickTimer = 0;
 let inventoryDragCandidate = null;
@@ -260,12 +289,12 @@ const itemMeta = {
   scrap: {
     label: "Scrap",
     frame: FRAME.inventoryItems.scrap,
-    tooltip: "Scrap - raw salvage. Drag to Scrap Processor input or store in a Workshop Crate.",
+    tooltip: "Scrap - raw salvage. Drag to the Processor Machine Bay or store in a Workshop Crate.",
   },
   metal: {
     label: "Metal",
     frame: FRAME.inventoryItems.metal,
-    tooltip: "Metal - processed crafting material. Drag to Crafting Table input for upgrades.",
+    tooltip: "Metal - processed material kept in the Processor Machine Bay for crafting and research.",
   },
   parts: {
     label: "Parts",
@@ -385,6 +414,32 @@ function saveGameZoom() {
   }
 }
 
+function normalizeUiScale(value) {
+  const number = Number.parseFloat(value);
+  if (!Number.isFinite(number)) return UI_SCALE_DEFAULT;
+  const stepped = Math.round(number / UI_SCALE_STEP) * UI_SCALE_STEP;
+  return Math.round(clamp(stepped, UI_SCALE_MIN, UI_SCALE_MAX) * 100) / 100;
+}
+
+function readStoredUiScale() {
+  if (typeof window === "undefined") return UI_SCALE_DEFAULT;
+  try {
+    const storage = window.localStorage;
+    return storage ? normalizeUiScale(storage.getItem(UI_SCALE_STORAGE_KEY)) : UI_SCALE_DEFAULT;
+  } catch {
+    return UI_SCALE_DEFAULT;
+  }
+}
+
+function saveUiScale() {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage?.setItem(UI_SCALE_STORAGE_KEY, String(uiScale));
+  } catch {
+    // Local storage can be unavailable in privacy-restricted browser contexts.
+  }
+}
+
 function invalidateHud() {
   lastHudSignature = "";
   lastHudUpdate = -1;
@@ -398,6 +453,32 @@ function gameZoomRatio() {
   return clamp((gameZoom - GAME_ZOOM_MIN) / (GAME_ZOOM_MAX - GAME_ZOOM_MIN), 0, 1);
 }
 
+function uiScalePercent() {
+  return Math.round(uiScale * 100);
+}
+
+function uiScaleRatio() {
+  return clamp((uiScale - UI_SCALE_MIN) / (UI_SCALE_MAX - UI_SCALE_MIN), 0, 1);
+}
+
+function uiViewportWidth() {
+  return typeof window === "undefined" ? 0 : window.innerWidth / uiScale;
+}
+
+function uiViewportHeight() {
+  return typeof window === "undefined" ? 0 : window.innerHeight / uiScale;
+}
+
+function screenToUi(value) {
+  return value / uiScale;
+}
+
+function applyUiScale() {
+  if (!hud) return;
+  hud.style.setProperty("--ui-scale", uiScale.toFixed(2));
+  hud.style.setProperty("--ui-scale-inverse", (1 / uiScale).toFixed(4));
+}
+
 function updateGameZoomReadout() {
   if (!hud) return;
   hud.querySelectorAll("[data-zoom-value]").forEach((element) => {
@@ -409,6 +490,17 @@ function updateGameZoomReadout() {
   });
 }
 
+function updateUiScaleReadout() {
+  if (!hud) return;
+  hud.querySelectorAll("[data-ui-scale-value]").forEach((element) => {
+    element.textContent = `${uiScalePercent()}%`;
+  });
+  hud.querySelectorAll("[data-ui-scale-track]").forEach((element) => {
+    element.style.setProperty("--zoom-ratio", uiScaleRatio().toFixed(3));
+    element.setAttribute("aria-valuenow", String(uiScalePercent()));
+  });
+}
+
 function setGameZoom(value, refreshHud = false) {
   const next = normalizeGameZoom(value);
   gameZoom = next;
@@ -416,6 +508,15 @@ function setGameZoom(value, refreshHud = false) {
   applyCamera();
   clampOpenPopupsToViewport();
   updateGameZoomReadout();
+  if (refreshHud) invalidateHud();
+}
+
+function setUiScale(value, refreshHud = false) {
+  uiScale = normalizeUiScale(value);
+  saveUiScale();
+  applyUiScale();
+  clampOpenPopupsToViewport();
+  updateUiScaleReadout();
   if (refreshHud) invalidateHud();
 }
 
@@ -511,13 +612,19 @@ function createStorageCrates() {
 }
 
 function createCrewStatus() {
-  return crewRoles.map((role) => ({
-    key: role.key,
-    hp: 100,
-    stress: 0,
-    fatigue: 0,
-    inventory: createSlots(12),
-  }));
+  return crewRoles.map((role) => {
+    const inventory = createSlots(12);
+    addItemToSlots(inventory, "scrap", role.key === "engineer" ? 6 : 5);
+    addItemToSlots(inventory, "patch_kit", 1);
+    return {
+      key: role.key,
+      hp: role.maxHp ?? 100,
+      maxHp: role.maxHp ?? 100,
+      stress: 0,
+      fatigue: 0,
+      inventory,
+    };
+  });
 }
 
 function buildShipMap() {
@@ -635,6 +742,15 @@ function isWalkableCell(x, y) {
   return SHIP_MAP[y][x] === "." && !isClosedBulkheadCell(x, y);
 }
 
+function isWalkableForPlayer(pos) {
+  const x = Math.floor(pos.x);
+  const y = Math.floor(pos.y);
+  if (x < 0 || x >= GRID_W || y < 0 || y >= GRID_H || SHIP_MAP[y][x] !== ".") return false;
+  const current = currentPlayerCell();
+  if (x === current.x && y === current.y) return true;
+  return !isClosedBulkheadCell(x, y);
+}
+
 function randomRange(min, max) {
   return min + Math.random() * (max - min);
 }
@@ -683,38 +799,46 @@ function applyGalaxyNode(node) {
   log(`Jumped to ${node.label}.`);
   sfx("galaxyJumpArrive");
   if (node.type === "wreck") {
-    const reward = currentCrew().key === "quartermaster" ? 5 : 3;
+    const reward = lootAmount(3);
     addInventoryItem("scrap", reward, "storage");
     showReward(`+${reward} scrap`, state.player);
     if (Math.random() < 0.45) spawnFire("Engineering");
     else if (!state.breach && Math.random() < 0.35) spawnBreach();
   } else if (node.type === "distress") {
     sfx("distress");
-    addInventoryItem("parts", 1, "storage");
-    addInventoryItem("med_gel", 1, "character");
-    showReward("+parts +med-gel", state.player);
+    const parts = lootAmount(1);
+    const medGel = lootAmount(1);
+    addInventoryItem("parts", parts, "storage");
+    addInventoryItem("med_gel", medGel, "character");
+    showReward(`+${parts} parts +${medGel} med-gel`, state.player);
     if (!state.breach && Math.random() < 0.6) spawnBreach();
   } else if (node.type === "shop") {
     sfx("shop");
-    addInventoryItem("metal", 2, "storage");
-    addInventoryItem("patch_kit", 1, "storage");
+    const metal = lootAmount(2);
+    const patchKits = lootAmount(1);
+    addInventoryItem("metal", metal, "storage");
+    addInventoryItem("patch_kit", patchKits, "storage");
     state.hull = clamp(state.hull + 12, 0, 100);
-    showReward("+shop cache +repair", state.player);
+    showReward(`+${metal} metal +${patchKits} patch kit +repair`, state.player);
   } else if (node.type === "faction") {
     sfx("faction");
+    const parts = lootAmount(2);
     state.shield = clamp(state.shield + 14, 0, 60);
-    addInventoryItem("parts", 2, "storage");
-    showReward("+faction aid", state.player);
+    addInventoryItem("parts", parts, "storage");
+    showReward(`+${parts} parts +faction aid`, state.player);
   } else if (node.type === "anomaly") {
     sfx("spark");
-    addInventoryItem("parts", 3, "storage");
+    const parts = lootAmount(3);
+    addInventoryItem("parts", parts, "storage");
     damageRandomSystem(12);
-    showReward("+3 parts", state.player);
+    showReward(`+${parts} parts`, state.player);
   } else if (node.type === "upgrade") {
     sfx("upgrade");
-    addInventoryItem("metal", 3, "storage");
-    addInventoryItem("parts", 1, "storage");
-    showReward("+blueprint cache", state.player);
+    const metal = lootAmount(3);
+    const parts = lootAmount(1);
+    addInventoryItem("metal", metal, "storage");
+    addInventoryItem("parts", parts, "storage");
+    showReward(`+${metal} metal +${parts} parts`, state.player);
   } else if (node.type === "raider") {
     startCombat(false);
   } else if (node.type === "heavy" || node.type === "boss") {
@@ -810,10 +934,11 @@ function setPathToCell(goal, pendingAction = "") {
 }
 
 function toggleBulkhead(bulkhead) {
-  const nextClosed = !bulkheadIsClosed(bulkhead);
-  state.bulkheadClosed[bulkhead.id] = nextClosed;
-  sfx(nextClosed ? "bulkheadClose" : "bulkheadOpen");
-  log(`${bulkhead.label} ${nextClosed ? "sealed" : "opened"}.`);
+  if (bulkheadIsClosed(bulkhead) || bulkheadIsClosing(bulkhead)) {
+    openBulkhead(bulkhead);
+    return;
+  }
+  startBulkheadClosing(bulkhead);
 }
 
 function handleWorldClick(event) {
@@ -857,13 +982,70 @@ function bulkheadIsClosed(bulkhead) {
   return Boolean(state.bulkheadClosed?.[bulkhead.id]);
 }
 
+function bulkheadCloseState(bulkhead) {
+  return state.bulkheadClosing?.[bulkhead.id] ?? null;
+}
+
+function bulkheadIsClosing(bulkhead) {
+  return Boolean(bulkheadCloseState(bulkhead));
+}
+
+function bulkheadCloseProgress(bulkhead) {
+  if (bulkheadIsClosed(bulkhead)) return 1;
+  const closing = bulkheadCloseState(bulkhead);
+  if (!closing) return 0;
+  return clamp((closing.timer - BULKHEAD_CLOSE_LOCK_DELAY) / BULKHEAD_CLOSE_DURATION, 0, 1);
+}
+
+function bulkheadBlocksEntry(bulkhead) {
+  if (bulkheadIsClosed(bulkhead)) return true;
+  const closing = bulkheadCloseState(bulkhead);
+  return Boolean(closing && closing.timer >= BULKHEAD_CLOSE_LOCK_DELAY);
+}
+
+function startBulkheadClosing(bulkhead, silent = false) {
+  state.bulkheadClosing ??= {};
+  state.bulkheadClosed[bulkhead.id] = false;
+  state.bulkheadClosing[bulkhead.id] = { timer: 0 };
+  if (!silent) {
+    sfx("bulkheadClose");
+    log(`${bulkhead.label} closing.`);
+  }
+}
+
+function finishBulkheadClosing(bulkhead) {
+  delete state.bulkheadClosing[bulkhead.id];
+  state.bulkheadClosed[bulkhead.id] = true;
+  log(`${bulkhead.label} sealed.`);
+}
+
+function openBulkhead(bulkhead, silent = false) {
+  state.bulkheadClosing ??= {};
+  delete state.bulkheadClosing[bulkhead.id];
+  state.bulkheadClosed[bulkhead.id] = false;
+  if (!silent) {
+    sfx("bulkheadOpen");
+    log(`${bulkhead.label} opened.`);
+  }
+}
+
+function updateBulkheadClosing(dt) {
+  if (!state.bulkheadClosing) return;
+  for (const bulkhead of bulkheads) {
+    const closing = bulkheadCloseState(bulkhead);
+    if (!closing) continue;
+    closing.timer += dt;
+    if (closing.timer >= BULKHEAD_CLOSE_LOCK_DELAY + BULKHEAD_CLOSE_DURATION) finishBulkheadClosing(bulkhead);
+  }
+}
+
 function bulkheadLinksActiveBreach(bulkhead) {
   return Boolean(state.breach && bulkhead.rooms.includes(state.breach.room));
 }
 
 function isClosedBulkheadCell(x, y) {
   if (!state?.bulkheadClosed) return false;
-  return bulkheads.some((bulkhead) => bulkheadIsClosed(bulkhead) && bulkhead.cells.some((cell) => cell.x === x && cell.y === y));
+  return bulkheads.some((bulkhead) => bulkheadBlocksEntry(bulkhead) && bulkhead.cells.some((cell) => cell.x === x && cell.y === y));
 }
 
 function initialRoomStates() {
@@ -1441,9 +1623,7 @@ function resetGame() {
     },
     storageCrates,
     deviceSlots: {
-      scrapProcessorInput: createSlots(2),
-      scrapProcessorOutput: createSlots(2),
-      craftingInput: createSlots(2),
+      scrapProcessorInventory: createSlots(4),
     },
     scrapProcessor: {
       powered: true,
@@ -1451,6 +1631,18 @@ function resetGame() {
       progress: 0,
       duration: 6,
       processed: 0,
+      remaining: 0,
+      unlimited: false,
+      outputBlocked: false,
+    },
+    patchKitCrafter: {
+      active: false,
+      progress: 0,
+      duration: 4,
+      processed: 0,
+      remaining: 0,
+      unlimited: false,
+      materialBlocked: false,
       outputBlocked: false,
     },
     research: {
@@ -1472,6 +1664,7 @@ function resetGame() {
     popupPositions: {},
     optionsOpen: false,
     debugOpen: false,
+    storyIntroOpen: false,
     galaxyOpen: false,
     galaxy: createGalaxyMap(),
     powerOpen: false,
@@ -1485,6 +1678,9 @@ function resetGame() {
       evasiveTimer: 0,
       evasiveDodgeBonus: 0,
     },
+    powerTransferQueue: [],
+    powerTransferActive: null,
+    powerTransferPopup: { timer: 0, entries: [] },
     reactorBoostTimer: 0,
     reactorBoostBonus: 0,
     shieldBoostTimer: 0,
@@ -1502,8 +1698,13 @@ function resetGame() {
     heavyBreachWarningDuration: 0,
     heavyBreachWarningSystem: "",
     fires: [],
+    medbayReviveTimer: 0,
+    medbayReviveNoticeCooldown: 0,
+    oxygenTunnelTimer: 0,
+    oxygenTunnelCrew: "",
     floaters: [],
     bulkheadClosed: {},
+    bulkheadClosing: {},
     task: null,
     prompt: "",
     rewardText: "",
@@ -1521,8 +1722,6 @@ function resetGame() {
       "Choose a role, then start the run.",
     ],
   };
-  addItemToSlots(activeCrewInventory(), "scrap", 3);
-  addItemToSlots(activeCrewInventory(), "patch_kit", 1);
   refreshResourceTotals();
 }
 
@@ -1599,6 +1798,21 @@ function returnToModeMenu() {
   updateHud();
 }
 
+function openStoryIntro() {
+  if (state.mode !== "menu" || state.storyIntroOpen) return false;
+  state.storyIntroOpen = true;
+  sfx("storyPopup");
+  invalidateHud();
+  return true;
+}
+
+function confirmStoryIntro() {
+  if (!state.storyIntroOpen) return false;
+  state.storyIntroOpen = false;
+  beginRun();
+  return true;
+}
+
 function applyScenarioFromUrl() {
   const scenario = new URLSearchParams(window.location.search).get("scenario");
   if (!scenario) return;
@@ -1643,6 +1857,7 @@ function applyScenarioFromUrl() {
 }
 
 function beginRun() {
+  state.storyIntroOpen = false;
   setUiScreen(UI_SCREEN.playing);
   state.outcome = "";
   sfx("start");
@@ -1710,12 +1925,36 @@ function setGalaxyOpen(open) {
   return true;
 }
 
+function scrapProcessorInventorySlots() {
+  if (!state.deviceSlots.scrapProcessorInventory) {
+    const sharedSlots = createSlots(4);
+    for (const slots of [state.deviceSlots.scrapProcessorInput, state.deviceSlots.scrapProcessorOutput]) {
+      if (!Array.isArray(slots)) continue;
+      for (const slot of slots) {
+        if (slot?.item && slot.amount > 0) addItemToSlots(sharedSlots, slot.item, slot.amount);
+      }
+    }
+    state.deviceSlots.scrapProcessorInventory = sharedSlots;
+  }
+  delete state.deviceSlots.scrapProcessorInput;
+  delete state.deviceSlots.scrapProcessorOutput;
+  return state.deviceSlots.scrapProcessorInventory;
+}
+
+function processorMetalCount() {
+  return countItemInSlots(scrapProcessorInventorySlots(), "metal");
+}
+
+function removeProcessorMetal(amount) {
+  const removed = removeItemFromSlots(scrapProcessorInventorySlots(), "metal", amount);
+  if (removed) refreshResourceTotals();
+  return removed;
+}
+
 function countInventoryItem(item) {
   return countItemInSlots(activeCrewInventory(), item)
     + countItemInSlots(allStorageSlots(), item)
-    + countItemInSlots(state.deviceSlots.scrapProcessorInput, item)
-    + countItemInSlots(state.deviceSlots.scrapProcessorOutput, item)
-    + countItemInSlots(state.deviceSlots.craftingInput, item);
+    + countItemInSlots(scrapProcessorInventorySlots(), item);
 }
 
 function refreshResourceTotals() {
@@ -1739,9 +1978,7 @@ function addInventoryItem(item, amount, target = "storage") {
 function removeInventoryItem(item, amount) {
   const sources = [
     activeCrewInventory(),
-    state.deviceSlots.craftingInput,
-    state.deviceSlots.scrapProcessorInput,
-    state.deviceSlots.scrapProcessorOutput,
+    scrapProcessorInventorySlots(),
     allStorageSlots(),
   ];
   let remaining = amount;
@@ -1770,31 +2007,80 @@ function transferFirstItem(fromSlots, toSlots, item = "") {
   return true;
 }
 
+function ensureItemInSlots(targetSlots, item, amount = 1) {
+  const neededAmount = Math.max(0, amount);
+  if (!item || countItemInSlots(targetSlots, item) >= neededAmount) return true;
+  const sources = [activeCrewInventory(), allStorageSlots()];
+  for (const sourceSlots of sources) {
+    if (sourceSlots === targetSlots) continue;
+    while (countItemInSlots(targetSlots, item) < neededAmount && slotsHaveSpace(targetSlots, item)) {
+      if (!transferFirstItem(sourceSlots, targetSlots, item)) break;
+    }
+    if (countItemInSlots(targetSlots, item) >= neededAmount) return true;
+  }
+  return countItemInSlots(targetSlots, item) >= neededAmount;
+}
+
+function ensureProcessorItem(item, amount = 1) {
+  return ensureItemInSlots(scrapProcessorInventorySlots(), item, amount);
+}
+
+function machineInputSources(sourceSlots = null) {
+  if (!sourceSlots) return [activeCrewInventory()];
+  if (!Array.isArray(sourceSlots)) return [];
+  return Array.isArray(sourceSlots[0]) ? sourceSlots : [sourceSlots];
+}
+
+function reserveMachineInput(machineSlots, item, targetAmount, sourceSlots = null) {
+  const target = Math.max(0, targetAmount);
+  for (const source of machineInputSources(sourceSlots)) {
+    if (!Array.isArray(source) || source === machineSlots) continue;
+    while (countItemInSlots(machineSlots, item) < target && slotsHaveSpace(machineSlots, item)) {
+      if (!transferFirstItem(source, machineSlots, item)) break;
+    }
+    if (countItemInSlots(machineSlots, item) >= target) break;
+  }
+  const reserved = countItemInSlots(machineSlots, item);
+  return { item, target, reserved, ready: reserved >= target };
+}
+
+function reserveMachineRecipeInputs(machineSlots, recipe, outputCount, sourceSlots = null) {
+  const result = {};
+  for (const [item, costPerOutput] of Object.entries(recipe)) {
+    result[item] = reserveMachineInput(machineSlots, item, outputCount * costPerOutput, sourceSlots);
+  }
+  return result;
+}
+
+function machineInputCapacity(machineSlots) {
+  return machineSlots.length * INVENTORY_MAX_STACK;
+}
+
 function loadScrapProcessor(silent = false) {
   if (!systemReadyForUse("scrap_processor")) {
-    if (!silent) log("Scrap Processor needs repair before loading.");
+    if (!silent) log("Processor needs repair before loading.");
     return false;
   }
-  const input = state.deviceSlots.scrapProcessorInput;
-  if (!slotsHaveSpace(input, "scrap")) {
-    if (!silent) log("Processor input slots are full.");
+  const machineSlots = scrapProcessorInventorySlots();
+  if (!slotsHaveSpace(machineSlots, "scrap")) {
+    if (!silent) log("Processor bay is full.");
     return false;
   }
-  const moved = transferFirstItem(activeCrewInventory(), input, "scrap")
-    || transferFirstItem(allStorageSlots(), input, "scrap");
-  if (!moved) {
-    if (!silent) log("No scrap available for processor input.");
+  if (!ensureItemInSlots(machineSlots, "scrap", countItemInSlots(machineSlots, "scrap") + 1)) {
+    if (!silent) log("No scrap available for processor bay.");
     return false;
   }
   state.scrapProcessor.outputBlocked = false;
-  if (!silent) log("Scrap loaded into processor input.");
+  if (!silent) log("Scrap loaded into processor bay.");
   return true;
 }
 
 function unloadScrapProcessor() {
-  const output = state.deviceSlots.scrapProcessorOutput;
-  const moved = transferFirstItem(output, activeCrewInventory(), "metal")
-    || transferFirstItem(output, allStorageSlots(), "metal");
+  const machineSlots = scrapProcessorInventorySlots();
+  const moved = transferFirstItem(machineSlots, activeCrewInventory(), "metal")
+    || transferFirstItem(machineSlots, allStorageSlots(), "metal")
+    || transferFirstItem(machineSlots, activeCrewInventory(), "patch_kit")
+    || transferFirstItem(machineSlots, allStorageSlots(), "patch_kit");
   if (!moved) {
     log("No processor output ready.");
     return false;
@@ -1803,32 +2089,106 @@ function unloadScrapProcessor() {
   return true;
 }
 
-function startScrapProcessor() {
+function activeCraftingJob() {
+  if (state.scrapProcessor?.active) return "scrap_processor";
+  if (state.patchKitCrafter?.active) return "patch_kit";
+  if (state.research?.fireInsulation?.active) return "research";
+  return "";
+}
+
+function canStartCraftingJob(jobKey) {
+  const active = activeCraftingJob();
+  return !active || active === jobKey;
+}
+
+function processorHasOrder(processor = state.scrapProcessor) {
+  return Boolean(processor.unlimited || processor.remaining > 0);
+}
+
+function processorOrderLabel(processor = state.scrapProcessor) {
+  if (processor.unlimited) return "Unlimited";
+  return processor.remaining > 0 ? `${processor.remaining} metal queued` : "No order";
+}
+
+function startScrapProcessor(silent = false) {
   const processor = state.scrapProcessor;
   if (!requireSystemReady("scrap_processor", "processing scrap")) return false;
   if (!processor.powered) {
-    log("Processor power is off.");
+    if (!silent) log("Processor power is off.");
     return false;
   }
-  if (countItemInSlots(state.deviceSlots.scrapProcessorInput, "scrap") <= 0 && !loadScrapProcessor(true)) {
-    log("Processor needs scrap in input.");
+  if (!processorHasOrder(processor)) {
+    if (!silent) log("Set a processor order first.");
     return false;
   }
-  if (!slotsHaveSpace(state.deviceSlots.scrapProcessorOutput, "metal")) {
+  if (!canStartCraftingJob("scrap_processor")) {
+    if (!silent) log("Another crafting job is active. Processor order queued.");
+    return false;
+  }
+  const machineSlots = scrapProcessorInventorySlots();
+  if (countItemInSlots(machineSlots, "scrap") <= 0) {
+    if (!silent) log("Processor waiting for scrap.");
+    return false;
+  }
+  if (!slotsHaveSpace(machineSlots, "metal")) {
     processor.outputBlocked = true;
-    log("Processor output slots are full.");
+    if (!silent) log("Processor bay has no room for metal.");
     return false;
+  }
+  if (processor.active) {
+    processor.outputBlocked = false;
+    return true;
   }
   processor.active = true;
   processor.progress = 0;
   processor.outputBlocked = false;
   sfx("processor");
-  log("Scrap Processor cycle started.");
+  if (!silent) log("Processor cycle started.");
   return true;
 }
 
-function scrapProcessingSpeedMultiplier() {
-  return currentCrew().key === "quartermaster" ? 1.5 : 1;
+function queueScrapProcessorOrder(amount) {
+  const processor = state.scrapProcessor;
+  if (!requireSystemReady("scrap_processor", "queueing scrap processing")) return false;
+  if (!processor.powered) {
+    log("Processor power is off.");
+    return false;
+  }
+
+  if (amount === "unlimited") {
+    processor.unlimited = true;
+    processor.remaining = 0;
+    reserveMachineInput(scrapProcessorInventorySlots(), "scrap", machineInputCapacity(scrapProcessorInventorySlots()));
+    log("Processor order set: unlimited.");
+  } else {
+    const queued = Math.max(0, Number.parseInt(amount, 10) || 0);
+    if (!queued) return false;
+    processor.unlimited = false;
+    processor.remaining = clamp((processor.remaining || 0) + queued, 0, 999);
+    reserveMachineRecipeInputs(scrapProcessorInventorySlots(), { scrap: 1 }, processor.remaining);
+    log(`Processor order queued: +${queued} metal (${processor.remaining} total).`);
+  }
+
+  processor.outputBlocked = false;
+  startScrapProcessor(true);
+  return true;
+}
+
+function abortScrapProcessorOrder() {
+  const processor = state.scrapProcessor;
+  if (!processorHasOrder(processor) && !processor.active && processor.progress <= 0) {
+    log("No Processor order to abort.");
+    return false;
+  }
+  processor.active = false;
+  processor.progress = 0;
+  processor.remaining = 0;
+  processor.unlimited = false;
+  processor.outputBlocked = false;
+  sfx("inventoryClose");
+  log("Processor order aborted.");
+  tryStartQueuedCraftingJobs();
+  return true;
 }
 
 function updateScrapProcessor(dt) {
@@ -1837,12 +2197,19 @@ function updateScrapProcessor(dt) {
     processor.active = false;
     return;
   }
-  if (countItemInSlots(state.deviceSlots.scrapProcessorInput, "scrap") <= 0) {
+  if (!processorHasOrder(processor)) {
     processor.active = false;
     processor.progress = 0;
     return;
   }
-  if (!slotsHaveSpace(state.deviceSlots.scrapProcessorOutput, "metal")) {
+  if (!processor.active && !canStartCraftingJob("scrap_processor")) return;
+  const machineSlots = scrapProcessorInventorySlots();
+  if (countItemInSlots(machineSlots, "scrap") <= 0) {
+    processor.active = false;
+    processor.progress = 0;
+    return;
+  }
+  if (!slotsHaveSpace(machineSlots, "metal")) {
     processor.outputBlocked = true;
     processor.active = false;
     return;
@@ -1853,34 +2220,190 @@ function updateScrapProcessor(dt) {
     sfx("processor");
   }
   processor.outputBlocked = false;
-  processor.progress += (dt * scrapProcessingSpeedMultiplier()) / processor.duration;
+  processor.progress += dt / processorCraftDuration(processor.duration);
   if (processor.progress < 1) return;
   processor.progress = 0;
-  removeItemFromSlots(state.deviceSlots.scrapProcessorInput, "scrap", 1);
+  removeItemFromSlots(machineSlots, "scrap", 1);
   const output = 1;
-  addItemToSlots(state.deviceSlots.scrapProcessorOutput, "metal", output);
+  addItemToSlots(machineSlots, "metal", output);
   processor.processed += output;
+  if (!processor.unlimited) processor.remaining = Math.max(0, (processor.remaining || 0) - output);
   refreshResourceTotals();
   sfx("processorDone");
   addFloatingText(`+${output} metal`, cellCenter(19, 7), "#fff0a6");
-  if (countItemInSlots(state.deviceSlots.scrapProcessorInput, "scrap") <= 0) processor.active = false;
+  if (!processorHasOrder(processor)) {
+    processor.active = false;
+    log("Processor order complete.");
+  } else if (countItemInSlots(machineSlots, "scrap") <= 0) {
+    processor.active = false;
+  }
+}
+
+function patchKitCrafterHasOrder(crafter = state.patchKitCrafter) {
+  return Boolean(crafter.unlimited || crafter.remaining > 0);
+}
+
+function patchKitOrderLabel(crafter = state.patchKitCrafter) {
+  if (crafter.unlimited) return "Unlimited";
+  return crafter.remaining > 0 ? `${crafter.remaining} patch kits queued` : "No order";
+}
+
+function ensurePatchKitMaterial(silent = false) {
+  const crafter = state.patchKitCrafter;
+  if (processorMetalCount() >= PATCH_KIT_METAL_COST) {
+    crafter.materialBlocked = false;
+    return true;
+  }
+  crafter.materialBlocked = true;
+  if (!silent) log("Patch Kit order waiting for reserved metal in Processor bay.");
+  return false;
+}
+
+function startPatchKitCrafter(silent = false) {
+  const crafter = state.patchKitCrafter;
+  if (!requireSystemReady("scrap_processor", "crafting patch kits")) return false;
+  if (!patchKitCrafterHasOrder(crafter)) {
+    if (!silent) log("Set a Patch Kit order first.");
+    return false;
+  }
+  if (!ensurePatchKitMaterial(silent)) return false;
+  if (!canStartCraftingJob("patch_kit")) {
+    if (!silent) log("Another crafting job is active. Patch Kit order queued.");
+    return false;
+  }
+  if (crafter.active) {
+    crafter.materialBlocked = false;
+    crafter.outputBlocked = false;
+    return true;
+  }
+  crafter.active = true;
+  crafter.progress = 0;
+  crafter.materialBlocked = false;
+  sfx("craft");
+  if (!silent) log("Patch Kit crafting started.");
+  return true;
+}
+
+function queuePatchKitOrder(amount) {
+  const crafter = state.patchKitCrafter;
+  if (!requireSystemReady("scrap_processor", "queueing patch kits")) return false;
+
+  if (amount === "unlimited") {
+    crafter.unlimited = true;
+    crafter.remaining = 0;
+    reserveMachineInput(scrapProcessorInventorySlots(), "metal", machineInputCapacity(scrapProcessorInventorySlots()));
+    log("Patch Kit order set: unlimited.");
+  } else {
+    const queued = Math.max(0, Number.parseInt(amount, 10) || 0);
+    if (!queued) return false;
+    crafter.unlimited = false;
+    crafter.remaining = clamp((crafter.remaining || 0) + queued, 0, 999);
+    reserveMachineRecipeInputs(scrapProcessorInventorySlots(), { metal: PATCH_KIT_METAL_COST }, crafter.remaining);
+    log(`Patch Kit order queued: +${queued} (${crafter.remaining} total).`);
+  }
+
+  crafter.materialBlocked = false;
+  crafter.outputBlocked = false;
+  startPatchKitCrafter(true);
+  return true;
+}
+
+function abortPatchKitOrder() {
+  const crafter = state.patchKitCrafter;
+  if (!patchKitCrafterHasOrder(crafter) && !crafter.active && crafter.progress <= 0) {
+    log("No Patch Kit order to abort.");
+    return false;
+  }
+  crafter.active = false;
+  crafter.progress = 0;
+  crafter.remaining = 0;
+  crafter.unlimited = false;
+  crafter.materialBlocked = false;
+  crafter.outputBlocked = false;
+  sfx("inventoryClose");
+  log("Patch Kit order aborted.");
+  tryStartQueuedCraftingJobs();
+  return true;
+}
+
+function updatePatchKitCrafter(dt) {
+  const crafter = state.patchKitCrafter;
+  if (!systemReadyForUse("scrap_processor")) {
+    crafter.active = false;
+    return;
+  }
+  if (!patchKitCrafterHasOrder(crafter)) {
+    crafter.active = false;
+    crafter.progress = 0;
+    return;
+  }
+  if (!ensurePatchKitMaterial(true)) {
+    crafter.active = false;
+    crafter.progress = 0;
+    return;
+  }
+  if (!slotsHaveSpace(scrapProcessorInventorySlots(), "patch_kit")) {
+    crafter.outputBlocked = true;
+    crafter.active = false;
+    crafter.progress = 0;
+    return;
+  }
+  if (!crafter.active && !canStartCraftingJob("patch_kit")) return;
+  if (!crafter.active) {
+    crafter.active = true;
+    crafter.progress = 0;
+    sfx("craft");
+  }
+  crafter.materialBlocked = false;
+  crafter.outputBlocked = false;
+  crafter.progress += dt / processorCraftDuration(crafter.duration);
+  if (crafter.progress < 1) return;
+  crafter.progress = 0;
+  if (!removeProcessorMetal(PATCH_KIT_METAL_COST)) {
+    crafter.materialBlocked = true;
+    crafter.active = false;
+    return;
+  }
+  if (addItemToSlots(scrapProcessorInventorySlots(), "patch_kit", 1) > 0) {
+    crafter.outputBlocked = true;
+    crafter.active = false;
+    refreshResourceTotals();
+    return;
+  }
+  refreshResourceTotals();
+  crafter.processed += 1;
+  if (!crafter.unlimited) crafter.remaining = Math.max(0, (crafter.remaining || 0) - 1);
+  sfx("craft");
+  addFloatingText("+patch kit", cellCenter(8, 12), "#fff0a6");
+  if (!patchKitCrafterHasOrder(crafter)) {
+    crafter.active = false;
+    log("Patch Kit order complete.");
+  } else if (processorMetalCount() < PATCH_KIT_METAL_COST) {
+    crafter.active = false;
+    crafter.materialBlocked = true;
+  }
+}
+
+function tryStartQueuedCraftingJobs() {
+  if (activeCraftingJob()) return;
+  if (processorHasOrder()) {
+    startScrapProcessor(true);
+    if (activeCraftingJob()) return;
+  }
+  if (patchKitCrafterHasOrder()) startPatchKitCrafter(true);
 }
 
 function slotSource(source) {
   if (source === "char") return activeCrewInventory();
   const crateMatch = source.match(/^crate(\d+)$/);
   if (crateMatch) return state.storageCrates[Number.parseInt(crateMatch[1], 10)]?.slots ?? null;
-  if (source === "processorIn") return state.deviceSlots.scrapProcessorInput;
-  if (source === "processorOut") return state.deviceSlots.scrapProcessorOutput;
-  if (source === "craftingIn") return state.deviceSlots.craftingInput;
+  if (source === "processor" || source === "processorIn" || source === "processorOut") return scrapProcessorInventorySlots();
   return null;
 }
 
 function slotSourceLabel(source) {
   if (source === "char") return "Character Pack";
-  if (source === "processorIn") return "Processor Input";
-  if (source === "processorOut") return "Processor Output";
-  if (source === "craftingIn") return "Crafting Input";
+  if (source === "processor" || source === "processorIn" || source === "processorOut") return "Processor Bay";
   const crateMatch = source.match(/^crate(\d+)$/);
   if (crateMatch) return state.storageCrates[Number.parseInt(crateMatch[1], 10)]?.name ?? "Workshop Crate";
   return "Inventory";
@@ -1888,9 +2411,7 @@ function slotSourceLabel(source) {
 
 function slotAcceptsItem(source, item) {
   if (!item) return false;
-  if (source === "processorIn") return item === "scrap";
-  if (source === "processorOut") return false;
-  if (source === "craftingIn") return item === "metal";
+  if (source === "processor" || source === "processorIn" || source === "processorOut") return item === "scrap" || item === "metal" || item === "patch_kit";
   return Boolean(slotSource(source));
 }
 
@@ -1968,8 +2489,7 @@ function transferStackToFirstTarget(fromRef, targetSource) {
 
 function openDeviceTargetsForItem(item) {
   const targets = [];
-  if (state.processorOpen && slotAcceptsItem("processorIn", item)) targets.push("processorIn");
-  if (state.craftingOpen && slotAcceptsItem("craftingIn", item)) targets.push("craftingIn");
+  if (state.processorOpen && slotAcceptsItem("processor", item)) targets.push("processor");
   return targets;
 }
 
@@ -1994,7 +2514,7 @@ function handleInventoryDoubleClick(source, index) {
     else sfx("inventoryInvalid");
     return false;
   }
-  if (source === "processorOut" || source === "processorIn" || source === "craftingIn" || source.startsWith("crate")) {
+  if (source === "processor" || source === "processorOut" || source === "processorIn" || source.startsWith("crate")) {
     return transferStackToFirstTarget(ref, "char");
   }
   return false;
@@ -2093,26 +2613,19 @@ function updateGameFx(dt) {
 }
 
 function processScrap() {
-  if (countItemInSlots(state.deviceSlots.scrapProcessorInput, "scrap") <= 0) loadScrapProcessor(true);
-  return startScrapProcessor();
+  return queueScrapProcessorOrder(1);
 }
 
 function craftPatchKit() {
-  if (!requireSystemReady("crafting_table", "crafting")) return false;
-  if (state.metal < 2) {
-    log("Crafting needs 2 metal.");
-    return false;
-  }
-  if (!removeInventoryItem("metal", 2)) return false;
-  addInventoryItem("patch_kit", 1, "character");
-  sfx("craft");
-  showReward("+patch kit");
-  log("Patch kit crafted.");
-  return true;
+  return queuePatchKitOrder(1);
 }
 
 function craftParts() {
   if (!requireSystemReady("crafting_table", "crafting")) return false;
+  if (activeCraftingJob()) {
+    log("Another crafting job is active. Finish or abort it first.");
+    return false;
+  }
   if (state.metal < 1) {
     log("No metal for parts.");
     return false;
@@ -2127,6 +2640,10 @@ function craftParts() {
 
 function startFireInsulationResearch() {
   if (!requireSystemReady("crafting_table", "research")) return false;
+  if (activeCraftingJob()) {
+    log("Another crafting job is active. Queue or abort before starting research.");
+    return false;
+  }
   const research = state.research.fireInsulation;
   if (research.unlocked) {
     log("Fire-retardant insulation is already installed.");
@@ -2136,12 +2653,11 @@ function startFireInsulationResearch() {
     log("Fire-retardant insulation research is already running.");
     return false;
   }
-  if (countItemInSlots(state.deviceSlots.craftingInput, "metal") < research.costMetal) {
-    log(`Research needs ${research.costMetal} metal loaded into Crafting Input.`);
+  if (processorMetalCount() < research.costMetal && !ensureProcessorItem("metal", research.costMetal)) {
+    log(`Research needs ${research.costMetal} metal in the Processor bay.`);
     return false;
   }
-  if (!removeItemFromSlots(state.deviceSlots.craftingInput, "metal", research.costMetal)) return false;
-  refreshResourceTotals();
+  if (!removeProcessorMetal(research.costMetal)) return false;
   research.active = true;
   research.progress = 0;
   sfx("craft");
@@ -2206,14 +2722,14 @@ function isolateBreachRoom() {
   }
   let changed = false;
   for (const bulkhead of connectedBulkheads(state.breach.room)) {
-    if (!bulkheadIsClosed(bulkhead)) {
-      state.bulkheadClosed[bulkhead.id] = true;
+    if (!bulkheadIsClosed(bulkhead) && !bulkheadIsClosing(bulkhead)) {
+      startBulkheadClosing(bulkhead, true);
       changed = true;
     }
   }
   if (changed) sfx("bulkheadClose");
   addFloatingText("ISOLATED", cellCenter(state.breach.x, state.breach.y), "#9ad6ff");
-  log(changed ? `${state.breach.room} isolated by bulkheads.` : `${state.breach.room} already isolated.`);
+  log(changed ? `${state.breach.room} isolation bulkheads closing.` : `${state.breach.room} already isolated.`);
   return true;
 }
 
@@ -2233,9 +2749,15 @@ function routeToBreachSeal() {
 }
 
 function setAllBulkheads(closed) {
-  for (const bulkhead of bulkheads) state.bulkheadClosed[bulkhead.id] = closed;
+  for (const bulkhead of bulkheads) {
+    if (closed) {
+      if (!bulkheadIsClosed(bulkhead) && !bulkheadIsClosing(bulkhead)) startBulkheadClosing(bulkhead, true);
+    } else {
+      openBulkhead(bulkhead, true);
+    }
+  }
   sfx(closed ? "bulkheadClose" : "bulkheadOpen");
-  log(closed ? "All bulkheads sealed." : "All bulkheads opened.");
+  log(closed ? "All bulkheads closing." : "All bulkheads opened.");
   return true;
 }
 
@@ -2513,6 +3035,7 @@ function breachLeakRate(breach) {
   if (!breach) return 0;
   if (breach.finalChoice || breach.weld >= 100) return 0;
   let rate = baseBreachLeakRate(breach.severity ?? "hole");
+  if (!breach.patched && !breach.sealed) rate *= OPEN_BREACH_LEAK_MULTIPLIER;
   if (breach.patched || breach.sealed) rate *= 0.18;
   if (breach.clamps > 0) rate *= Math.max(0.35, 1 - breach.clamps * 0.15);
   return rate;
@@ -2526,42 +3049,277 @@ function currentCrewStatus() {
   return state.crewStatus[state.selectedCrew];
 }
 
+function crewRoleForKey(key) {
+  return crewRoles.find((role) => role.key === key);
+}
+
+function crewMaxHp(crew) {
+  return crew?.maxHp ?? crewRoleForKey(crew?.key)?.maxHp ?? 100;
+}
+
+function livingCrewStatus(key) {
+  return state.crewStatus.find((crew) => crew.key === key && crew.hp > 0);
+}
+
+function livingCrewCount() {
+  return state.crewStatus.filter((crew) => crew.hp > 0).length;
+}
+
+function activeCrewHasRole(roleKey) {
+  return currentCrew()?.key === roleKey && currentCrewStatus()?.hp > 0;
+}
+
+function firstDownCrewIndex() {
+  if (currentCrewStatus()?.hp <= 0) return state.selectedCrew;
+  return state.crewStatus.findIndex((crew) => crew.hp <= 0);
+}
+
+function hasActiveQuartermaster() {
+  return activeCrewHasRole("quartermaster");
+}
+
+function lootAmount(base) {
+  return Math.max(0, Math.floor(base * (hasActiveQuartermaster() ? 2 : 1)));
+}
+
+function processorCraftDuration(baseDuration) {
+  return hasActiveQuartermaster() ? 1 : baseDuration;
+}
+
 function injureCrew(index = Math.floor(Math.random() * state.crewStatus.length), amount = 8) {
   const crew = state.crewStatus[index];
   if (!crew) return false;
-  crew.hp = clamp(crew.hp - amount, 0, 100);
-  crew.stress = clamp(crew.stress + amount * 0.8, 0, 100);
+  crew.maxHp = crewMaxHp(crew);
+  crew.hp = clamp(crew.hp - amount, 0, crew.maxHp);
   sfx("crewHit");
   addParticles(state.player, "#ff8a6a", 6, 1.2, 0.45, 0.055);
   log(`${crewRoles[index].name} injured.`);
-  if (crew.hp <= 0) {
-    const replacement = state.crewStatus.findIndex((entry) => entry.hp > 0);
-    if (replacement >= 0) state.selectedCrew = replacement;
-    else state.hull = 0;
-  }
+  selectLivingCrewIfNeeded();
   return true;
 }
 
 function healCrew(amount = 10) {
   for (const crew of state.crewStatus) {
-    crew.hp = clamp(crew.hp + amount, 0, 100);
-    crew.stress = clamp(crew.stress - amount * 1.1, 0, 100);
-    crew.fatigue = clamp(crew.fatigue - amount * 0.45, 0, 100);
+    if (crew.hp <= 0) continue;
+    crew.maxHp = crewMaxHp(crew);
+    crew.hp = clamp(crew.hp + amount, 0, crew.maxHp);
   }
   return true;
 }
 
-function updateCrew(dt) {
-  const pressure = (state.enemy ? 0.65 : 0) + (state.breach ? 0.55 : 0) + state.fires.length * 0.22;
+function crewNeedsOxygen(crew) {
+  return crew?.key !== "doctor";
+}
+
+function crewCanSurviveNoOxygen() {
+  return state.crewStatus.some((crew) => crew.hp > 0 && !crewNeedsOxygen(crew));
+}
+
+function selectLivingCrewIfNeeded() {
+  if (currentCrewStatus()?.hp > 0) return true;
+  const replacement = state.crewStatus.findIndex((entry) => entry.hp > 0);
+  if (replacement >= 0) {
+    state.selectedCrew = replacement;
+    return true;
+  }
+  return false;
+}
+
+function applyDoctorPassiveHealing(dt) {
+  if (!activeCrewHasRole("doctor")) return;
+  const activeCrew = currentCrewStatus();
+  const activeCrewIsSuffocating = activeCrew && crewNeedsOxygen(activeCrew) && roomOxygenDamageRate(currentRoomOxygen()) > 0;
   for (const crew of state.crewStatus) {
-    crew.fatigue = clamp(crew.fatigue + dt * (0.16 + pressure * 0.16), 0, 100);
-    crew.stress = clamp(crew.stress + dt * pressure * 0.9 - (currentCrew().key === "doctor" ? dt * 0.35 : 0), 0, 100);
-    if (crew.stress > 85) crew.hp = clamp(crew.hp - dt * 0.18, 0, 100);
+    if (crew.hp <= 0) continue;
+    if (crew === activeCrew && activeCrewIsSuffocating) continue;
+    crew.maxHp = crewMaxHp(crew);
+    const rate = crew.key === "doctor" ? crew.maxHp / 60 : crew.maxHp / 120;
+    crew.hp = clamp(crew.hp + dt * rate, 0, crew.maxHp);
   }
 }
 
+function currentRoomOxygen() {
+  const cell = currentPlayerCell();
+  const roomName = getRoomAtCell(cell.x, cell.y);
+  return roomName ? getRoomState(roomName).oxygen : 100;
+}
+
+function roomOxygenDamageRate(oxygen) {
+  if (oxygen <= 0) return ROOM_OXYGEN_ZERO_DAMAGE_RATE;
+  if (oxygen < ROOM_OXYGEN_FAST_DAMAGE_THRESHOLD) {
+    const severity = 1 - oxygen / ROOM_OXYGEN_FAST_DAMAGE_THRESHOLD;
+    return ROOM_OXYGEN_FAST_DAMAGE_RATE + severity * (ROOM_OXYGEN_ZERO_DAMAGE_RATE - ROOM_OXYGEN_FAST_DAMAGE_RATE);
+  }
+  if (oxygen < ROOM_OXYGEN_SLOW_DAMAGE_THRESHOLD) {
+    const severity = 1 - (oxygen - ROOM_OXYGEN_FAST_DAMAGE_THRESHOLD) / (ROOM_OXYGEN_SLOW_DAMAGE_THRESHOLD - ROOM_OXYGEN_FAST_DAMAGE_THRESHOLD);
+    return ROOM_OXYGEN_SLOW_DAMAGE_RATE + severity * (ROOM_OXYGEN_FAST_DAMAGE_RATE - ROOM_OXYGEN_SLOW_DAMAGE_RATE);
+  }
+  return 0;
+}
+
+function applyActiveCrewRoomOxygenDamage(dt) {
+  const crew = currentCrewStatus();
+  if (crew.hp <= 0) return;
+  if (!crewNeedsOxygen(crew)) return;
+  const oxygen = currentRoomOxygen();
+  const damageRate = roomOxygenDamageRate(oxygen);
+  if (damageRate <= 0) return;
+  crew.maxHp = crewMaxHp(crew);
+  crew.hp = clamp(crew.hp - dt * crew.maxHp * damageRate, 0, crew.maxHp);
+}
+
+function updateOxygenTunnelTimer(dt) {
+  const crew = currentCrewStatus();
+  if (!crew || crew.hp <= 0 || !crewNeedsOxygen(crew)) {
+    state.oxygenTunnelTimer = 0;
+    state.oxygenTunnelCrew = "";
+    return;
+  }
+  if (state.oxygenTunnelCrew !== crew.key) {
+    state.oxygenTunnelTimer = 0;
+    state.oxygenTunnelCrew = crew.key;
+  }
+  const damageRate = roomOxygenDamageRate(currentRoomOxygen());
+  if (damageRate <= 0) {
+    state.oxygenTunnelTimer = Math.max(0, state.oxygenTunnelTimer - dt * 4);
+    return;
+  }
+  const rampSpeed = clamp(damageRate / ROOM_OXYGEN_ZERO_DAMAGE_RATE, 0.08, 1);
+  state.oxygenTunnelTimer = Math.min(OXYGEN_TUNNEL_RAMP_DURATION, state.oxygenTunnelTimer + dt * rampSpeed);
+}
+
+function updateCrew(dt) {
+  for (const crew of state.crewStatus) {
+    crew.maxHp = crewMaxHp(crew);
+    crew.hp = clamp(crew.hp, 0, crew.maxHp);
+  }
+  applyDoctorPassiveHealing(dt);
+  applyActiveCrewRoomOxygenDamage(dt);
+  updateOxygenTunnelTimer(dt);
+  selectLivingCrewIfNeeded();
+}
+
+function medDeviceSystem() {
+  return systems.find((system) => system.key === "medbay");
+}
+
+function medDeviceHasPower() {
+  return systemReadyForUse("medbay") && effectivePowerLevel("medbay") > 0;
+}
+
+function logMedDeviceNeed(cooldown = 4) {
+  if ((state.medbayReviveNoticeCooldown ?? 0) > 0) return;
+  log("Crew down. Med Device needs power.");
+  state.medbayReviveNoticeCooldown = cooldown;
+}
+
+function reviveCrewAtMedDevice(index) {
+  const crew = state.crewStatus[index];
+  const role = crewRoles[index];
+  const medDevice = medDeviceSystem();
+  if (!crew || crew.hp > 0 || !role || !medDevice) return false;
+  const hadLivingCrew = livingCrewCount() > 0;
+  crew.maxHp = crewMaxHp(crew);
+  crew.hp = Math.ceil(crew.maxHp * MED_DEVICE_REVIVE_FRACTION);
+  addFloatingText("REVIVED", cellCenter(medDevice.x, medDevice.y), "#78f2e1");
+  sfx("repair");
+  log(`${role.name} revived at Med Device.`);
+  if (!hadLivingCrew || index === state.selectedCrew) {
+    state.selectedCrew = index;
+    state.player = cellCenter(medDevice.x, medDevice.y);
+    state.playerVelocity = vec2();
+    state.path = [];
+    state.moveTarget = null;
+    state.pendingAction = "";
+  }
+  return true;
+}
+
+function updateMedDeviceRevive(dt) {
+  state.medbayReviveNoticeCooldown = Math.max(0, (state.medbayReviveNoticeCooldown ?? 0) - dt);
+  const downIndex = firstDownCrewIndex();
+  if (downIndex < 0 || state.hull <= 0) {
+    state.medbayReviveTimer = 0;
+    return;
+  }
+  if (!medDeviceHasPower()) {
+    state.medbayReviveTimer = 0;
+    logMedDeviceNeed();
+    return;
+  }
+  if ((state.medbayReviveTimer ?? 0) <= 0) log("Med Device reviving crew.");
+  state.medbayReviveTimer = (state.medbayReviveTimer ?? 0) + dt;
+  if (state.medbayReviveTimer < MED_DEVICE_REVIVE_DELAY) return;
+  state.medbayReviveTimer = 0;
+  reviveCrewAtMedDevice(downIndex);
+}
+
 function powerUsed() {
-  return state.power.shields + state.power.weapons + state.power.engines + state.power.lifeSupport + state.power.medbay;
+  return POWER_SYSTEM_KEYS.reduce((sum, key) => sum + (state.power[key] ?? 0), 0);
+}
+
+function queuedPowerTransfers() {
+  return [
+    state.powerTransferActive,
+    ...(state.powerTransferQueue ?? []),
+  ].filter(Boolean);
+}
+
+function projectedPowerLevel(key) {
+  const pending = queuedPowerTransfers()
+    .filter((transfer) => transfer.key === key)
+    .reduce((sum, transfer) => sum + transfer.delta, 0);
+  return clamp((state.power[key] ?? 0) + pending, 0, reactorOutput());
+}
+
+function projectedPowerUsed() {
+  return POWER_SYSTEM_KEYS.reduce((sum, key) => sum + projectedPowerLevel(key), 0);
+}
+
+function powerTransferDurationForCrew(crewKey = currentCrew().key) {
+  return crewKey === "pilot" ? PILOT_POWER_TRANSFER_DURATION : POWER_TRANSFER_DURATION;
+}
+
+function powerTransferLabel(transfer) {
+  return `${POWER_SYSTEM_LABELS[transfer.key] ?? transfer.key} ${transfer.delta > 0 ? "+1" : "-1"}`;
+}
+
+function powerTransferSystemLabel(transfer) {
+  return POWER_SYSTEM_LABELS[transfer.key] ?? transfer.key;
+}
+
+function recordPowerTransferPopup(transfer) {
+  if (!transfer || !POWER_SYSTEM_KEYS.includes(transfer.key) || !transfer.delta) return;
+  state.powerTransferPopup ??= { timer: 0, entries: [] };
+  if (state.powerTransferPopup.timer <= 0) state.powerTransferPopup.entries = [];
+  const entries = state.powerTransferPopup.entries ?? [];
+  const existing = entries.find((entry) => entry.key === transfer.key);
+  if (existing) existing.delta += transfer.delta;
+  else entries.push({ key: transfer.key, delta: transfer.delta });
+  state.powerTransferPopup.entries = entries.filter((entry) => entry.delta !== 0);
+  state.powerTransferPopup.timer = POWER_TRANSFER_POPUP_DURATION;
+}
+
+function powerTransferPopupDetail() {
+  const entries = state.powerTransferPopup?.entries ?? [];
+  return entries
+    .filter((entry) => entry.delta !== 0)
+    .sort((a, b) => Math.sign(b.delta) - Math.sign(a.delta) || POWER_SYSTEM_KEYS.indexOf(a.key) - POWER_SYSTEM_KEYS.indexOf(b.key))
+    .map((entry) => `${POWER_SYSTEM_LABELS[entry.key] ?? entry.key} ${entry.delta > 0 ? "+" : ""}${entry.delta}`)
+    .join(" | ");
+}
+
+function powerTransferTotalRemainingTime() {
+  const activeTime = state.powerTransferActive ? Math.max(0, state.powerTransferActive.timer ?? 0) : 0;
+  const queuedTime = (state.powerTransferQueue ?? [])
+    .reduce((sum, transfer) => sum + Math.max(0, transfer.timer ?? transfer.duration ?? 0), 0);
+  return activeTime + queuedTime;
+}
+
+function powerTransferProgress(transfer) {
+  if (!transfer) return 0;
+  const duration = Math.max(0.001, transfer.duration ?? 0);
+  return clamp((duration - Math.max(0, transfer.timer ?? duration)) / duration, 0, 1);
 }
 
 function activeReactorBoostBonus() {
@@ -2633,7 +3391,78 @@ function adjustPower(key, delta) {
   const next = clamp(current + delta, 0, output);
   if (next === current) return false;
   state.power[key] = next;
+  recordPowerTransferPopup({ key, delta: next - current });
   log(`Power ${key}: ${next}.`);
+  invalidateHud();
+  return true;
+}
+
+function startNextPowerTransfer() {
+  if (state.powerTransferActive || !(state.powerTransferQueue?.length)) return false;
+  state.powerTransferActive = state.powerTransferQueue.shift();
+  state.powerTransferActive.timer = state.powerTransferActive.duration;
+  invalidateHud();
+  return true;
+}
+
+function applyPowerTransfer(transfer) {
+  if (!transfer || !POWER_SYSTEM_KEYS.includes(transfer.key)) return false;
+  if (!requireSystemReady("pilot", "switching power")) return false;
+  const current = state.power[transfer.key] ?? 0;
+  if (transfer.delta > 0 && powerUsed() >= reactorOutput()) {
+    log(`Power switch skipped: no spare reactor output for ${POWER_SYSTEM_LABELS[transfer.key]}.`);
+    return false;
+  }
+  if (transfer.delta < 0 && current <= 0) {
+    log(`Power switch skipped: ${POWER_SYSTEM_LABELS[transfer.key]} is already at 0.`);
+    return false;
+  }
+  const next = clamp(current + transfer.delta, 0, reactorOutput());
+  if (next === current) return false;
+  state.power[transfer.key] = next;
+  recordPowerTransferPopup({ key: transfer.key, delta: next - current });
+  sfx("upgrade");
+  log(`Power ${POWER_SYSTEM_LABELS[transfer.key]}: ${next}.`);
+  return true;
+}
+
+function updatePowerTransfers(dt) {
+  state.powerTransferQueue ??= [];
+  if (!state.powerTransferActive) startNextPowerTransfer();
+  if (!state.powerTransferActive) return;
+  state.powerTransferActive.timer -= dt;
+  if (state.powerTransferActive.timer > 0) return;
+  const transfer = state.powerTransferActive;
+  state.powerTransferActive = null;
+  applyPowerTransfer(transfer);
+  startNextPowerTransfer();
+  invalidateHud();
+}
+
+function queuePowerTransfer(key, delta) {
+  if (!POWER_SYSTEM_KEYS.includes(key)) return false;
+  if (!requireSystemReady("pilot", "power control")) return false;
+  const direction = delta > 0 ? 1 : -1;
+  const projected = projectedPowerLevel(key);
+  const output = reactorOutput();
+  if (direction > 0 && (projectedPowerUsed() >= output || projected >= output)) {
+    log("Reactor output is fully allocated.");
+    invalidateHud();
+    return false;
+  }
+  if (direction < 0 && projected <= 0) return false;
+  const crew = currentCrew();
+  const duration = powerTransferDurationForCrew(crew.key);
+  state.powerTransferQueue ??= [];
+  state.powerTransferQueue.push({
+    key,
+    delta: direction,
+    duration,
+    timer: duration,
+    crew: crew.key,
+  });
+  log(`Power switch queued: ${POWER_SYSTEM_LABELS[key]} ${direction > 0 ? "+1" : "-1"} (${duration}s).`);
+  startNextPowerTransfer();
   invalidateHud();
   return true;
 }
@@ -2694,6 +3523,25 @@ function nearestSystem() {
     if (distance < bestDistance) {
       best = system;
       bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+function distanceToSystemEntry(system) {
+  return system ? state.player.distance(cellCenter(system.x, system.y)) : Infinity;
+}
+
+function nearestBulkhead(range = 1.35) {
+  let best = null;
+  let bestDistance = range;
+  for (const bulkhead of bulkheads) {
+    for (const cell of bulkhead.cells) {
+      const distance = state.player.distance(cellCenter(cell.x, cell.y));
+      if (distance < bestDistance) {
+        best = { bulkhead, distance };
+        bestDistance = distance;
+      }
     }
   }
   return best;
@@ -2771,6 +3619,10 @@ function interact() {
   }
 
   if (state.paused) return;
+  if (currentCrewStatus()?.hp <= 0) {
+    log(medDeviceHasPower() ? "Med Device reviving crew." : "Crew down. Waiting for powered Med Device.");
+    return;
+  }
 
   if (isNearActiveBreach()) {
     handleBreachPrimaryAction();
@@ -2789,7 +3641,13 @@ function interact() {
     return;
   }
 
+  const bulkhead = nearestBulkhead();
   const system = nearestSystem();
+  if (bulkhead && (!system || bulkhead.distance < distanceToSystemEntry(system))) {
+    toggleBulkhead(bulkhead.bulkhead);
+    return;
+  }
+
   if (!system) return;
 
   if (systemNeedsRepair(system.key)) {
@@ -2814,19 +3672,27 @@ function interact() {
     if (state.powerOpen) closePilotPowerMenu();
     else openPilotPowerMenu();
   } else if (system.kind === "heal") {
+    if (!systemReadyForUse("medbay")) {
+      log("Med Device damaged. Repair it first.");
+      return;
+    }
+    if (effectivePowerLevel("medbay") <= 0) {
+      log("Med Device needs power.");
+      return;
+    }
     state.oxygen = clamp(state.oxygen + 4, 0, 100);
     healCrew(18);
     sfx("repair");
-    log("Medbay steadies the crew.");
+    log("Med Device heals living crew. Down crew revives automatically.");
   } else if (system.kind === "craft") {
     if (system.key === "scrap_processor") {
       state.processorOpen = true;
       sfx("inventoryOpen");
-      log("Scrap Processor opened.");
+      log("Processor opened.");
     } else if (system.key === "crafting_table") {
       state.craftingOpen = true;
       sfx("craftingOpen");
-      log("Crafting Table opened.");
+      log("Research opened.");
     }
   }
 }
@@ -2845,8 +3711,7 @@ function fireWeapon(manual = false) {
     if (manual) log(`Weapons charging: ${Math.floor(state.weaponCharge)}%.`);
     return;
   }
-  const roleBonus = currentCrew().key === "security" ? 9 : 0;
-  const damage = Math.round((18 + roleBonus + (manual ? 6 : 0)) * (0.55 + weaponHealth / 180));
+  const damage = Math.round((18 + (manual ? 6 : 0)) * (0.55 + weaponHealth / 180));
   state.enemy.hull -= damage;
   state.weaponCharge = 0;
   state.autoFireDelayTimer = 0;
@@ -2859,9 +3724,8 @@ function fireWeapon(manual = false) {
   addFloatingText(`-${damage}`, vec2(21.5, 3.5), "#ffb06f");
   log(`Weapons hit for ${damage}.`);
   if (state.enemy.hull <= 0) {
-    const reward = state.enemy.heavy ? 10 : 5;
+    const reward = lootAmount(state.enemy.heavy ? 10 : 5);
     addInventoryItem("scrap", reward, "storage");
-    if (currentCrew().key === "quartermaster") addInventoryItem("parts", 1, "storage");
     showReward(`+${reward} scrap`);
     saveCurrentMusicPosition();
     state.enemy = null;
@@ -3373,7 +4237,7 @@ function updateCombat(dt) {
   const weaponHealth = weaponsReady ? systemHealth("weapons") / 100 : 0;
   const reactorHealth = systemHealth("reactor") / 100;
   const chargeRate = weaponsReady
-    ? (currentCrew().key === "security" ? balance.weaponChargeSecurity : balance.weaponChargeBase) * (0.45 + weaponHealth * 0.35 + reactorHealth * 0.2) * powerEffect("weapons")
+    ? balance.weaponChargeBase * (0.45 + weaponHealth * 0.35 + reactorHealth * 0.2) * powerEffect("weapons")
     : 0;
   state.weaponCharge = clamp(state.weaponCharge + chargeRate * dt, 0, 100);
 
@@ -3436,6 +4300,10 @@ function applyLifeSupport(dt) {
 }
 
 function updatePower(dt) {
+  if (state.powerTransferPopup?.timer > 0) {
+    state.powerTransferPopup.timer = Math.max(0, state.powerTransferPopup.timer - dt);
+    if (state.powerTransferPopup.timer <= 0) state.powerTransferPopup.entries = [];
+  }
   if (state.power.evasiveTimer > 0) {
     state.power.evasiveTimer = Math.max(0, state.power.evasiveTimer - dt);
     if (state.power.evasiveTimer <= 0) state.power.evasiveDodgeBonus = 0;
@@ -3518,7 +4386,12 @@ function updateInput(dt) {
     togglePauseScreen();
   }
   if (state.mode === "menu") {
-    if (wasPressed("Enter", "Space", " ", "KeyE", "e")) beginRun();
+    if (wasPressed("Enter", "Space", " ", "KeyE", "e")) {
+      if (state.storyIntroOpen) confirmStoryIntro();
+      else openStoryIntro();
+      return;
+    }
+    if (state.storyIntroOpen) return;
     for (let index = 0; index < crewRoles.length; index += 1) {
       if (wasPressed(`Digit${index + 1}`, `${index + 1}`)) {
         state.selectedCrew = index;
@@ -3551,7 +4424,7 @@ function updateInput(dt) {
     state.pendingAction = "";
     const move = input.normalize().scale(4.8 * dt);
     const next = state.player.add(move);
-    if (isWalkable(next)) state.player = next;
+    if (isWalkableForPlayer(next)) state.player = next;
     state.playerVelocity = move;
   } else if (state.path.length) {
     const target = state.path[0];
@@ -3569,7 +4442,7 @@ function updateInput(dt) {
     } else {
       const move = delta.normalize().scale(step);
       const next = state.player.add(move);
-      if (isWalkable(next)) state.player = next;
+      if (isWalkableForPlayer(next)) state.player = next;
     }
     state.playerVelocity = delta.length() ? delta.normalize().scale(step) : vec2();
   } else {
@@ -3579,11 +4452,17 @@ function updateInput(dt) {
 
 function updatePrompt() {
   if (state.mode === "menu") {
-    state.prompt = "Press Enter or E to start.";
+    state.prompt = state.storyIntroOpen ? "Press Enter or E to begin the run." : "Press Enter or E to open briefing.";
     return;
   }
   if (state.paused) {
     state.prompt = "Paused. Esc resumes.";
+    return;
+  }
+  if (currentCrewStatus()?.hp <= 0) {
+    state.prompt = medDeviceHasPower()
+      ? "Med Device reviving crew."
+      : "Crew down. Waiting for powered Med Device.";
     return;
   }
   if (isNearActiveBreach()) {
@@ -3607,10 +4486,20 @@ function updatePrompt() {
     state.prompt = `Nearby: ${storageCrate.label} - press E`;
     return;
   }
+  const bulkhead = nearestBulkhead();
   const system = nearestSystem();
+  if (bulkhead && (!system || bulkhead.distance < distanceToSystemEntry(system))) {
+    const action = bulkheadIsClosed(bulkhead.bulkhead) || bulkheadIsClosing(bulkhead.bulkhead) ? "open" : "seal";
+    state.prompt = `Nearby: ${bulkhead.bulkhead.label} bulkhead - press E to ${action}`;
+    return;
+  }
   state.prompt = system
     ? systemNeedsRepair(system.key)
       ? `Nearby: ${systemRepairLabel(system)} - press E to repair`
+      : system.kind === "heal"
+        ? effectivePowerLevel("medbay") > 0
+          ? "Nearby: Med Device - press E to heal living crew"
+          : "Nearby: Med Device - needs power for healing and auto-revive"
       : `Nearby: ${system.label} - press E`
     : "";
 }
@@ -3652,8 +4541,9 @@ function tooltipAttr(text) {
 
 function commandTooltip(command, element = null) {
   const staticTips = {
-    start: "Singleplayer - start with the selected crew role.",
-    restart: "Restart - reset the current run and start again.",
+    start: "Singleplayer - open the first run briefing.",
+    "story-begin": "Begin Run - close the briefing and start the run.",
+    restart: "Restart - reset the current run and return to crew selection.",
     resume: "Resume - return to real-time control.",
     "mode-menu": "Mode Menu - return to the title crew selection.",
     options: "Options - open or close sound and display settings.",
@@ -3661,18 +4551,22 @@ function commandTooltip(command, element = null) {
     "debug-close": "Back - return to the pause menu.",
     sound: "Sound - toggle all audio playback.",
     fullscreen: "Fullscreen - toggle browser fullscreen.",
-    use: "Use - interact with the nearest system, crate, fire, or hull breach.",
+    use: "Use - interact with the nearest system, crate, fire, or hull breach. Med Device needs power, heals living crew, and auto-revives down crew.",
     fire: "Fire - shoot the current enemy when weapon charge is full.",
     galaxy: "Galaxy Map - open or close jump choices.",
     inventory: "Inventory - open or close the active crew inventory.",
     "storage-close": "Close - close the Workshop Storage crate.",
-    "processor-load": "Load - move one Scrap into Scrap Processor input.",
-    "processor-start": "Start - begin processing loaded Scrap into Metal.",
+    "processor-load": "Load - move one Scrap into the Processor Machine Bay.",
+    "processor-start": "Craft Metal - queue 1 Metal from Scrap.",
     "processor-unload": "Unload - move ready Metal back to the character pack.",
-    "processor-power": "Power Toggle - turn Scrap Processor auto-processing on or off.",
-    processor: "Close - close the Scrap Processor popup.",
-    crafting: "Close - close the Crafting Table popup.",
-    "craft-kit": "Patch Kit - craft one emergency hull repair kit.",
+    "processor-power": "Power Toggle - turn Processor auto-processing on or off.",
+    "processor-unlimited": "Unlimited - process Scrap into Metal until aborted, output blocks, or Scrap runs out.",
+    "processor-abort": "Abort - cancel the current Processor order and stop the active cycle.",
+    "craft-kit": "Craft Patch Kit - queue one Patch Kit at the Processor. Cost: 1 Metal.",
+    "craft-kit-unlimited": "Unlimited - craft Patch Kits from Processor Metal until aborted or Metal runs out.",
+    "craft-kit-abort": "Abort - cancel the current Craft Patch Kit order and stop the active cycle.",
+    processor: "Close - close the Processor popup.",
+    crafting: "Close - close the Research popup.",
     "craft-parts": "Parts - craft repair parts from available materials.",
     "research-fire": "Fire Insulation - costs 3 Metal. Research time: 3 seconds. Effect: halves fire damage and oxygen drain.",
     "isolate-breach": "Isolate - close linked bulkheads around the breached room.",
@@ -3704,6 +4598,8 @@ function commandTooltip(command, element = null) {
   if (command.startsWith("crate-select:")) return "Crate Tab - inspect this Workshop Storage crate.";
   if (command.startsWith("transfer-storage:")) return `Store ${inventoryItemLabel(command.slice(17))} - move one item into Workshop Storage.`;
   if (command.startsWith("pull-storage:")) return `Pull ${inventoryItemLabel(command.slice(13))} - move one item to the character pack.`;
+  if (command.startsWith("processor-queue:")) return `Craft Metal ${command.slice(16)} - add this many Metal to the Processor order.`;
+  if (command.startsWith("craft-kit-queue:")) return `Craft Patch Kit ${command.slice(16)} - add this many Patch Kits to the Processor order.`;
   if (command.startsWith("power:")) {
     const [, key, direction] = command.split(":");
     return `${direction === "up" ? "Increase" : "Decrease"} ${key} power allocation.`;
@@ -3711,6 +4607,10 @@ function commandTooltip(command, element = null) {
   if (command.startsWith("galaxy-node:")) return element?.getAttribute("title") || "Jump Node - choose this route.";
   if (command.startsWith("music-vol:")) return command.endsWith("up") ? "Music Volume - increase music level." : "Music Volume - decrease music level.";
   if (command.startsWith("sfx-vol:")) return command.endsWith("up") ? "SFX Volume - increase effects level." : "SFX Volume - decrease effects level.";
+  if (command.startsWith("zoom:")) return command.endsWith("up") ? "Game Zoom - zoom the ship and world in." : "Game Zoom - zoom the ship and world out.";
+  if (command.startsWith("ui-scale:")) return command.endsWith("up") ? "UI Scale - make HUD and menus larger." : "UI Scale - make HUD and menus smaller.";
+  if (command === "zoom-reset") return "Game Zoom Reset - restore default world zoom.";
+  if (command === "ui-scale-reset") return "UI Scale Reset - restore default HUD size.";
   if (command === "music-mute") return "Music Mute - mute or restore music volume.";
   if (command === "sfx-mute") return "SFX Mute - mute or restore effects volume.";
   return "";
@@ -3733,15 +4633,15 @@ function applyHudTooltips() {
 }
 
 function popupFallbackSize(id) {
-  const maxWidth = Math.max(240, window.innerWidth - 16);
-  const maxHeight = Math.max(180, window.innerHeight - 16);
+  const maxWidth = Math.max(240, uiViewportWidth() - 16);
+  const maxHeight = Math.max(180, uiViewportHeight() - 16);
   const sizes = {
     breach: { width: 320, height: 190 },
     galaxy: { width: 460, height: 520 },
     power: { width: 300, height: 280 },
     processor: { width: 430, height: 270 },
     crafting: { width: 430, height: 330 },
-    inventory: { width: 390, height: Math.min(620, window.innerHeight - 128) },
+    inventory: { width: 390, height: Math.min(620, uiViewportHeight() - 128) },
     storage_crate: { width: 430, height: 430 },
   };
   const size = sizes[id] ?? { width: 280, height: 220 };
@@ -3753,12 +4653,12 @@ function popupFallbackSize(id) {
 
 function clampPopupPosition(x, y, panel, fallbackSize = null) {
   const rect = panel?.getBoundingClientRect?.();
-  const width = rect?.width || fallbackSize?.width || 280;
-  const height = rect?.height || fallbackSize?.height || 220;
+  const width = rect?.width ? rect.width / uiScale : fallbackSize?.width || 280;
+  const height = rect?.height ? rect.height / uiScale : fallbackSize?.height || 220;
   const margin = 8;
   return {
-    x: clamp(x, margin, Math.max(margin, window.innerWidth - width - margin)),
-    y: clamp(y, margin, Math.max(margin, window.innerHeight - height - margin)),
+    x: clamp(x, margin, Math.max(margin, uiViewportWidth() - width - margin)),
+    y: clamp(y, margin, Math.max(margin, uiViewportHeight() - height - margin)),
   };
 }
 
@@ -3977,35 +4877,63 @@ function renderPowerPanel() {
   const enginesReady = systemReadyForUse("engines");
   const output = reactorOutput();
   const used = powerUsed();
-  const spare = Math.max(0, output - used);
+  const projectedUsed = projectedPowerUsed();
+  const spare = Math.max(0, output - projectedUsed);
+  const activeSwitch = state.powerTransferActive;
+  const queuedSwitches = state.powerTransferQueue?.length ?? 0;
+  const totalSwitchTime = powerTransferTotalRemainingTime();
+  const switchLine = activeSwitch
+    ? `Switching ${powerTransferSystemLabel(activeSwitch)} ${totalSwitchTime.toFixed(1)}s total${queuedSwitches ? ` | Queue ${queuedSwitches}` : ""}`
+    : queuedSwitches
+      ? `Power switch queue ${queuedSwitches} | ${totalSwitchTime.toFixed(1)}s total`
+      : `Switch speed ${powerTransferDurationForCrew()}s`;
   const boostLine = [
     state.reactorBoostTimer > 0 ? `Reactor +${activeReactorBoostBonus()} ${Math.ceil(state.reactorBoostTimer)}s` : "",
     state.shieldBoostTimer > 0 ? `Shields +${activeShieldBoostBonus()} ${Math.ceil(state.shieldBoostTimer)}s` : "",
     state.engineBoostTimer > 0 ? `Engines +${activeEngineBoostBonus()} ${Math.ceil(state.engineBoostTimer)}s` : "",
     state.power.evasiveTimer > 0 ? `Evasive +${Math.round(activeEvasiveDodgeBonus() * 100)}% ${Math.ceil(state.power.evasiveTimer)}s` : "",
   ].filter(Boolean).join(" | ");
-  const systemsRows = [
-    ["lifeSupport", "Life Support"],
-    ["shields", "Shields"],
-    ["engines", "Engines"],
-    ["weapons", "Weapons"],
-    ["medbay", "Medbay"],
-  ].map(([key, label]) => {
+  const systemsRows = POWER_SYSTEM_KEYS.map((key) => {
+    const label = POWER_SYSTEM_LABELS[key];
     const base = state.power[key] ?? 0;
+    const projected = projectedPowerLevel(key);
+    const pending = projected - base;
     const bonus = Math.max(0, powerLevel(key) - base);
+    const activeForRow = activeSwitch?.key === key ? activeSwitch : null;
+    const direction = activeForRow?.delta ?? Math.sign(pending);
+    const activeTarget = activeForRow ? clamp(base + activeForRow.delta, 0, output) : projected;
+    const progress = activeForRow ? powerTransferProgress(activeForRow) : 0;
+    const valueLabel = `${base}${pending ? `<small>→${activeTarget}</small>` : ""}${bonus ? `<small>+${bonus}</small>` : ""}`;
+    const meterClasses = [
+      "power-value",
+      "power-transfer-meter",
+      pending ? "has-pending" : "is-idle",
+      activeForRow ? "is-active" : "",
+      pending && !activeForRow ? "is-queued" : "",
+      direction < 0 ? "is-down" : "is-up",
+    ].filter(Boolean).join(" ");
+    const meterTooltip = activeForRow
+      ? `${label} switching ${direction > 0 ? "up" : "down"}. Total power queue remaining: ${totalSwitchTime.toFixed(1)}s.`
+      : pending
+        ? `${label} queued ${pending > 0 ? "up" : "down"} to ${projected}.`
+        : `${label} power level ${base}.`;
     return `
       <div class="power-row">
         <span>${label}</span>
-        <button class="command" data-command="power:${key}:down"${base <= 0 || !pilotReady ? " disabled" : ""}>-</button>
-        <strong class="power-value">${base}${bonus ? `<small>+${bonus}</small>` : ""}</strong>
-        <button class="command" data-command="power:${key}:up"${spare <= 0 || !pilotReady ? " disabled" : ""}>+</button>
+        <button class="command" data-command="power:${key}:down"${projected <= 0 || !pilotReady ? " disabled" : ""}>-</button>
+        <strong class="${meterClasses}" style="--transfer-progress:${(progress * 100).toFixed(1)}%" ${tooltipAttr(meterTooltip)}>
+          <span class="power-transfer-track" aria-hidden="true"><span class="power-transfer-fill"></span></span>
+          <span class="power-transfer-label">${valueLabel}</span>
+        </strong>
+        <button class="command" data-command="power:${key}:up"${spare <= 0 || projected >= output || !pilotReady ? " disabled" : ""}>+</button>
       </div>`;
   }).join("");
   const repairNote = !pilotReady ? ` | Pilot Console repair required ${Math.floor(systemHealth("pilot"))}%` : "";
   return `
     <section class="panel power-panel mini-console" ${popupStyle("power")}>
       ${draggableHeader("power", "Pilot Power", `${used}/${output}`)}
-      <div class="subtle">Allocated ${used}/${output} reactor output | Spare ${spare}${boostLine ? ` | ${boostLine}` : ""}${repairNote}</div>
+      <div class="subtle">Allocated ${used}/${output} reactor output | Planned ${projectedUsed}/${output} | Spare ${spare}${boostLine ? ` | ${boostLine}` : ""}${repairNote}</div>
+      <div class="subtle">${switchLine}</div>
       <div class="power-list">${systemsRows}</div>
       <div class="command-row">
         <button class="command" data-command="auto-fire">${state.autoFire ? "Auto fire is on" : "Auto fire is off"}</button>
@@ -4019,40 +4947,91 @@ function renderPowerPanel() {
 
 function processorStatusLabel() {
   const processor = state.scrapProcessor;
-  const inputScrap = countItemInSlots(state.deviceSlots.scrapProcessorInput, "scrap");
+  const inputScrap = countItemInSlots(scrapProcessorInventorySlots(), "scrap");
   if (!systemReadyForUse("scrap_processor")) return `Repair required ${Math.floor(systemHealth("scrap_processor"))}%`;
-  if (processor.outputBlocked) return "Output blocked";
-  if (processor.active) return `Machine on - processing scrap ${Math.floor(processor.progress * 100)}%`;
+  if (processor.outputBlocked) return "Machine bay full";
+  if (processor.active) return `${processorOrderLabel(processor)} - processing ${Math.floor(processor.progress * 100)}%`;
   if (!processor.powered) return "Machine off";
-  return inputScrap > 0 ? "Machine on - ready" : "Machine on - waiting for scrap";
+  if (processorHasOrder(processor) && activeCraftingJob()) return `${processorOrderLabel(processor)} - queued`;
+  if (processorHasOrder(processor)) return inputScrap > 0 ? `${processorOrderLabel(processor)} - ready` : `${processorOrderLabel(processor)} - waiting for scrap`;
+  return inputScrap > 0 ? "Machine on - no order" : "Machine on - waiting for order";
+}
+
+function renderPatchKitCrafterPanel() {
+  const crafter = state.patchKitCrafter;
+  const processorReady = systemReadyForUse("scrap_processor");
+  const kitProgress = Math.floor(crafter.progress * 100);
+  const kitStatus = patchKitCrafterStatusLabel();
+  const kitDuration = processorCraftDuration(crafter.duration);
+  const kitOrderActive = patchKitCrafterHasOrder(crafter) || crafter.active || crafter.progress > 0;
+  const kitOrderDetail = crafter.unlimited
+    ? "Unlimited"
+    : crafter.remaining > 0
+      ? `${crafter.remaining} kits left`
+      : "No order";
+  const activeJob = activeCraftingJob();
+  return `
+      <div class="patch-kit-crafter">
+        <div class="mini-header inline"><span>Craft Patch Kit</span><small>${kitStatus}</small></div>
+        <div class="machine-progress" ${tooltipAttr(`Patch Kit - 1 Metal from the Processor Machine Bay becomes 1 Patch Kit in ${kitDuration}s. ${kitStatus}. Only one crafting job runs at once.`)}><div style="width:${kitProgress}%"></div></div>
+        <div class="processor-order-status" ${tooltipAttr("Patch Kit order. +1/+5/+10 add finite Patch Kits. Unlimited runs until Abort or Processor Metal runs out.")}>
+          <span>Order</span><strong>${kitOrderDetail}</strong>
+          <span>Total made</span><strong>${crafter.processed}</strong>
+          <span>Cost</span><strong>1 metal each</strong>
+        </div>
+        <div class="processor-order-row">
+          <button class="command" data-command="craft-kit-queue:1"${processorReady ? "" : " disabled"}>+1</button>
+          <button class="command" data-command="craft-kit-queue:5"${processorReady ? "" : " disabled"}>+5</button>
+          <button class="command" data-command="craft-kit-queue:10"${processorReady ? "" : " disabled"}>+10</button>
+          <button class="command ${crafter.unlimited ? "active" : ""}" data-command="craft-kit-unlimited"${processorReady ? "" : " disabled"}>Unlimited</button>
+          <button class="command danger" data-command="craft-kit-abort"${kitOrderActive ? "" : " disabled"}>Abort</button>
+        </div>
+        <div class="subtle">${activeJob && activeJob !== "patch_kit" ? "Queued Patch Kits wait until the active crafting job finishes." : `Queue buttons reserve available Metal into the bay now; missing kits wait for more Metal (${processorMetalCount()} ready).`}</div>
+      </div>`;
 }
 
 function renderProcessorPanel() {
   const processor = state.scrapProcessor;
   const progress = Math.floor(processor.progress * 100);
   const status = processorStatusLabel();
+  const metalDuration = processorCraftDuration(processor.duration);
   const processorReady = systemReadyForUse("scrap_processor");
+  const orderActive = processorHasOrder(processor) || processor.active || processor.progress > 0;
+  const canQueue = processorReady && processor.powered;
+  const orderDetail = processor.unlimited
+    ? "Unlimited"
+    : processor.remaining > 0
+      ? `${processor.remaining} metal left`
+      : "No order";
   return `
-    <div class="device-panel processor-device">
-      <div class="mini-header inline"><span>Scrap Processor</span><small>${status}</small></div>
-      <div class="machine-progress" ${tooltipAttr(`Scrap Processor - ${status}. Input Scrap becomes output Metal after 6 seconds.`)}><div style="width:${progress}%"></div></div>
-      <div class="device-slots">
+      <div class="device-panel processor-device">
+        <div class="mini-header inline"><span>Craft Metal</span><small>${status}</small></div>
+        <div class="machine-progress" ${tooltipAttr(`Craft Metal - each Scrap becomes Metal in ${metalDuration}s. ${status}. Scrap, Metal, and Patch Kits share the 4-slot Machine Bay.`)}><div style="width:${progress}%"></div></div>
+      <div class="processor-order-status" ${tooltipAttr("Current Craft Metal order. +1/+5/+10 add finite Metal output goals. Unlimited runs until Abort or no Scrap.")}>
+        <span>Order</span><strong>${orderDetail}</strong>
+        <span>Total made</span><strong>${processor.processed}</strong>
+      </div>
+      <div class="processor-order-row">
+        <button class="command" data-command="processor-queue:1"${canQueue ? "" : " disabled"}>+1</button>
+        <button class="command" data-command="processor-queue:5"${canQueue ? "" : " disabled"}>+5</button>
+        <button class="command" data-command="processor-queue:10"${canQueue ? "" : " disabled"}>+10</button>
+        <button class="command ${processor.unlimited ? "active" : ""}" data-command="processor-unlimited"${canQueue ? "" : " disabled"}>Unlimited</button>
+        <button class="command danger" data-command="processor-abort"${orderActive ? "" : " disabled"}>Abort</button>
+      </div>
+      <div class="device-slots shared">
         <div>
-          <div class="slot-heading"><span>Input</span><small>Scrap</small></div>
-          ${renderSlotGrid(state.deviceSlots.scrapProcessorInput, "processorIn")}
-        </div>
-        <div>
-          <div class="slot-heading"><span>Output</span><small>Metal</small></div>
-          ${renderSlotGrid(state.deviceSlots.scrapProcessorOutput, "processorOut")}
+          <div class="slot-heading"><span>Machine Bay</span><small>Scrap in / Metal + Kits out</small></div>
+          ${renderSlotGrid(scrapProcessorInventorySlots(), "processor")}
         </div>
       </div>
+      <div class="subtle">Queue buttons reserve available Scrap from the crew now; missing Metal waits for more Scrap in this 4-slot bay.</div>
+      ${renderPatchKitCrafterPanel()}
       <div class="inventory-transfer-row">
         <button class="command" data-command="processor-load"${processorReady ? "" : " disabled"}>Load</button>
-        <button class="command" data-command="processor-start"${processorReady ? "" : " disabled"}>Start</button>
         <button class="command" data-command="processor-unload">Unload</button>
         <button class="command" data-command="processor-power"${processorReady || processor.powered ? "" : " disabled"}>${processor.powered ? "Turn Off" : "Turn On"}</button>
       </div>
-      ${scrapProcessingSpeedMultiplier() > 1 ? `<div class="subtle bonus-line">Quartermaster bonus active - ${scrapProcessingSpeedMultiplier().toFixed(1)}x processing speed</div>` : ""}
+      ${hasActiveQuartermaster() ? `<div class="subtle bonus-line">Quartermaster bonus active - loot doubled, Processor jobs take 1s each</div>` : ""}
     </div>`;
 }
 
@@ -4060,7 +5039,7 @@ function renderProcessorPopup() {
   if (!state.processorOpen || state.mode !== "playing") return "";
   return `
     <section class="panel processor-popup mini-console" ${popupStyle("processor")}>
-      ${draggableHeader("processor", "Scrap Processor", processorStatusLabel())}
+      ${draggableHeader("processor", "Processor", processorStatusLabel())}
       ${renderProcessorPanel()}
       <div class="command-row">
         <button class="command" data-command="inventory">Inventory</button>
@@ -4069,39 +5048,62 @@ function renderProcessorPopup() {
     </section>`;
 }
 
-function renderCraftingResearchPanel() {
+function patchKitCrafterStatusLabel() {
+  const crafter = state.patchKitCrafter;
+  if (!systemReadyForUse("scrap_processor")) return `Repair required ${Math.floor(systemHealth("scrap_processor"))}%`;
+  if (crafter.outputBlocked) return "Processor bay full";
+  if (crafter.materialBlocked) return "Waiting for reserved Processor metal";
+  if (crafter.active) return `${patchKitOrderLabel(crafter)} - crafting ${Math.floor(crafter.progress * 100)}%`;
+  if (patchKitCrafterHasOrder(crafter) && activeCraftingJob()) return `${patchKitOrderLabel(crafter)} - queued`;
+  if (patchKitCrafterHasOrder(crafter)) return processorMetalCount() >= PATCH_KIT_METAL_COST ? `${patchKitOrderLabel(crafter)} - ready` : `${patchKitOrderLabel(crafter)} - waiting for reserved Processor metal`;
+  return "No order";
+}
+
+function renderResearchPanel() {
   const research = state.research.fireInsulation;
   const progress = Math.floor(research.progress * 100);
-  const loadedMetal = countItemInSlots(state.deviceSlots.craftingInput, "metal");
-  const craftingReady = systemReadyForUse("crafting_table");
-  const status = !craftingReady ? `Repair required ${Math.floor(systemHealth("crafting_table"))}%` : research.unlocked ? "Installed" : research.active ? "Researching" : `${research.costMetal} metal`;
+  const processorMetal = processorMetalCount();
+  const totalMetal = countInventoryItem("metal");
+  const researchReady = systemReadyForUse("crafting_table");
+  const activeJob = activeCraftingJob();
+  const researchStatus = !researchReady
+    ? `Repair required ${Math.floor(systemHealth("crafting_table"))}%`
+    : research.unlocked
+      ? "Installed"
+      : research.active
+        ? "Researching"
+        : `${Math.min(totalMetal, research.costMetal)}/${research.costMetal} metal`;
+  const canResearch = researchReady && !activeJob && !research.unlocked && !research.active && totalMetal >= research.costMetal;
   return `
-    <div class="device-panel crafting-device">
-      <div class="mini-header inline"><span>Crafting / Research</span><small>${status}</small></div>
-      <div class="slot-heading" ${tooltipAttr(`Upgrade Metal - load ${research.costMetal} Metal to start Fire Insulation research.`)}><span>Upgrade Metal</span><small>${loadedMetal}/${research.costMetal}</small></div>
-      ${renderSlotGrid(state.deviceSlots.craftingInput, "craftingIn")}
-      <div class="crafting-actions">
-        <button class="command" data-command="craft-kit"${craftingReady ? "" : " disabled"}>Patch Kit</button>
-        <button class="command" data-command="craft-parts"${craftingReady ? "" : " disabled"}>Parts</button>
-        <button class="command" data-command="research-fire" ${!craftingReady || research.unlocked || research.active || loadedMetal < research.costMetal ? "disabled" : ""}>Fire Insulation</button>
-      </div>
+    <div class="device-panel crafting-device research-device">
+      <div class="mini-header inline"><span>Research</span><small>${researchStatus}</small></div>
       <div class="research-row" ${tooltipAttr("Fire-Retardant Insulation - reduces fire chance, oxygen drain, and system damage after research completes.")}>
         <span>Fire-retardant insulation</span>
         <strong>${research.unlocked ? "on" : `${progress}%`}</strong>
       </div>
       <div class="machine-progress" ${tooltipAttr(`Research progress - ${research.unlocked ? 100 : progress}%. Research time: ${research.duration} seconds.`)}><div style="width:${research.unlocked ? 100 : progress}%"></div></div>
-      <div class="subtle">Reduces fire oxygen drain and system damage once installed.</div>
+      <div class="processor-order-status" ${tooltipAttr(`Research consumes Metal stored in the Processor Machine Bay. Required: ${research.costMetal}.`)}>
+        <span>Cost</span><strong>${research.costMetal} metal</strong>
+        <span>Processor Metal</span><strong>${processorMetal}</strong>
+        <span>Total Metal</span><strong>${totalMetal}</strong>
+      </div>
+      <div class="crafting-actions single">
+        <button class="command" data-command="research-fire" ${canResearch ? "" : "disabled"}>Fire Insulation</button>
+      </div>
+      <div class="subtle">${activeJob && activeJob !== "research" ? "Research waits until the active crafting job finishes." : "Research pulls available Metal into the Processor bay before it starts."}</div>
     </div>`;
 }
 
 function renderCraftingPopup() {
   if (!state.craftingOpen || state.mode !== "playing") return "";
   const research = state.research.fireInsulation;
-  const status = research.unlocked ? "Installed" : research.active ? "Researching" : "Ready";
+  const status = patchKitCrafterHasOrder() || state.patchKitCrafter.active
+    ? "Processor busy"
+    : research.unlocked ? "Installed" : research.active ? "Researching" : "Ready";
   return `
     <section class="panel crafting-popup mini-console" ${popupStyle("crafting")}>
-      ${draggableHeader("crafting", "Crafting Table", status)}
-      ${renderCraftingResearchPanel()}
+      ${draggableHeader("crafting", "Research", status)}
+      ${renderResearchPanel()}
       <div class="command-row">
         <button class="command" data-command="inventory">Inventory</button>
         <button class="command" data-command="crafting">Close</button>
@@ -4157,6 +5159,7 @@ function renderStorageCratePanel() {
 }
 
 function updateHud() {
+  applyUiScale();
   const signature = JSON.stringify({
     mode: state.mode,
     uiScreen: state.uiScreen,
@@ -4192,6 +5195,7 @@ function updateHud() {
     musicVolume,
     options: state.optionsOpen,
     debug: state.debugOpen,
+    storyIntroOpen: state.storyIntroOpen,
     crew: state.selectedCrew,
     crewStatus: state.crewStatus.map((crew) => [Math.floor(crew.hp), Math.floor(crew.stress), Math.floor(crew.fatigue)]),
     hull: Math.floor(state.hull),
@@ -4211,11 +5215,24 @@ function updateHud() {
     inventorySlots: [
       activeCrewInventory().map((slot) => `${slot.item}:${slot.amount}`).join(","),
       state.storageCrates.map((crate) => crate.slots.map((slot) => `${slot.item}:${slot.amount}`).join(",")).join("|"),
-      state.deviceSlots.scrapProcessorInput.map((slot) => `${slot.item}:${slot.amount}`).join(","),
-      state.deviceSlots.scrapProcessorOutput.map((slot) => `${slot.item}:${slot.amount}`).join(","),
-      state.deviceSlots.craftingInput.map((slot) => `${slot.item}:${slot.amount}`).join(","),
+      scrapProcessorInventorySlots().map((slot) => `${slot.item}:${slot.amount}`).join(","),
     ],
-    scrapProcessor: { ...state.scrapProcessor },
+    scrapProcessor: {
+      powered: state.scrapProcessor.powered,
+      active: state.scrapProcessor.active,
+      processed: state.scrapProcessor.processed,
+      remaining: state.scrapProcessor.remaining,
+      unlimited: state.scrapProcessor.unlimited,
+      outputBlocked: state.scrapProcessor.outputBlocked,
+    },
+    patchKitCrafter: {
+      active: state.patchKitCrafter.active,
+      processed: state.patchKitCrafter.processed,
+      remaining: state.patchKitCrafter.remaining,
+      unlimited: state.patchKitCrafter.unlimited,
+      materialBlocked: state.patchKitCrafter.materialBlocked,
+      outputBlocked: state.patchKitCrafter.outputBlocked,
+    },
     research: JSON.parse(JSON.stringify(state.research)),
     log: state.log,
     prompt: state.prompt,
@@ -4253,16 +5270,23 @@ function updateHud() {
   lastHudSignature = signature;
   lastHudUpdate = time;
 
+  const activeRole = currentCrew();
+  const activeVitals = currentCrewStatus();
+  const activeMaxHp = crewMaxHp(activeVitals);
+  const activeHp = activeVitals ? clamp(activeVitals.hp, 0, activeMaxHp) : 0;
+  const activeHpPercent = activeMaxHp > 0 ? (activeHp / activeMaxHp) * 100 : 0;
+  const activeHpLabel = activeVitals?.hp <= 0 ? "DOWN" : `${Math.ceil(activeHp)}`;
   const meters = [
+    [`${activeRole?.name ?? "Crew"} HP`, activeHpPercent, activeRole?.color ?? "#fff1b8", activeHpLabel],
     ["Hull", state.hull, "#ff6666"],
     ["Shield", state.shield, "#62b7ff"],
     ["Weapon", state.weaponCharge, "#f59f62"],
   ];
 
   const topbar = meters
-    .map(([label, value, color]) => `
+    .map(([label, value, color, valueLabel]) => `
       <div class="meter">
-        <div class="meter-label"><span>${label}</span><span>${Math.floor(value)}%</span></div>
+        <div class="meter-label"><span>${label}</span><span>${valueLabel ?? `${Math.floor(value)}%`}</span></div>
         <div class="meter-track"><div class="meter-fill" style="width:${clamp(value, 0, 100)}%; --meter-color:${color}"></div></div>
       </div>`)
     .join("");
@@ -4270,10 +5294,12 @@ function updateHud() {
   const crew = crewRoles
     .map((role, index) => {
       const vitals = state.crewStatus[index];
+      const down = vitals.hp <= 0;
+      const hpLabel = down ? "DOWN" : `HP ${Math.floor(vitals.hp)}`;
       return `
-      <button class="crew-row ${index === state.selectedCrew ? "active" : ""}" data-command="crew:${index}">
+      <button class="crew-row ${index === state.selectedCrew ? "active" : ""} ${down ? "down" : ""}" data-command="crew:${index}">
         <span class="crew-portrait" style="${crewPortraitStyle(role)}"></span>
-        <span><span class="crew-name">${role.name} - ${role.role}</span><br><span class="crew-skill">${role.skill}</span><span class="crew-vitals">HP ${Math.floor(vitals.hp)} | Stress ${Math.floor(vitals.stress)} | Fatigue ${Math.floor(vitals.fatigue)}</span></span>
+        <span><span class="crew-name">${role.name} - ${role.role}</span><br><span class="crew-skill">${role.skill}</span><span class="crew-vitals">${hpLabel}</span></span>
         <span class="crew-key">${index + 1}</span>
       </button>`;
     })
@@ -4303,6 +5329,8 @@ function updateHud() {
   const sfxMuteLabel = sfxVolume <= 0 ? "Unmute" : "Mute";
   const zoomPercent = gameZoomPercent();
   const zoomRatio = gameZoomRatio();
+  const uiScalePercentValue = uiScalePercent();
+  const uiScaleRatioValue = uiScaleRatio();
   const canSpawnEnemyFromPause = state.mode === "playing" && !state.outcome && !state.enemy;
   const canTestBreachFromPause = state.mode === "playing" && !state.outcome;
   const debugPanel = state.debugOpen ? `
@@ -4314,6 +5342,23 @@ function updateHud() {
           ${canSpawnEnemyFromPause ? `<button class="command" data-command="heavy">Heavy enemy</button>` : ""}
           ${canTestBreachFromPause ? `<button class="command" data-command="test-breach">Test hull breach</button>` : ""}
           <button class="command" data-command="debug-close">Back</button>
+        </div>
+      </section>` : "";
+  const storyIntroPanel = state.storyIntroOpen ? `
+      <section class="story-overlay">
+        <div class="panel story-panel">
+          <h1>OUTER ACCORD LANE</h1>
+          <div class="story-copy">
+            <p>The High Sovereign is dead.</p>
+            <p>The Accord is breaking apart, and pirate crews are raiding the outer lanes.</p>
+            <p>Your ship carries an old Lane Warrant, giving the crew authority to salvage, trade, fight, and keep the routes open.</p>
+            <p>The onboard assistant remembers routes that no longer exist on public maps.</p>
+            <p>Old signals are returning:<br>rescue, debt, betrayal, or home.</p>
+            <p>Keep the reactor alive.<br>Survive the first contact.<br>Lock the jump vector before the lane collapses.</p>
+          </div>
+          <div class="command-row">
+            <button class="command" data-command="story-begin">Begin Run</button>
+          </div>
         </div>
       </section>` : "";
   const optionsPanel = state.optionsOpen ? `
@@ -4332,6 +5377,19 @@ function updateHud() {
             <strong data-zoom-value>${zoomPercent}%</strong>
             <button class="command compact" data-command="zoom:up">+</button>
             <button class="command compact" data-command="zoom-reset">Reset</button>
+          </span>
+        </div>
+        <div class="option-row zoom-row">
+          <span>UI Scale</span>
+          <span class="zoom-control">
+            <button class="command compact" data-command="ui-scale:down">-</button>
+            <span class="zoom-track" data-ui-scale-track role="slider" tabindex="0" aria-label="UI scale" aria-valuemin="${Math.round(UI_SCALE_MIN * 100)}" aria-valuemax="${Math.round(UI_SCALE_MAX * 100)}" aria-valuenow="${uiScalePercentValue}" style="--zoom-ratio:${uiScaleRatioValue.toFixed(3)}">
+              <span class="zoom-fill"></span>
+              <span class="zoom-thumb"></span>
+            </span>
+            <strong data-ui-scale-value>${uiScalePercentValue}%</strong>
+            <button class="command compact" data-command="ui-scale:up">+</button>
+            <button class="command compact" data-command="ui-scale-reset">Reset</button>
           </span>
         </div>
         <div class="option-row"><span>Display</span><button class="command" data-command="fullscreen">Fullscreen</button></div>
@@ -4370,13 +5428,14 @@ function updateHud() {
           <button class="command" data-command="start">Singleplayer</button>
         </div>
       </section>` : ""}
+    ${storyIntroPanel}
     ${state.paused && !state.optionsOpen && !state.debugOpen ? `
       <section class="panel pause-menu">
         <h1>${state.outcome === "win" ? "Vector Stable" : state.outcome === "loss" ? "Run Failed" : "Paused"}</h1>
         <p class="subtle">${state.outcome ? state.log[0] : "Game paused."}</p>
         <div class="command-row">
           ${state.outcome ? `<button class="command" data-command="restart">Restart</button>` : `<button class="command" data-command="resume">Resume</button>`}
-          <button class="command" data-command="mode-menu">Mode Menu</button>
+          ${!state.outcome ? `<button class="command" data-command="restart">Restart</button>` : ""}
           <button class="command" data-command="options">Options</button>
           ${!state.outcome ? `<button class="command" data-command="debug">Debug</button>` : ""}
         </div>
@@ -4443,7 +5502,7 @@ function handleHudCommand(command) {
   }
   if (command.startsWith("power:")) {
     const [, key, direction] = command.split(":");
-    adjustPower(key, direction === "up" ? 1 : -1);
+    queuePowerTransfer(key, direction === "up" ? 1 : -1);
     return;
   }
   if (command.startsWith("zoom:")) {
@@ -4454,14 +5513,28 @@ function handleHudCommand(command) {
     setGameZoom(GAME_ZOOM_DEFAULT, true);
     return;
   }
+  if (command.startsWith("ui-scale:")) {
+    setUiScale(uiScale + (command.endsWith("up") ? UI_SCALE_STEP : -UI_SCALE_STEP), true);
+    return;
+  }
+  if (command === "ui-scale-reset") {
+    setUiScale(UI_SCALE_DEFAULT, true);
+    return;
+  }
+  if (command.startsWith("processor-queue:")) queueScrapProcessorOrder(command.slice(16));
+  if (command === "processor-unlimited") queueScrapProcessorOrder("unlimited");
+  if (command === "processor-abort") abortScrapProcessorOrder();
+  if (command.startsWith("craft-kit-queue:")) queuePatchKitOrder(command.slice(16));
+  if (command === "craft-kit-unlimited") queuePatchKitOrder("unlimited");
+  if (command === "craft-kit-abort") abortPatchKitOrder();
   if (command === "processor-load") loadScrapProcessor();
-  if (command === "processor-start") startScrapProcessor();
+  if (command === "processor-start") queueScrapProcessorOrder(1);
   if (command === "processor-unload") unloadScrapProcessor();
   if (command === "processor-power") {
     if (!state.scrapProcessor.powered && !requireSystemReady("scrap_processor", "powering on")) return;
     state.scrapProcessor.powered = !state.scrapProcessor.powered;
     if (!state.scrapProcessor.powered) state.scrapProcessor.active = false;
-    log(state.scrapProcessor.powered ? "Scrap Processor powered." : "Scrap Processor shut down.");
+    log(state.scrapProcessor.powered ? "Processor powered." : "Processor shut down.");
   }
   if (command === "research-fire") startFireInsulationResearch();
   if (command === "processor") {
@@ -4472,10 +5545,10 @@ function handleHudCommand(command) {
     state.craftingOpen = !state.craftingOpen;
     sfx(state.craftingOpen ? "craftingOpen" : "inventoryClose");
   }
-  if (command === "start") beginRun();
+  if (command === "start") openStoryIntro();
+  if (command === "story-begin") confirmStoryIntro();
   if (command === "restart") {
-    resetGame();
-    beginRun();
+    returnToModeMenu();
   }
   if (command === "mode-menu") returnToModeMenu();
   if (command === "combat") {
@@ -4692,7 +5765,7 @@ function finishInventoryDrag(event) {
   let moved = false;
   if (targetRef) {
     moved = transferStackBetween(inventoryDragging.ref, targetRef);
-  } else if (inventoryDragging.ref.source === "processorOut") {
+  } else if (inventoryDragging.ref.source === "processor" || inventoryDragging.ref.source === "processorOut") {
     moved = transferStackToFirstTarget(inventoryDragging.ref, "char");
   }
   if (!moved) sfx("inventoryInvalid");
@@ -4726,15 +5799,17 @@ function startPopupDrag(event) {
   if (!panel) return;
   const id = handle.getAttribute("data-popup-handle");
   const rect = panel.getBoundingClientRect();
+  const left = screenToUi(rect.left);
+  const top = screenToUi(rect.top);
   popupDragState = {
     id,
     panel,
-    offsetX: event.clientX - rect.left,
-    offsetY: event.clientY - rect.top,
+    offsetX: screenToUi(event.clientX - rect.left),
+    offsetY: screenToUi(event.clientY - rect.top),
   };
   panel.classList.add("dragging");
-  panel.style.left = `${rect.left}px`;
-  panel.style.top = `${rect.top}px`;
+  panel.style.left = `${left}px`;
+  panel.style.top = `${top}px`;
   panel.style.right = "auto";
   panel.style.bottom = "auto";
   panel.style.transform = "none";
@@ -4744,7 +5819,11 @@ function startPopupDrag(event) {
 
 function updatePopupDrag(event) {
   if (!popupDragState) return;
-  const pos = clampPopupPosition(event.clientX - popupDragState.offsetX, event.clientY - popupDragState.offsetY, popupDragState.panel);
+  const pos = clampPopupPosition(
+    screenToUi(event.clientX) - popupDragState.offsetX,
+    screenToUi(event.clientY) - popupDragState.offsetY,
+    popupDragState.panel,
+  );
   popupDragState.panel.style.left = `${pos.x}px`;
   popupDragState.panel.style.top = `${pos.y}px`;
   state.popupPositions[popupDragState.id] = pos;
@@ -4770,29 +5849,42 @@ function handleHudInput(event) {
   event.stopPropagation();
 }
 
-function zoomValueFromTrack(track, clientX) {
+function pointerRatioFromTrack(track, clientX, fallbackRatio) {
   const rect = track.getBoundingClientRect();
-  const ratio = rect.width > 0 ? clamp((clientX - rect.left) / rect.width, 0, 1) : gameZoomRatio();
+  return rect.width > 0 ? clamp((clientX - rect.left) / rect.width, 0, 1) : fallbackRatio;
+}
+
+function zoomValueFromTrack(track, clientX) {
+  const ratio = pointerRatioFromTrack(track, clientX, gameZoomRatio());
   return GAME_ZOOM_MIN + ratio * (GAME_ZOOM_MAX - GAME_ZOOM_MIN);
 }
 
-function updateZoomFromPointer(track, clientX) {
+function uiScaleValueFromTrack(track, clientX) {
+  const ratio = pointerRatioFromTrack(track, clientX, uiScaleRatio());
+  return UI_SCALE_MIN + ratio * (UI_SCALE_MAX - UI_SCALE_MIN);
+}
+
+function updateScaleFromPointer(track, clientX) {
+  if (track.matches("[data-ui-scale-track]")) {
+    setUiScale(uiScaleValueFromTrack(track, clientX), false);
+    return;
+  }
   setGameZoom(zoomValueFromTrack(track, clientX), false);
 }
 
 function startZoomDrag(event) {
-  const track = event.target.closest("[data-zoom-track]");
+  const track = event.target.closest("[data-zoom-track], [data-ui-scale-track]");
   if (!track) return;
   zoomDragState = { track, pointerId: event.pointerId };
   track.setPointerCapture?.(event.pointerId);
-  updateZoomFromPointer(track, event.clientX);
+  updateScaleFromPointer(track, event.clientX);
   event.preventDefault();
   event.stopPropagation();
 }
 
 function updateZoomDrag(event) {
   if (!zoomDragState || event.pointerId !== zoomDragState.pointerId) return;
-  updateZoomFromPointer(zoomDragState.track, event.clientX);
+  updateScaleFromPointer(zoomDragState.track, event.clientX);
   event.preventDefault();
 }
 
@@ -4804,13 +5896,22 @@ function finishZoomDrag(event) {
 }
 
 function handleZoomKeydown(event) {
-  const track = event.target.closest("[data-zoom-track]");
+  const track = event.target.closest("[data-zoom-track], [data-ui-scale-track]");
   if (!track) return;
-  if (event.key === "ArrowLeft" || event.key === "ArrowDown") setGameZoom(gameZoom - GAME_ZOOM_STEP, true);
-  else if (event.key === "ArrowRight" || event.key === "ArrowUp") setGameZoom(gameZoom + GAME_ZOOM_STEP, true);
-  else if (event.key === "Home") setGameZoom(GAME_ZOOM_MIN, true);
-  else if (event.key === "End") setGameZoom(GAME_ZOOM_MAX, true);
-  else return;
+  const isUiScale = track.matches("[data-ui-scale-track]");
+  if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
+    if (isUiScale) setUiScale(uiScale - UI_SCALE_STEP, true);
+    else setGameZoom(gameZoom - GAME_ZOOM_STEP, true);
+  } else if (event.key === "ArrowRight" || event.key === "ArrowUp") {
+    if (isUiScale) setUiScale(uiScale + UI_SCALE_STEP, true);
+    else setGameZoom(gameZoom + GAME_ZOOM_STEP, true);
+  } else if (event.key === "Home") {
+    if (isUiScale) setUiScale(UI_SCALE_MIN, true);
+    else setGameZoom(GAME_ZOOM_MIN, true);
+  } else if (event.key === "End") {
+    if (isUiScale) setUiScale(UI_SCALE_MAX, true);
+    else setGameZoom(GAME_ZOOM_MAX, true);
+  } else return;
   event.preventDefault();
   event.stopPropagation();
 }
@@ -4819,6 +5920,12 @@ function handleHudCommandPointerDown(event) {
   const button = event.target.closest("[data-command]");
   const command = button?.getAttribute("data-command") || "";
   const immediateCommand = command.startsWith("power:")
+    || command.startsWith("processor-queue:")
+    || command.startsWith("craft-kit-queue:")
+    || command === "processor-unlimited"
+    || command === "craft-kit-unlimited"
+    || command === "processor-abort"
+    || command === "craft-kit-abort"
     || command === "auto-fire"
     || command === "evasive"
     || command === "galaxy"
@@ -4836,6 +5943,7 @@ function handleHudCommandPointerDown(event) {
 
 function gameInit() {
   hud = document.querySelector("#hud");
+  applyUiScale();
   setGLEnable(false);
   bindKeyboard();
   bindInventoryInteractions();
@@ -4888,7 +5996,9 @@ function gameInit() {
       pendingAction: state.pendingAction,
       task: state.task ? { ...state.task } : null,
       bulkheadClosed: { ...state.bulkheadClosed },
+      bulkheadClosing: JSON.parse(JSON.stringify(state.bulkheadClosing ?? {})),
       roomStates: JSON.parse(JSON.stringify(state.roomStates)),
+      oxygenTunnelTimer: state.oxygenTunnelTimer,
       systemHp: { ...state.systemHp },
       crewStatus: JSON.parse(JSON.stringify(state.crewStatus)),
       inventory: { ...state.inventory },
@@ -4896,6 +6006,7 @@ function gameInit() {
       metal: state.metal,
       parts: state.parts,
       scrapProcessor: { ...state.scrapProcessor },
+      patchKitCrafter: { ...state.patchKitCrafter },
       research: JSON.parse(JSON.stringify(state.research)),
       inventorySlots: {
         character: JSON.parse(JSON.stringify(activeCrewInventory())),
@@ -4910,9 +6021,12 @@ function gameInit() {
       popupPositions: JSON.parse(JSON.stringify(state.popupPositions)),
       optionsOpen: state.optionsOpen,
       debugOpen: state.debugOpen,
+      storyIntroOpen: state.storyIntroOpen,
       display: {
         gameZoom,
         gameZoomPercent: gameZoomPercent(),
+        uiScale,
+        uiScalePercent: uiScalePercent(),
         cameraWorldScale,
       },
       galaxyOpen: state.galaxyOpen,
@@ -4928,6 +6042,9 @@ function gameInit() {
         engineBoostBonus: activeEngineBoostBonus(),
         engineBoostTimer: state.engineBoostTimer,
         used: powerUsed(),
+        projectedUsed: projectedPowerUsed(),
+        transferActive: state.powerTransferActive ? { ...state.powerTransferActive } : null,
+        transferQueue: JSON.parse(JSON.stringify(state.powerTransferQueue ?? [])),
         autoFire: state.autoFire,
       },
       autoFireDelayTimer: state.autoFireDelayTimer,
@@ -4985,6 +6102,26 @@ function gameInit() {
     },
     weakSeals: () => JSON.parse(JSON.stringify(state.weakSeals)),
     addCarriedItem: (item, amount = 1) => addInventoryItem(item, amount, "character"),
+    tickScrapProcessor: (seconds = 1) => {
+      const steps = Math.ceil(seconds * 60);
+      for (let i = 0; i < steps; i += 1) {
+        updateScrapProcessor(1 / 60);
+        updatePatchKitCrafter(1 / 60);
+        updateResearch(1 / 60);
+        tryStartQueuedCraftingJobs();
+      }
+      return { ...state.scrapProcessor };
+    },
+    tickPatchKitCrafter: (seconds = 1) => {
+      const steps = Math.ceil(seconds * 60);
+      for (let i = 0; i < steps; i += 1) {
+        updateScrapProcessor(1 / 60);
+        updatePatchKitCrafter(1 / 60);
+        updateResearch(1 / 60);
+        tryStartQueuedCraftingJobs();
+      }
+      return { ...state.patchKitCrafter };
+    },
     breachMetrics: (severity = "hole") => ({
       severity,
       align: breachAlignmentMultiplier(severity),
@@ -5139,16 +6276,27 @@ function gameInit() {
       updateHud();
       return { gameZoom, gameZoomPercent: gameZoomPercent(), cameraWorldScale };
     },
+    setUiScale: (value) => {
+      setUiScale(value, true);
+      updateHud();
+      return { uiScale, uiScalePercent: uiScalePercent() };
+    },
     loadProcessor: () => loadScrapProcessor(),
     startProcessor: () => startScrapProcessor(),
     unloadProcessor: () => unloadScrapProcessor(),
-    setProcessorSlots: ({ input1 = 0, input2 = 0, output1 = 0, output2 = 0 } = {}) => {
-      state.deviceSlots.scrapProcessorInput = createSlots(2);
-      state.deviceSlots.scrapProcessorOutput = createSlots(2);
-      if (input1 > 0) addItemToSlots([state.deviceSlots.scrapProcessorInput[0]], "scrap", input1);
-      if (input2 > 0) addItemToSlots([state.deviceSlots.scrapProcessorInput[1]], "scrap", input2);
-      if (output1 > 0) addItemToSlots([state.deviceSlots.scrapProcessorOutput[0]], "metal", output1);
-      if (output2 > 0) addItemToSlots([state.deviceSlots.scrapProcessorOutput[1]], "metal", output2);
+    setProcessorSlots: ({ input1 = 0, input2 = 0, output1 = 0, output2 = 0, slots = null } = {}) => {
+      state.deviceSlots.scrapProcessorInventory = createSlots(4);
+      const machineSlots = scrapProcessorInventorySlots();
+      if (Array.isArray(slots)) {
+        slots.slice(0, 4).forEach((slot, index) => {
+          if (slot?.item && slot.amount > 0) addItemToSlots([machineSlots[index]], slot.item, slot.amount);
+        });
+      } else {
+        if (input1 > 0) addItemToSlots([machineSlots[0]], "scrap", input1);
+        if (input2 > 0) addItemToSlots([machineSlots[1]], "scrap", input2);
+        if (output1 > 0) addItemToSlots([machineSlots[2]], "metal", output1);
+        if (output2 > 0) addItemToSlots([machineSlots[3]], "metal", output2);
+      }
       state.scrapProcessor.active = false;
       state.scrapProcessor.progress = 0;
       state.scrapProcessor.outputBlocked = false;
@@ -5170,6 +6318,43 @@ function gameInit() {
       const steps = Math.ceil(seconds * 60);
       for (let i = 0; i < steps; i += 1) updateTask(1 / 60);
       return state.task ? { ...state.task } : null;
+    },
+    tickCrew: (seconds = 1) => {
+      const steps = Math.ceil(seconds * 60);
+      for (let i = 0; i < steps; i += 1) {
+        updateCrew(1 / 60);
+        updateMedDeviceRevive(1 / 60);
+      }
+      return JSON.parse(JSON.stringify(state.crewStatus));
+    },
+    medbayReviveState: () => ({
+      timer: state.medbayReviveTimer,
+      noticeCooldown: state.medbayReviveNoticeCooldown,
+      ready: medDeviceHasPower(),
+      downIndex: firstDownCrewIndex(),
+    }),
+    setOxygen: (value = 100) => {
+      state.oxygen = clamp(value, 0, 100);
+      return state.oxygen;
+    },
+    setRoomOxygen: (roomName = getRoomAtCell(currentPlayerCell().x, currentPlayerCell().y), value = 100) => {
+      if (!roomName) return null;
+      setRoomState(roomName, { oxygen: clamp(value, 0, 100) });
+      return { room: roomName, ...getRoomState(roomName) };
+    },
+    oxygenReadout: () => {
+      const cell = currentPlayerCell();
+      const room = getRoomAtCell(cell.x, cell.y);
+      const oxygen = currentRoomOxygen();
+      return {
+        room,
+        oxygen,
+        damageRate: roomOxygenDamageRate(oxygen),
+        damagePerSecond: (currentCrewStatus()?.maxHp ?? crewMaxHp(currentCrewStatus())) * roomOxygenDamageRate(oxygen),
+        secondsFromFullHp: roomOxygenDamageRate(oxygen) > 0 ? 1 / roomOxygenDamageRate(oxygen) : null,
+        tunnelTimer: state.oxygenTunnelTimer,
+        tunnel: activeRoomOxygenTunnel(),
+      };
     },
     completeReactorBoost: (crewIndex = state.selectedCrew) => {
       const previousCrew = state.selectedCrew;
@@ -5194,11 +6379,16 @@ function gameInit() {
     },
     tickPower: (seconds = 1) => {
       const steps = Math.ceil(seconds * 60);
-      for (let i = 0; i < steps; i += 1) updatePower(1 / 60);
+      for (let i = 0; i < steps; i += 1) {
+        updatePowerTransfers(1 / 60);
+        updatePower(1 / 60);
+      }
       return {
         output: reactorOutput(),
         bonus: activeReactorBoostBonus(),
         timer: state.reactorBoostTimer,
+        transferActive: state.powerTransferActive ? { ...state.powerTransferActive } : null,
+        transferQueue: JSON.parse(JSON.stringify(state.powerTransferQueue ?? [])),
         reactor: { bonus: activeReactorBoostBonus(), timer: state.reactorBoostTimer },
         shields: { bonus: activeShieldBoostBonus(), timer: state.shieldBoostTimer },
         engines: { bonus: activeEngineBoostBonus(), timer: state.engineBoostTimer, dodge: activeEngineDodgeBonus() },
@@ -5243,6 +6433,9 @@ function gameInit() {
   window.addEventListener("resize", () => {
     setCanvasFixedSize(vec2(window.innerWidth, window.innerHeight));
     applyCamera();
+    applyUiScale();
+    clampOpenPopupsToViewport();
+    invalidateHud();
   });
 }
 
@@ -5256,12 +6449,17 @@ function gameUpdate() {
     updateDirector(dt);
     updateTask(dt);
     updateBreachMinigame(dt);
+    updatePowerTransfers(dt);
     updatePower(dt);
     updateCombat(dt);
     updateScrapProcessor(dt);
+    updatePatchKitCrafter(dt);
     updateResearch(dt);
+    tryStartQueuedCraftingJobs();
+    updateBulkheadClosing(dt);
     updateHazards(dt);
     updateCrew(dt);
+    updateMedDeviceRevive(dt);
     closePanelsOutOfRange();
     updateAudio(dt);
     updateGameFx(dt);
@@ -5269,7 +6467,7 @@ function gameUpdate() {
     if (state.shieldHitFlash > 0) state.shieldHitFlash -= dt;
     if (state.hullHitFlash > 0) state.hullHitFlash -= dt;
     if (state.weaponFlash > 0) state.weaponFlash -= dt;
-    if (state.hull <= 0 || state.oxygen <= 0) {
+    if (state.hull <= 0) {
       endRun("loss", "Run failed. Ship systems collapsed.");
     }
   }
@@ -5312,15 +6510,30 @@ function drawWallEdges(shake) {
 function drawBulkheads(shake) {
   for (const bulkhead of bulkheads) {
     const closed = bulkheadIsClosed(bulkhead);
+    const closing = bulkheadCloseState(bulkhead);
+    const closeProgress = bulkheadCloseProgress(bulkhead);
+    const entryLocked = bulkheadBlocksEntry(bulkhead);
     const linked = bulkheadLinksActiveBreach(bulkhead);
     const pressureWarning = bulkhead.rooms.some((roomName) => getRoomState(roomName).pressure < 92);
-    const frame = closed ? FRAME.doors.closed : linked || pressureWarning ? FRAME.doors.warning : FRAME.doors.open;
-    const stripe = closed ? new Color(1, 0.26, 0.23, 0.95) : linked || pressureWarning ? new Color(1, 0.67, 0.32, 0.95) : new Color(0.27, 0.95, 0.49, 0.92);
+    const frame = closed || closeProgress > 0.96 ? FRAME.doors.closed : linked || pressureWarning || closing ? FRAME.doors.warning : FRAME.doors.open;
+    const stripe = closed || entryLocked
+      ? new Color(1, 0.26, 0.23, 0.95)
+      : linked || pressureWarning || closing
+        ? new Color(1, 0.67, 0.32, 0.95)
+        : new Color(0.27, 0.95, 0.49, 0.92);
     for (const cell of bulkhead.cells) {
       const p = renderCellCenter(cell.x, cell.y).add(shake);
-      const pulse = linked ? 0.08 * Math.sin(time * 10) : 0;
+      const pulse = linked || closing ? 0.08 * Math.sin(time * 10) : 0;
       drawRect(p, vec2(0.9 + pulse, 0.9 + pulse), new Color(0.02, 0.04, 0.05, 0.72));
       drawAtlasFrame("doors", frame, p, vec2(0.82, 0.82));
+      if (closing && !closed) {
+        const delayPulse = closing.timer < BULKHEAD_CLOSE_LOCK_DELAY ? 0.12 + 0.08 * Math.sin(time * 14) : 0;
+        const shutter = clamp(closeProgress, 0, 1);
+        const plate = new Color(0.05, 0.08, 0.09, 0.62 + shutter * 0.26);
+        drawRect(p, vec2(0.18 + shutter * 0.54 + delayPulse, 0.78), plate);
+        drawLine(p.add(vec2(-0.22 - shutter * 0.12, -0.26)), p.add(vec2(0.22 + shutter * 0.12, -0.26)), 0.026, stripe);
+        drawLine(p.add(vec2(-0.22 - shutter * 0.12, 0.26)), p.add(vec2(0.22 + shutter * 0.12, 0.26)), 0.026, stripe);
+      }
       drawLine(p.add(vec2(-0.28, -0.28)), p.add(vec2(0.28, 0.28)), 0.035, stripe);
       drawLine(p.add(vec2(-0.28, 0.28)), p.add(vec2(0.28, -0.28)), 0.035, stripe);
     }
@@ -5448,11 +6661,30 @@ function drawBoostPopup(systemKey, title, detail, timer, color, shake) {
   drawRect(p, vec2(1.72 + pulse, 0.58 + pulse), new Color(color.r, color.g, color.b, 0.08));
 }
 
+function drawPowerTransferPopup(shake) {
+  const popup = state.powerTransferPopup;
+  const detail = powerTransferPopupDetail();
+  if (!popup || popup.timer <= 0 || !detail) return;
+  const system = systems.find((entry) => entry.key === "pilot");
+  if (!system) return;
+  const color = new Color(0.56, 0.9, 1, 0.96);
+  const yOffset = state.power.evasiveTimer > 0 ? 1.46 : 0.82;
+  const p = renderCellCenter(system.x, system.y).add(shake).add(vec2(0, yOffset));
+  const pulse = 0.07 + Math.sin(time * 7) * 0.018;
+  const width = Math.max(1.9, Math.min(3.25, 1.1 + detail.length * 0.045));
+  drawRect(p, vec2(width, 0.58), new Color(0.02, 0.035, 0.045, 0.86));
+  drawRect(p.add(vec2(0, -0.22)), vec2(width - 0.2, 0.055), color);
+  drawText("POWER", p.add(vec2(0, 0.08)), 0.16, new Color(0.94, 0.98, 1, 0.96), 0.012, new Color(0, 0, 0, 0.8));
+  drawText(detail, p.add(vec2(0, -0.13)), 0.12, color, 0.01, new Color(0, 0, 0, 0.75));
+  drawRect(p, vec2(width + pulse, 0.58 + pulse), new Color(color.r, color.g, color.b, 0.08));
+}
+
 function drawBoostPopups(shake) {
   drawBoostPopup("reactor", "REACTOR", `+${activeReactorBoostBonus()} energy`, state.reactorBoostTimer, new Color(0.47, 0.95, 0.88, 0.96), shake);
   drawBoostPopup("shields", "SHIELDS", `+${activeShieldBoostBonus()} shield`, state.shieldBoostTimer, new Color(0.49, 0.82, 1, 0.96), shake);
   drawBoostPopup("engines", "ENGINES", "+dodge", state.engineBoostTimer, new Color(0.6, 0.84, 1, 0.96), shake);
   drawBoostPopup("pilot", "EVASIVE", `+${Math.round(activeEvasiveDodgeBonus() * 100)}% dodge`, state.power.evasiveTimer, new Color(0.62, 0.84, 1, 0.96), shake);
+  drawPowerTransferPopup(shake);
 }
 
 function drawWeakSealMarker(seal, shake) {
@@ -5612,6 +6844,61 @@ function drawEnemyView() {
   }
 }
 
+function worldToScreenPoint(pos) {
+  const world = renderPos(pos);
+  return vec2(
+    mainCanvas.width / 2 + (world.x - cameraWorldPos.x) * cameraWorldScale,
+    mainCanvas.height / 2 - (world.y - cameraWorldPos.y) * cameraWorldScale,
+  );
+}
+
+function activeRoomOxygenTunnel() {
+  if (state.mode !== "playing" || state.paused) return null;
+  const crew = currentCrewStatus();
+  if (!crew || crew.hp <= 0 || !crewNeedsOxygen(crew)) return null;
+  const oxygen = currentRoomOxygen();
+  const damageRate = roomOxygenDamageRate(oxygen);
+  if (damageRate <= 0) return null;
+  crew.maxHp = crewMaxHp(crew);
+  const remainingSeconds = crew.maxHp > 0 ? crew.hp / (crew.maxHp * damageRate) : 0;
+  const exposureProgress = clamp((state.oxygenTunnelTimer ?? 0) / OXYGEN_TUNNEL_RAMP_DURATION, 0, 1);
+  const dangerProgress = clamp(1 - remainingSeconds / OXYGEN_TUNNEL_RAMP_DURATION, 0, 1);
+  const oxygenCue = clamp((ROOM_OXYGEN_SLOW_DAMAGE_THRESHOLD - oxygen) / (ROOM_OXYGEN_SLOW_DAMAGE_THRESHOLD - ROOM_OXYGEN_CRITICAL_THRESHOLD), 0, 1);
+  const rawIntensity = Math.max(exposureProgress, dangerProgress, oxygenCue * 0.18);
+  return {
+    oxygen,
+    damageRate,
+    remainingSeconds,
+    exposureProgress,
+    intensity: rawIntensity * rawIntensity * (3 - 2 * rawIntensity),
+  };
+}
+
+function drawOxygenTunnelVision() {
+  const tunnel = activeRoomOxygenTunnel();
+  if (!tunnel) return;
+  const p = worldToScreenPoint(state.player);
+  const maxRadius = Math.max(mainCanvas.width, mainCanvas.height) * 0.82;
+  const minRadius = cameraWorldScale * 2.6;
+  const radius = maxRadius - (maxRadius - minRadius) * tunnel.intensity;
+  const alpha = 0.16 + tunnel.intensity * 0.7 + (tunnel.oxygen <= 0 ? 0.06 : 0);
+  const feather = Math.max(cameraWorldScale * 0.65, radius * 0.28);
+
+  mainContext.save();
+  mainContext.setTransform(1, 0, 0, 1, 0, 0);
+  const vignette = mainContext.createRadialGradient(p.x, p.y, Math.max(6, radius - feather), p.x, p.y, radius);
+  vignette.addColorStop(0, "rgba(0, 0, 0, 0)");
+  vignette.addColorStop(0.62, "rgba(0, 0, 0, 0)");
+  vignette.addColorStop(1, `rgba(0, 0, 0, ${clamp(alpha, 0, 0.92)})`);
+  mainContext.fillStyle = vignette;
+  mainContext.fillRect(0, 0, mainCanvas.width, mainCanvas.height);
+  if (tunnel.oxygen < ROOM_OXYGEN_FAST_DAMAGE_THRESHOLD) {
+    mainContext.fillStyle = `rgba(120, 12, 8, ${0.035 + tunnel.intensity * 0.06})`;
+    mainContext.fillRect(0, 0, mainCanvas.width, mainCanvas.height);
+  }
+  mainContext.restore();
+}
+
 function gameRender() {
   mainContext.imageSmoothingEnabled = false;
   drawRect(vec2(12, 7.5), vec2(40, 25), new Color(0.02, 0.03, 0.055));
@@ -5653,6 +6940,7 @@ function gameRender() {
 }
 
 function gameRenderPost() {
+  drawOxygenTunnelVision();
   if (state.rewardTimer > 0 && state.rewardText) {
     drawTextScreen(state.rewardText, vec2(mainCanvas.width / 2, 86), 34, new Color(0.92, 1, 0.74), 2, new Color(0, 0, 0, 0.75));
   }

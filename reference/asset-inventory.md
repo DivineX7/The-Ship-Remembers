@@ -44,4 +44,4 @@ Canonical LittleJS frame names live in `src/assets.js`.
 
 `doors_airlocks_32.png`: airlock 0, open bulkhead 1, closed bulkhead 2, warning bulkhead 3.
 
-`crew_roles_32.png`: engineer row 0, pilot row 1, doctor row 2, security row 3. Columns 0-2 are used for idle/walk in the current LittleJS port.
+`crew_roles_32.png`: engineer row 0, pilot row 1, medical droid row 2, security row 3. Columns 0-2 are used for idle/walk in the current LittleJS port.
