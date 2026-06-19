@@ -41,6 +41,8 @@ const ENEMY_VIEW_X = 23.15;
 const ENEMY_VIEW_Y = 10.65;
 const BUILD = "v0.1030";
 const AUTO_FIRE_DELAY = 2;
+const PEACE_RECHARGE_MULTIPLIER = 100;
+const SHIELD_MAX = 100;
 const AUX_BOOST_DURATION = 60;
 const EVASIVE_BOOST_DURATION = 120;
 const POWER_TRANSFER_DURATION = 5;
@@ -49,7 +51,7 @@ const HEAVY_BREACH_WARNING_DURATION = 1.15;
 const FIRE_SPREAD_INTERVAL = 60;
 const FIRE_EXTINGUISH_DURATION = 2.4;
 const FIRE_INTERACT_RANGE = 1.35;
-const LOW_SHIELD_FIRE_THRESHOLD = 12;
+const LOW_SHIELD_FIRE_THRESHOLD = SHIELD_MAX * 0.2;
 const MACHINE_REPAIR_DURATION = 2.4;
 const MED_DEVICE_REVIVE_DELAY = 3;
 const MED_DEVICE_REVIVE_FRACTION = 0.35;
@@ -60,6 +62,15 @@ const ROOM_OXYGEN_SLOW_DAMAGE_RATE = 0.006;
 const ROOM_OXYGEN_FAST_DAMAGE_RATE = 0.016;
 const ROOM_OXYGEN_ZERO_DAMAGE_RATE = 0.034;
 const OXYGEN_TUNNEL_RAMP_DURATION = 30;
+const BREACH_OPEN_DAMAGE_RANGE = 2.05;
+const BREACH_OPEN_DAMAGE = {
+  crack: 6,
+  hole: 10,
+  rupture: 14,
+};
+const BREACH_SYSTEM_DAMAGE_RANGE = 2;
+const BREACH_ADJACENT_SYSTEM_DAMAGE = 100;
+const BREACH_NEAR_SYSTEM_DAMAGE = 45;
 const BREACH_SEVERITIES = ["crack", "hole", "rupture"];
 const OPEN_BREACH_LEAK_MULTIPLIER = 2;
 const WEAK_SEAL_REOPEN_WEIGHT = 1.5;
@@ -83,6 +94,96 @@ const galaxyNodeTemplates = [
   { type: "heavy", label: "Heavy Raider", detail: "High-risk combat" },
 ];
 
+const enemyTypeDefs = {
+  pirate_scout: {
+    label: "Pirate Scout",
+    scannerLabel: "PIRATE SCOUT",
+    frame: FRAME.enemyTypes.pirateScout,
+    hull: 62,
+    damage: 7,
+    fireTimer: 3.35,
+    reward: 4,
+    log: "Pirate scout contact. Fast and lightly armored.",
+  },
+  corsair_raider: {
+    label: "Corsair Raider",
+    scannerLabel: "CORSAIR RAIDER",
+    frame: FRAME.enemyTypes.corsairRaider,
+    hull: 90,
+    damage: balance.enemyStandardDamage,
+    fireTimer: 3.8,
+    reward: 6,
+    log: "Corsair raider contact. Weapons free.",
+  },
+  breach_cutter: {
+    label: "Breach Cutter",
+    scannerLabel: "BREACH CUTTER",
+    frame: FRAME.enemyTypes.breachCutter,
+    hull: 115,
+    damage: 11,
+    fireTimer: 3.05,
+    reward: 8,
+    heavyImpact: true,
+    breachWarning: true,
+    breachChance: 0.85,
+    log: "Breach cutter contact. Breaching shot armed.",
+  },
+  scrap_hulk: {
+    label: "Scrap Hulk",
+    scannerLabel: "SCRAP HULK",
+    frame: FRAME.enemyTypes.scrapHulk,
+    hull: 165,
+    damage: 7,
+    fireTimer: 4.8,
+    reward: 13,
+    log: "Scrap hulk contact. Slow target, heavy salvage.",
+  },
+  accord_patrol_cutter: {
+    label: "Accord Patrol Cutter",
+    scannerLabel: "ACCORD PATROL",
+    frame: FRAME.enemyTypes.accordPatrolCutter,
+    hull: 110,
+    damage: 10,
+    fireTimer: 3.7,
+    reward: 7,
+    log: "Accord patrol cutter challenged the warrant.",
+  },
+  alternative_gunboat: {
+    label: "Alternative Gunboat",
+    scannerLabel: "ALT GUNBOAT",
+    frame: FRAME.enemyTypes.alternativeGunboat,
+    hull: 78,
+    damage: 8,
+    fireTimer: 2.75,
+    reward: 7,
+    log: "Alternative gunboat contact. Fast attack profile.",
+  },
+  blockade_frigate_boss: {
+    label: "Blockade Frigate",
+    scannerLabel: "BLOCKADE FRIGATE",
+    frame: FRAME.enemyTypes.blockadeFrigate,
+    hull: 190,
+    damage: balance.enemyHeavyDamage,
+    fireTimer: 2.85,
+    reward: 18,
+    heavyImpact: true,
+    breachWarning: true,
+    breachChance: 0.9,
+    boss: true,
+    log: "Blockade frigate on the exit lane. Hold together.",
+  },
+};
+
+const enemyDebugTypes = [
+  "pirate_scout",
+  "corsair_raider",
+  "breach_cutter",
+  "scrap_hulk",
+  "accord_patrol_cutter",
+  "alternative_gunboat",
+  "blockade_frigate_boss",
+];
+
 const crewRoles = [
   { key: "engineer", name: "Mara", role: "Engineer", color: "#58d68d", maxHp: 150, skill: "Repairs breaches permanently without Patch Kits" },
   { key: "pilot", name: "Ivo", role: "Pilot", color: "#61a8ff", maxHp: 80, skill: "Improves evade readiness and switches power faster" },
@@ -99,6 +200,66 @@ const POWER_SYSTEM_LABELS = {
   medbay: "Medbay",
 };
 const POWER_TRANSFER_POPUP_DURATION = 2;
+const UPGRADE_DEFS = [
+  {
+    id: "fireInsulation",
+    label: "Fire-Retardant Insulation",
+    costMetal: 3,
+    duration: 1,
+    summary: "Fire oxygen drain and system damage reduced by 50%.",
+    description: "Fire oxygen drain and nearby system damage are reduced by 50%.",
+  },
+  {
+    id: "reinforcedBulkheads",
+    label: "Reinforced Bulkheads",
+    costMetal: 4,
+    duration: 1,
+    summary: "Breach oxygen loss reduced by 50%.",
+    description: "Hull breaches still depressurize rooms, but oxygen escapes 50% slower.",
+  },
+  {
+    id: "emergencySealantFoam",
+    label: "Emergency Sealant Foam",
+    costMetal: 5,
+    duration: 1,
+    summary: "Once per encounter, auto-seals a breach or locks down a fire room.",
+    description: "Once per encounter, the first hull breach is sealed as a weak seal and all connected bulkheads lock instantly. A fire start also triggers the bulkhead lockdown.",
+  },
+  {
+    id: "salvageEye",
+    label: "Salvage Eye",
+    costMetal: 4,
+    duration: 1,
+    summary: "Scrap, Parts, and Metal rewards increased by 25%.",
+    description: "Fight and wreck salvage yields 25% more Scrap, Parts, and Metal. Quartermaster loot bonuses still stack.",
+  },
+  {
+    id: "familiarRoute",
+    label: "Familiar Route",
+    costMetal: 3,
+    duration: 1,
+    summary: "Reveals one hidden danger on nearby Galaxy Map choices.",
+    description: "Available Galaxy Map choices reveal hidden dangers such as fire risk, breach risk, ambushes, or system interference.",
+  },
+  {
+    id: "evasivePattern",
+    label: "Evasive Pattern",
+    costMetal: 4,
+    duration: 1,
+    summary: "+10% evasion, plus +15% more while the Pilot is at the Pilot Console.",
+    description: "The ship gains +10% evasion. If the active Pilot is at the Pilot Console, evasion gains another +15%. Existing dodge limits still apply.",
+  },
+  {
+    id: "bypassWiring",
+    label: "Bypass Wiring",
+    costMetal: 5,
+    duration: 1,
+    summary: "Once per encounter, the first disabled system restores to 50%.",
+    description: "Once per encounter, the first ship system that reaches 0% HP is automatically restored to 50% HP.",
+  },
+];
+const UPGRADE_DEF_BY_ID = Object.fromEntries(UPGRADE_DEFS.map((def) => [def.id, def]));
+const SALVAGE_EYE_LOOT_ITEMS = new Set(["scrap", "parts", "metal"]);
 
 const roomColors = {
   Bridge: "#273e49",
@@ -160,20 +321,16 @@ const chairs = [
 ];
 
 const storageCrateDefs = [
-  { label: "Workshop Crate 1", x: 4, y: 10 },
-  { label: "Workshop Crate 2", x: 5, y: 13 },
-  { label: "Workshop Crate 3", x: 4, y: 11 },
+  { label: "Workshop Storage", x: 4, y: 10 },
 ];
 
 const crateStacks = [
   ...storageCrateDefs.map((crate, index) => ({
     x: crate.x,
     y: crate.y,
-    color: ["#5c6876", "#60567a", "#745636"][index],
+    color: "#5c6876",
     storageIndex: index,
   })),
-  { x: 15, y: 12, color: "#5c6876" },
-  { x: 18, y: 11, color: "#745636" },
 ];
 
 const vents = [
@@ -249,6 +406,7 @@ let musicPlayer = null;
 let currentMusicKey = "";
 let currentMusicSource = "";
 let currentMusicRequestedStartTime = 0;
+let breachSoundPlayer = null;
 const musicTrackIndexByKey = {
   peace: 0,
   battle: 0,
@@ -294,7 +452,7 @@ const itemMeta = {
   metal: {
     label: "Metal",
     frame: FRAME.inventoryItems.metal,
-    tooltip: "Metal - processed material kept in the Processor Machine Bay for crafting and research.",
+    tooltip: "Metal - processed material. Use it in the Processor for Patch Kits or load it into the Research Bay for upgrades.",
   },
   parts: {
     label: "Parts",
@@ -342,7 +500,7 @@ const AUDIO_SFX = {
   weapon: "/assets/audio/sfx/weapon_ready.wav",
   shield: "/assets/audio/sfx/next_pack/08_shield_recharge_complete.wav",
   hullHit: "/assets/audio/sfx/next_pack/10_hull_critical_alarm.wav",
-  breach: "/assets/audio/sfx/breach_start.wav",
+  breach: "/assets/audio/sfx/diff_style-hull-breach-542275.mp3",
   breachSealed: "/assets/audio/sfx/breach_sealed.wav",
   fire: "/assets/audio/sfx/fire_start.wav",
   fireOut: "/assets/audio/sfx/fire_out.wav",
@@ -605,9 +763,7 @@ function inventoryIconMarkup(item, size = 24) {
 
 function createStorageCrates() {
   return [
-    { name: "Workshop Crate A", slots: createSlots(24) },
-    { name: "Workshop Crate B", slots: createSlots(24) },
-    { name: "Workshop Crate C", slots: createSlots(24) },
+    { name: "Workshop Storage", slots: createSlots(24) },
   ];
 }
 
@@ -758,14 +914,14 @@ function randomRange(min, max) {
 function createGalaxyMap() {
   const nodes = [
     { id: "start", depth: 0, type: "start", label: "Start", detail: "Current drift lane", risk: "safe", reward: "route", status: "visited", x: 13, y: 50 },
-    { id: "d1_wreck", depth: 1, type: "wreck", label: "Old Wreck", detail: "Known hull markings. Scrap with fire or breach risk.", risk: "low", reward: "scrap", status: "available", x: 37, y: 16 },
-    { id: "d1_distress", depth: 1, type: "distress", label: "Distress Signal", detail: "An old call sign repeats through static.", risk: "medium", reward: "parts", status: "available", x: 37, y: 50 },
-    { id: "d1_raider", depth: 1, type: "raider", label: "Pirate Scout", detail: "Short combat contact. Clean salvage if you win.", risk: "medium", reward: "scrap", status: "available", x: 37, y: 81 },
-    { id: "d2_shop", depth: 2, type: "shop", label: "Free Shop", detail: "A station that remembers the ship's old registry.", risk: "safe", reward: "repair", status: "locked", x: 63, y: 14 },
-    { id: "d2_faction", depth: 2, type: "faction", label: "Checkpoint", detail: "Old warrant code: aid, inspection, or a political debt.", risk: "medium", reward: "shield", status: "locked", x: 63, y: 38 },
-    { id: "d2_anomaly", depth: 2, type: "anomaly", label: "Static Anomaly", detail: "Sensor noise hides a cache and system interference.", risk: "high", reward: "parts", status: "locked", x: 63, y: 62 },
-    { id: "d2_heavy", depth: 2, type: "heavy", label: "Heavy Raider", detail: "Hard contact before the sector lock.", risk: "high", reward: "scrap+", status: "locked", x: 63, y: 89 },
-    { id: "boss", depth: 3, type: "boss", label: "Pirate Blockade", detail: "Sector exit. The route collapses behind this fight.", risk: "boss", reward: "clear", status: "locked", x: 84, y: 50 },
+    { id: "d1_wreck", depth: 1, type: "wreck", label: "Old Wreck", detail: "Known hull markings. Scrap with fire or breach risk.", risk: "low", reward: "scrap", hiddenDanger: "Fire risk", status: "available", x: 37, y: 16 },
+    { id: "d1_distress", depth: 1, type: "distress", label: "Distress Signal", detail: "An old call sign repeats through static.", risk: "medium", reward: "parts", hiddenDanger: "Breach risk", status: "available", x: 37, y: 50 },
+    { id: "d1_raider", depth: 1, type: "raider", enemyType: "pirate_scout", label: "Pirate Scout", detail: "Short combat contact. Clean salvage if you win.", risk: "medium", reward: "scrap", hiddenDanger: "Ambush", status: "available", x: 37, y: 81 },
+    { id: "d2_shop", depth: 2, type: "shop", label: "Free Shop", detail: "A station that remembers the ship's old registry.", risk: "safe", reward: "repair", hiddenDanger: "No hidden danger", status: "locked", x: 63, y: 14 },
+    { id: "d2_faction", depth: 2, type: "faction", label: "Checkpoint", detail: "Old warrant code: aid, inspection, or a political debt.", risk: "medium", reward: "shield", hiddenDanger: "Inspection pressure", status: "locked", x: 63, y: 38 },
+    { id: "d2_anomaly", depth: 2, type: "anomaly", label: "Static Anomaly", detail: "Sensor noise hides a cache and system interference.", risk: "high", reward: "parts", hiddenDanger: "System interference", status: "locked", x: 63, y: 62 },
+    { id: "d2_heavy", depth: 2, type: "heavy", enemyType: "breach_cutter", label: "Breach Cutter", detail: "Hard contact with hull-breach pressure before the sector lock.", risk: "high", reward: "scrap+", hiddenDanger: "Breach ambush", status: "locked", x: 63, y: 89 },
+    { id: "boss", depth: 3, type: "boss", enemyType: "blockade_frigate_boss", label: "Pirate Blockade", detail: "Sector exit. A blockade frigate holds the route.", risk: "boss", reward: "clear", hiddenDanger: "Heavy ambush", status: "locked", x: 84, y: 50 },
   ];
   const edges = [
     { from: "start", to: "d1_wreck" },
@@ -799,58 +955,63 @@ function applyGalaxyNode(node) {
   log(`Jumped to ${node.label}.`);
   sfx("galaxyJumpArrive");
   if (node.type === "wreck") {
-    const reward = lootAmount(3);
+    const reward = lootAmount(3, "scrap");
     addInventoryItem("scrap", reward, "storage");
     showReward(`+${reward} scrap`, state.player);
     if (Math.random() < 0.45) spawnFire("Engineering");
     else if (!state.breach && Math.random() < 0.35) spawnBreach();
   } else if (node.type === "distress") {
     sfx("distress");
-    const parts = lootAmount(1);
-    const medGel = lootAmount(1);
+    const parts = lootAmount(1, "parts");
+    const medGel = lootAmount(1, "med_gel");
     addInventoryItem("parts", parts, "storage");
     addInventoryItem("med_gel", medGel, "character");
     showReward(`+${parts} parts +${medGel} med-gel`, state.player);
     if (!state.breach && Math.random() < 0.6) spawnBreach();
   } else if (node.type === "shop") {
     sfx("shop");
-    const metal = lootAmount(2);
-    const patchKits = lootAmount(1);
+    const metal = lootAmount(2, "metal");
+    const patchKits = lootAmount(1, "patch_kit");
     addInventoryItem("metal", metal, "storage");
     addInventoryItem("patch_kit", patchKits, "storage");
     state.hull = clamp(state.hull + 12, 0, 100);
     showReward(`+${metal} metal +${patchKits} patch kit +repair`, state.player);
   } else if (node.type === "faction") {
     sfx("faction");
-    const parts = lootAmount(2);
-    state.shield = clamp(state.shield + 14, 0, 60);
+    const parts = lootAmount(2, "parts");
+    state.shield = clamp(state.shield + 14, 0, SHIELD_MAX);
     addInventoryItem("parts", parts, "storage");
     showReward(`+${parts} parts +faction aid`, state.player);
   } else if (node.type === "anomaly") {
     sfx("spark");
-    const parts = lootAmount(3);
+    const parts = lootAmount(3, "parts");
     addInventoryItem("parts", parts, "storage");
     damageRandomSystem(12);
     showReward(`+${parts} parts`, state.player);
   } else if (node.type === "upgrade") {
     sfx("upgrade");
-    const metal = lootAmount(3);
-    const parts = lootAmount(1);
+    const metal = lootAmount(3, "metal");
+    const parts = lootAmount(1, "parts");
     addInventoryItem("metal", metal, "storage");
     addInventoryItem("parts", parts, "storage");
     showReward(`+${metal} metal +${parts} parts`, state.player);
   } else if (node.type === "raider") {
-    startCombat(false);
+    startCombat(node.enemyType ?? "pirate_scout");
   } else if (node.type === "heavy" || node.type === "boss") {
     if (node.type === "boss") sfx("bossReveal");
-    startCombat(true);
+    startCombat(node.enemyType ?? (node.type === "boss" ? "blockade_frigate_boss" : "breach_cutter"));
   }
 }
 
 function selectGalaxyNode(id) {
+  if (state.enemy) {
+    log("Cannot jump during combat.");
+    return false;
+  }
   const galaxy = state.galaxy;
   const node = galaxy.nodes.find((entry) => entry.id === id);
   if (!node || node.status !== "available") return false;
+  resetUpgradeCharges();
   node.status = "visited";
   galaxy.current = node.id;
   galaxy.depth = node.depth;
@@ -1080,6 +1241,7 @@ function damageSystem(key, amount) {
   const before = state.systemHp[key];
   state.systemHp[key] = clamp(before - amount, 0, 100);
   if (before > 0 && state.systemHp[key] <= 0) {
+    if (triggerBypassWiring(key)) return;
     const system = systems.find((entry) => entry.key === key);
     log(`${system?.label ?? key} offline.`);
   }
@@ -1190,15 +1352,16 @@ function systemDamageFrame(systemKey, hp) {
     life_support: 4,
     engines: 5,
     medbay: 6,
+    scrap_processor: 7,
+    crafting_table: 8,
   };
   const column = columns[systemKey] ?? 0;
-  const repairingReactor = state.task?.type === "reactor" && systemKey === "reactor";
-  const rowOffset = repairingReactor
-    ? FRAME.systemDamage.repairing
-    : hp <= 0
-      ? FRAME.systemDamage.broken
-      : hp < 100
-        ? FRAME.systemDamage.damaged
+  const rowOffset = hp <= 0
+    ? FRAME.systemDamage.offline
+    : hp < 50
+      ? FRAME.systemDamage.heavy
+      : hp < 99
+        ? FRAME.systemDamage.light
         : FRAME.systemDamage.ok;
   return rowOffset + column;
 }
@@ -1233,6 +1396,48 @@ function playAssetSound(name) {
   } catch {
     return false;
   }
+}
+
+function stopBreachSound() {
+  if (!breachSoundPlayer) return;
+  const player = breachSoundPlayer;
+  breachSoundPlayer = null;
+  player.pause();
+  try {
+    player.currentTime = 0;
+  } catch {}
+}
+
+function startBreachSound() {
+  stopBreachSound();
+  if (!soundEnabled || !audioUnlocked || typeof Audio === "undefined" || sfxVolume <= 0) return false;
+  const source = AUDIO_SFX.breach;
+  if (!source) return false;
+  try {
+    const player = new Audio(source);
+    player.volume = clamp(sfxVolume, 0, 1);
+    player.preload = "auto";
+    player.addEventListener("ended", () => {
+      if (breachSoundPlayer === player) breachSoundPlayer = null;
+    }, { once: true });
+    breachSoundPlayer = player;
+    player.play().catch(() => {
+      if (breachSoundPlayer === player) breachSoundPlayer = null;
+    });
+    return true;
+  } catch {
+    breachSoundPlayer = null;
+    return false;
+  }
+}
+
+function updateBreachSoundVolume() {
+  if (!breachSoundPlayer) return;
+  if (!soundEnabled || sfxVolume <= 0) {
+    stopBreachSound();
+    return;
+  }
+  breachSoundPlayer.volume = clamp(sfxVolume, 0, 1);
 }
 
 function targetMusicKey() {
@@ -1431,6 +1636,7 @@ function playNoise(duration = 0.12, volume = 0.05, delay = 0, category = "sfx") 
 
 function sfx(name) {
   if (!soundEnabled || !audioUnlocked) return false;
+  if (name === "breach") return startBreachSound();
   if (playAssetSound(name)) return true;
   switch (name) {
     case "click":
@@ -1461,10 +1667,6 @@ function sfx(name) {
       playNoise(0.22, 0.085);
       playTone(95, 0.18, 0.06, "sawtooth", 0, 52);
       return playTone(48, 0.16, 0.04, "square", 0.05, 38);
-    case "breach":
-      playNoise(0.32, 0.09);
-      playTone(130, 0.18, 0.06, "sawtooth", 0, 58);
-      return playTone(420, 0.11, 0.026, "square", 0.08, 250);
     case "fire":
       playNoise(0.22, 0.055);
       return playTone(72, 0.09, 0.025, "sawtooth", 0.04, 44);
@@ -1510,11 +1712,16 @@ function sfx(name) {
 }
 
 function audioAlarmActive() {
-  return state.mode === "playing" && (state.hull < 36 || state.oxygen < 46 || Boolean(state.breach));
+  return state.mode === "playing" && (state.hull < 36 || state.oxygen < 46);
 }
 
 function updateAudio(dt) {
-  if (!soundEnabled || !audioUnlocked || state.mode !== "playing" || state.paused) return;
+  if (!state?.breach && breachSoundPlayer) stopBreachSound();
+  if (!soundEnabled || !audioUnlocked || state.mode !== "playing" || state.paused) {
+    if (!soundEnabled || state.mode !== "playing") stopBreachSound();
+    return;
+  }
+  updateBreachSoundVolume();
   const assetMusicActive = updateMusicAsset();
   musicPulseTimer -= dt;
   alarmPulseTimer -= dt;
@@ -1592,6 +1799,7 @@ function isDown(...keys) {
 }
 
 function resetGame() {
+  stopBreachSound();
   const storageCrates = createStorageCrates();
   state = {
     mode: "menu",
@@ -1624,6 +1832,7 @@ function resetGame() {
     storageCrates,
     deviceSlots: {
       scrapProcessorInventory: createSlots(4),
+      researchInventory: createSlots(4),
     },
     scrapProcessor: {
       powered: true,
@@ -1645,15 +1854,9 @@ function resetGame() {
       materialBlocked: false,
       outputBlocked: false,
     },
-    research: {
-      fireInsulation: {
-        unlocked: false,
-        active: false,
-        progress: 0,
-        duration: 3,
-        costMetal: 3,
-      },
-    },
+    research: createResearchState(),
+    upgradeCharges: createUpgradeChargeState(),
+    upgradePopup: { timer: 0, duration: 0, x: 0, y: 0, title: "", detail: "" },
     enemy: null,
     inventoryOpen: false,
     inventoryCrate: 0,
@@ -1712,6 +1915,7 @@ function resetGame() {
     shake: 0,
     shieldHitFlash: 0,
     hullHitFlash: 0,
+    crewHitFlash: 0,
     weaponFlash: 0,
     shakeProfile: { timer: 0, duration: 0, strength: 0, frequency: 80 },
     hitStopTimer: 0,
@@ -1820,17 +2024,17 @@ function applyScenarioFromUrl() {
     beginRun();
   } else if (scenario === "combat") {
     beginRun();
-    startCombat(false);
+    startCombat("corsair_raider");
   } else if (scenario === "combat_hit") {
     beginRun();
-    startCombat(true);
+    startCombat("breach_cutter");
     state.weaponCharge = 100;
     fireWeapon(true);
     state.shieldHitFlash = 1.4;
     state.weaponFlash = 1.6;
   } else if (scenario === "heavy") {
     beginRun();
-    startCombat(true);
+    startCombat("breach_cutter");
   } else if (scenario === "breach") {
     beginRun();
     spawnBreach();
@@ -1867,6 +2071,7 @@ function beginRun() {
 
 function endRun(outcome, message) {
   if (state.outcome) return;
+  stopBreachSound();
   state.outcome = outcome;
   setUiScreen(UI_SCREEN.gameover);
   sfx(outcome === "win" ? "win" : "loss");
@@ -1920,6 +2125,11 @@ function toggleInventory() {
 
 function setGalaxyOpen(open) {
   if (state.galaxyOpen === open) return false;
+  if (open && state.enemy) {
+    log("Galaxy Map locked during combat.");
+    sfx("inventoryInvalid");
+    return false;
+  }
   state.galaxyOpen = open;
   sfx(open ? "map" : "mapClose");
   return true;
@@ -1941,6 +2151,12 @@ function scrapProcessorInventorySlots() {
   return state.deviceSlots.scrapProcessorInventory;
 }
 
+function researchInventorySlots() {
+  state.deviceSlots ??= {};
+  if (!Array.isArray(state.deviceSlots.researchInventory)) state.deviceSlots.researchInventory = createSlots(4);
+  return state.deviceSlots.researchInventory;
+}
+
 function processorMetalCount() {
   return countItemInSlots(scrapProcessorInventorySlots(), "metal");
 }
@@ -1951,10 +2167,21 @@ function removeProcessorMetal(amount) {
   return removed;
 }
 
+function researchMetalCount() {
+  return countItemInSlots(researchInventorySlots(), "metal");
+}
+
+function removeResearchMetal(amount) {
+  const removed = removeItemFromSlots(researchInventorySlots(), "metal", amount);
+  if (removed) refreshResourceTotals();
+  return removed;
+}
+
 function countInventoryItem(item) {
   return countItemInSlots(activeCrewInventory(), item)
     + countItemInSlots(allStorageSlots(), item)
-    + countItemInSlots(scrapProcessorInventorySlots(), item);
+    + countItemInSlots(scrapProcessorInventorySlots(), item)
+    + countItemInSlots(researchInventorySlots(), item);
 }
 
 function refreshResourceTotals() {
@@ -2089,10 +2316,45 @@ function unloadScrapProcessor() {
   return true;
 }
 
+function createResearchState(existing = {}) {
+  return Object.fromEntries(UPGRADE_DEFS.map((def) => {
+    const previous = existing[def.id] ?? {};
+    return [def.id, {
+      unlocked: Boolean(previous.unlocked),
+      active: Boolean(previous.active),
+      progress: clamp(previous.progress ?? 0, 0, 1),
+    }];
+  }));
+}
+
+function createUpgradeChargeState() {
+  return {
+    emergencySealantFoamReady: true,
+    bypassWiringReady: true,
+  };
+}
+
+function researchEntry(id) {
+  state.research ??= createResearchState();
+  if (!state.research[id]) state.research[id] = { unlocked: false, active: false, progress: 0 };
+  return state.research[id];
+}
+
+function upgradeUnlocked(id) {
+  return Boolean(researchEntry(id)?.unlocked);
+}
+
+function activeResearchKey() {
+  return UPGRADE_DEFS.find((def) => researchEntry(def.id).active)?.id ?? "";
+}
+
+function installedUpgrades() {
+  return UPGRADE_DEFS.filter((def) => upgradeUnlocked(def.id));
+}
+
 function activeCraftingJob() {
   if (state.scrapProcessor?.active) return "scrap_processor";
   if (state.patchKitCrafter?.active) return "patch_kit";
-  if (state.research?.fireInsulation?.active) return "research";
   return "";
 }
 
@@ -2398,12 +2660,14 @@ function slotSource(source) {
   const crateMatch = source.match(/^crate(\d+)$/);
   if (crateMatch) return state.storageCrates[Number.parseInt(crateMatch[1], 10)]?.slots ?? null;
   if (source === "processor" || source === "processorIn" || source === "processorOut") return scrapProcessorInventorySlots();
+  if (source === "research") return researchInventorySlots();
   return null;
 }
 
 function slotSourceLabel(source) {
   if (source === "char") return "Character Pack";
   if (source === "processor" || source === "processorIn" || source === "processorOut") return "Processor Bay";
+  if (source === "research") return "Research Bay";
   const crateMatch = source.match(/^crate(\d+)$/);
   if (crateMatch) return state.storageCrates[Number.parseInt(crateMatch[1], 10)]?.name ?? "Workshop Crate";
   return "Inventory";
@@ -2412,6 +2676,7 @@ function slotSourceLabel(source) {
 function slotAcceptsItem(source, item) {
   if (!item) return false;
   if (source === "processor" || source === "processorIn" || source === "processorOut") return item === "scrap" || item === "metal" || item === "patch_kit";
+  if (source === "research") return item === "metal";
   return Boolean(slotSource(source));
 }
 
@@ -2490,6 +2755,7 @@ function transferStackToFirstTarget(fromRef, targetSource) {
 function openDeviceTargetsForItem(item) {
   const targets = [];
   if (state.processorOpen && slotAcceptsItem("processor", item)) targets.push("processor");
+  if (state.craftingOpen && slotAcceptsItem("research", item)) targets.push("research");
   return targets;
 }
 
@@ -2514,7 +2780,7 @@ function handleInventoryDoubleClick(source, index) {
     else sfx("inventoryInvalid");
     return false;
   }
-  if (source === "processor" || source === "processorOut" || source === "processorIn" || source.startsWith("crate")) {
+  if (source === "processor" || source === "processorOut" || source === "processorIn" || source === "research" || source.startsWith("crate")) {
     return transferStackToFirstTarget(ref, "char");
   }
   return false;
@@ -2602,6 +2868,7 @@ function updateGameFx(dt) {
   } else if (state.shake > 0) {
     state.shake = Math.max(0, state.shake - dt);
   }
+  if (state.upgradePopup?.timer > 0) state.upgradePopup.timer = Math.max(0, state.upgradePopup.timer - dt);
   for (const particle of state.particles) {
     particle.timer -= dt;
     particle.x += particle.vx * dt;
@@ -2638,49 +2905,65 @@ function craftParts() {
   return true;
 }
 
-function startFireInsulationResearch() {
-  if (!requireSystemReady("crafting_table", "research")) return false;
-  if (activeCraftingJob()) {
-    log("Another crafting job is active. Queue or abort before starting research.");
+function startResearch(id) {
+  const def = UPGRADE_DEF_BY_ID[id];
+  if (!def) {
+    log("Unknown research project.");
     return false;
   }
-  const research = state.research.fireInsulation;
+  if (!requireSystemReady("crafting_table", "research")) return false;
+  if (activeResearchKey()) {
+    log("Another research project is already active.");
+    return false;
+  }
+  const research = researchEntry(def.id);
   if (research.unlocked) {
-    log("Fire-retardant insulation is already installed.");
+    log(`${def.label} is already installed.`);
     return false;
   }
   if (research.active) {
-    log("Fire-retardant insulation research is already running.");
+    log(`${def.label} research is already running.`);
     return false;
   }
-  if (processorMetalCount() < research.costMetal && !ensureProcessorItem("metal", research.costMetal)) {
-    log(`Research needs ${research.costMetal} metal in the Processor bay.`);
+  if (researchMetalCount() < def.costMetal) {
+    log(`Research needs ${def.costMetal} metal loaded in the Research Bay.`);
     return false;
   }
-  if (!removeProcessorMetal(research.costMetal)) return false;
+  if (!removeResearchMetal(def.costMetal)) return false;
   research.active = true;
   research.progress = 0;
   sfx("craft");
-  log("Research started: fire-retardant insulation.");
+  log(`Research started: ${def.label}.`);
   return true;
 }
 
+function startFireInsulationResearch() {
+  return startResearch("fireInsulation");
+}
+
 function updateResearch(dt) {
-  const research = state.research.fireInsulation;
-  if (!research.active) return;
+  const key = activeResearchKey();
+  if (!key) return;
+  const def = UPGRADE_DEF_BY_ID[key];
+  const research = researchEntry(key);
   if (!systemReadyForUse("crafting_table")) return;
-  research.progress += dt / research.duration;
+  research.progress += dt / def.duration;
   if (research.progress < 1) return;
   research.progress = 1;
   research.active = false;
   research.unlocked = true;
+  resetUpgradeCharges();
   sfx("reward");
-  showReward("Insulation installed");
-  log("Fire-retardant insulation installed. Fire damage reduced.");
+  showReward(`${def.label} installed`);
+  log(`${def.label} installed. ${def.summary}`);
 }
 
 function fireMitigationFactor() {
-  return state.research.fireInsulation.unlocked ? 0.5 : 1;
+  return upgradeUnlocked("fireInsulation") ? 0.5 : 1;
+}
+
+function breachOxygenMultiplier() {
+  return upgradeUnlocked("reinforcedBulkheads") ? 0.5 : 1;
 }
 
 function usePatchKit(carriedOnly = false) {
@@ -2713,6 +2996,69 @@ function consumeCarriedPatchKitForBreachRepair() {
 
 function connectedBulkheads(roomName) {
   return bulkheads.filter((bulkhead) => bulkhead.rooms.includes(roomName));
+}
+
+function resetUpgradeCharges() {
+  state.upgradeCharges ??= createUpgradeChargeState();
+  state.upgradeCharges.emergencySealantFoamReady = true;
+  state.upgradeCharges.bypassWiringReady = true;
+}
+
+function bypassWiringReady() {
+  return Boolean(upgradeUnlocked("bypassWiring") && state.upgradeCharges?.bypassWiringReady);
+}
+
+function triggerBypassWiring(key) {
+  if (!bypassWiringReady() || !state.systemHp || !(key in state.systemHp)) return false;
+  const system = systems.find((entry) => entry.key === key);
+  if (!system) return false;
+  state.upgradeCharges.bypassWiringReady = false;
+  state.systemHp[key] = 50;
+  sfx("repair");
+  addFloatingText("BYPASS", cellCenter(system.x, system.y), "#9dffcf");
+  log(`Bypass Wiring restored ${system.label} to 50%.`);
+  return true;
+}
+
+function lockConnectedBulkheadsInstant(roomName) {
+  let changed = false;
+  state.bulkheadClosed ??= {};
+  state.bulkheadClosing ??= {};
+  for (const bulkhead of connectedBulkheads(roomName)) {
+    if (!bulkheadIsClosed(bulkhead) || bulkheadIsClosing(bulkhead)) changed = true;
+    delete state.bulkheadClosing[bulkhead.id];
+    state.bulkheadClosed[bulkhead.id] = true;
+  }
+  return changed;
+}
+
+function showUpgradePopupAt(x, y, title, detail, duration = 5) {
+  state.upgradePopup = { x, y, title, detail, timer: duration, duration };
+}
+
+function emergencySealantFoamReady() {
+  return Boolean(upgradeUnlocked("emergencySealantFoam") && state.upgradeCharges?.emergencySealantFoamReady);
+}
+
+function triggerEmergencySealantFoam(kind, target) {
+  if (!emergencySealantFoamReady() || !target) return false;
+  const roomName = target.room || getRoomAtCell(target.x, target.y);
+  if (!roomName) return false;
+  state.upgradeCharges.emergencySealantFoamReady = false;
+  const locked = lockConnectedBulkheadsInstant(roomName);
+  const x = target.x ?? Math.floor(state.player.x);
+  const y = target.y ?? Math.floor(state.player.y);
+
+  if (kind === "breach" && state.breach) {
+    showUpgradePopupAt(x, y, "SEALANT FOAM", "breach sealed", 5);
+    finishBreachWeakSealImmediate(`Emergency Sealant Foam sealed the breach in ${roomName}. Weak seal remains.`);
+  } else {
+    showUpgradePopupAt(x, y, "SEALANT FOAM", locked ? "bulkheads locked" : "room already locked", 5);
+    addFloatingText("FOAM LOCKDOWN", cellCenter(x, y), "#9dffcf");
+    log(`Emergency Sealant Foam locked bulkheads around ${roomName}.`);
+    sfx("bulkheadClose");
+  }
+  return true;
 }
 
 function isolateBreachRoom() {
@@ -2800,6 +3146,7 @@ function spawnFire(roomName = "", preferredCell = null) {
   addParticles(cellCenter(cell.x, cell.y), "#ff9b55", 14, 1.1, 0.82, 0.07);
   addFloatingText("FIRE", cellCenter(cell.x, cell.y), "#ff9b55");
   log(`Fire in ${cell.room || "ship"}.`);
+  triggerEmergencySealantFoam("fire", fire);
   return fire;
 }
 
@@ -2918,14 +3265,43 @@ function updateDirector(dt) {
   // Godot parity: hazards and fights come from route choices, enemy actions, or debug scenarios.
 }
 
-function startCombat(heavy = false) {
+function enemyTypeDefinition(type = "corsair_raider") {
+  if (typeof type === "boolean") return type ? enemyTypeDefs.breach_cutter : enemyTypeDefs.corsair_raider;
+  return enemyTypeDefs[type] ?? enemyTypeDefs.corsair_raider;
+}
+
+function enemySnapshot(enemy = state.enemy) {
+  if (!enemy) return null;
+  return {
+    type: enemy.type,
+    label: enemy.label,
+    hull: enemy.hull,
+    maxHull: enemy.maxHull,
+    heavy: enemy.heavy,
+  };
+}
+
+function startCombat(enemyType = "corsair_raider") {
   if (state.enemy) return;
+  resetUpgradeCharges();
+  const type = enemyTypeDefinition(enemyType);
   saveCurrentMusicPosition();
+  state.galaxyOpen = false;
   state.enemy = {
-    heavy,
-    hull: heavy ? 130 : 80,
-    maxHull: heavy ? 130 : 80,
-    fireTimer: heavy ? 2.8 : 3.8,
+    type: Object.entries(enemyTypeDefs).find(([, entry]) => entry === type)?.[0] ?? "corsair_raider",
+    label: type.label,
+    scannerLabel: type.scannerLabel,
+    frame: type.frame,
+    heavy: Boolean(type.heavyImpact || type.boss),
+    boss: Boolean(type.boss),
+    breachWarning: Boolean(type.breachWarning),
+    breachChance: type.breachChance ?? 0,
+    damage: type.damage,
+    reward: type.reward,
+    hull: type.hull,
+    maxHull: type.hull,
+    fireTimer: type.fireTimer,
+    fireDelay: type.fireTimer,
     volley: 0,
   };
   state.autoFireDelayTimer = 0;
@@ -2934,7 +3310,7 @@ function startCombat(heavy = false) {
   state.heavyBreachWarningSystem = "";
   updateMusicAsset();
   sfx("warningIncomingEnemy");
-  log(heavy ? "Heavy raider contact. Breach warning armed." : "Raider contact. Weapons free.");
+  log(type.log);
 }
 
 function damageRandomSystemInRoom(roomName, amount) {
@@ -2951,7 +3327,7 @@ function applyEnemyHit(damage, heavy = false) {
   const shieldEfficiency = systemHealth("shields") / 100;
   const shieldDamage = damage * (0.8 + (1 - shieldEfficiency) * 0.45);
   if (state.shield > 0) {
-    state.shield = clamp(state.shield - shieldDamage, 0, 60);
+    state.shield = clamp(state.shield - shieldDamage, 0, SHIELD_MAX);
     state.shieldHitFlash = 0.42;
     sfx("shield");
     addImpactRing(state.player, "#8fd9ff", 1.35, 0.45);
@@ -2989,7 +3365,7 @@ function queueHeavyEnemyBreachWarning(systemKey) {
   sfx("critical");
   addScreenShake(0.18, 0.3, 90);
   addFloatingText("BREACH WARNING", cellCenter(system.x, system.y), "#ff6852");
-  log(`Heavy raider lining up a breaching shot near ${system.label}.`);
+  log(`${state.enemy.label ?? "Enemy"} lining up a breaching shot near ${system.label}.`);
   return true;
 }
 
@@ -3078,8 +3454,10 @@ function hasActiveQuartermaster() {
   return activeCrewHasRole("quartermaster");
 }
 
-function lootAmount(base) {
-  return Math.max(0, Math.floor(base * (hasActiveQuartermaster() ? 2 : 1)));
+function lootAmount(base, item = "scrap") {
+  const quartermasterMultiplier = hasActiveQuartermaster() ? 2 : 1;
+  const salvageEyeMultiplier = upgradeUnlocked("salvageEye") && SALVAGE_EYE_LOOT_ITEMS.has(item) ? 1.25 : 1;
+  return Math.max(0, Math.ceil(base * quartermasterMultiplier * salvageEyeMultiplier));
 }
 
 function processorCraftDuration(baseDuration) {
@@ -3088,9 +3466,12 @@ function processorCraftDuration(baseDuration) {
 
 function injureCrew(index = Math.floor(Math.random() * state.crewStatus.length), amount = 8) {
   const crew = state.crewStatus[index];
-  if (!crew) return false;
+  if (!crew || crew.hp <= 0 || amount <= 0) return false;
   crew.maxHp = crewMaxHp(crew);
+  const previousHp = crew.hp;
   crew.hp = clamp(crew.hp - amount, 0, crew.maxHp);
+  if (crew.hp >= previousHp) return false;
+  state.crewHitFlash = Math.max(state.crewHitFlash ?? 0, 0.42);
   sfx("crewHit");
   addParticles(state.player, "#ff8a6a", 6, 1.2, 0.45, 0.055);
   log(`${crewRoles[index].name} injured.`);
@@ -3340,6 +3721,17 @@ function activeEngineDodgeBonus() {
 
 function activeEvasiveDodgeBonus() {
   return state.power.evasiveTimer > 0 && systemReadyForUse("pilot") && systemReadyForUse("engines") ? Math.max(0, state.power.evasiveDodgeBonus || 0) : 0;
+}
+
+function evasivePatternDodgeBonus() {
+  if (!upgradeUnlocked("evasivePattern")) return 0;
+  const pilotConsoleBonus = currentCrew().key === "pilot" && currentCrewStatus()?.hp > 0 && distanceToSystem("pilot") <= 1.25 ? 0.15 : 0;
+  return 0.1 + pilotConsoleBonus;
+}
+
+function combatDodgeChance() {
+  const baseDodge = (currentCrew().key === "pilot" ? 0.23 : 0.1) + effectivePowerLevel("engines") * 0.055 + activeEngineDodgeBonus();
+  return clamp(baseDodge * (1 + activeEvasiveDodgeBonus()) + evasivePatternDodgeBonus(), 0, 0.85);
 }
 
 function baseReactorOutput() {
@@ -3686,13 +4078,13 @@ function interact() {
     log("Med Device heals living crew. Down crew revives automatically.");
   } else if (system.kind === "craft") {
     if (system.key === "scrap_processor") {
-      state.processorOpen = true;
-      sfx("inventoryOpen");
-      log("Processor opened.");
+      state.processorOpen = !state.processorOpen;
+      sfx(state.processorOpen ? "inventoryOpen" : "inventoryClose");
+      log(state.processorOpen ? "Processor opened." : "Processor closed.");
     } else if (system.key === "crafting_table") {
-      state.craftingOpen = true;
-      sfx("craftingOpen");
-      log("Research opened.");
+      state.craftingOpen = !state.craftingOpen;
+      sfx(state.craftingOpen ? "craftingOpen" : "inventoryClose");
+      log(state.craftingOpen ? "Research opened." : "Research closed.");
     }
   }
 }
@@ -3724,7 +4116,7 @@ function fireWeapon(manual = false) {
   addFloatingText(`-${damage}`, vec2(21.5, 3.5), "#ffb06f");
   log(`Weapons hit for ${damage}.`);
   if (state.enemy.hull <= 0) {
-    const reward = lootAmount(state.enemy.heavy ? 10 : 5);
+    const reward = lootAmount(state.enemy.reward ?? 5, "scrap");
     addInventoryItem("scrap", reward, "storage");
     showReward(`+${reward} scrap`);
     saveCurrentMusicPosition();
@@ -3801,6 +4193,7 @@ function restoreBreachRoom(roomName) {
 function finishBreachPermanentRepair(message = "Breach permanently repaired.") {
   if (!state.breach) return false;
   const breach = { ...state.breach };
+  stopBreachSound();
   removeWeakSealAt(breach);
   state.breach = null;
   state.breachTimer = 0;
@@ -3811,21 +4204,27 @@ function finishBreachPermanentRepair(message = "Breach permanently repaired.") {
   return true;
 }
 
-function finishBreachWeakSeal() {
-  if (state.breach && !state.breach.finalChoice && state.breach.alignment >= 100) openBreachSealChoice();
-  if (!state.breach?.finalChoice) {
-    log("Finish alignment before sealing the breach.");
-    return false;
-  }
+function finishBreachWeakSealImmediate(message = "Breach sealed, but a weak seal remains. That spot is more likely to reopen.") {
+  if (!state.breach) return false;
   const breach = { ...state.breach };
+  stopBreachSound();
   upsertWeakSealFromBreach(breach);
   state.breach = null;
   state.breachTimer = 0;
   restoreBreachRoom(breach.room);
   sfx("repair");
   addFloatingText("WEAK SEAL", state.player, "#ffcf8a");
-  log("Breach sealed, but a weak seal remains. That spot is more likely to reopen.");
+  log(message);
   return true;
+}
+
+function finishBreachWeakSeal() {
+  if (state.breach && !state.breach.finalChoice && state.breach.alignment >= 100) openBreachSealChoice();
+  if (!state.breach?.finalChoice) {
+    log("Finish alignment before sealing the breach.");
+    return false;
+  }
+  return finishBreachWeakSealImmediate();
 }
 
 function finishBreachWithPatchKit() {
@@ -3844,6 +4243,7 @@ function openBreachSealChoice() {
   state.breach.patched = true;
   state.breach.sealed = true;
   state.breach.finalChoice = true;
+  stopBreachSound();
   setBreachFeedback("success", "Patch seated");
   addFloatingText("SEAL READY", state.player, "#ffcf8a");
   log("Alignment complete. Press E to leave a weak seal, or use a carried Patch Kit for permanent repair.");
@@ -3913,6 +4313,40 @@ function nextRequiredClamp(breach = state.breach) {
   return breach.nextClamp;
 }
 
+function applyBreachOpeningCrewDamage(breach) {
+  const crew = currentCrewStatus();
+  if (!breach || !crew || crew.hp <= 0) return false;
+  const breachPos = cellCenter(breach.x, breach.y);
+  if (state.player.distance(breachPos) > BREACH_OPEN_DAMAGE_RANGE) return false;
+  const damage = BREACH_OPEN_DAMAGE[breach.severity] ?? BREACH_OPEN_DAMAGE.hole;
+  const damaged = injureCrew(state.selectedCrew, damage);
+  if (!damaged) return false;
+  addFloatingText(`-${damage} HP`, state.player, "#ff8a6a");
+  addScreenShake(0.16, 0.2, 82);
+  return true;
+}
+
+function applyBreachOpeningSystemDamage(breach) {
+  if (!breach) return false;
+  const damagedSystems = [];
+  for (const system of systems) {
+    if (system.room !== breach.room) continue;
+    const distance = Math.max(Math.abs(system.x - breach.x), Math.abs(system.y - breach.y));
+    if (distance > BREACH_SYSTEM_DAMAGE_RANGE) continue;
+    const before = systemHealth(system.key);
+    if (before <= 0) continue;
+    const damage = distance <= 1 ? BREACH_ADJACENT_SYSTEM_DAMAGE : BREACH_NEAR_SYSTEM_DAMAGE;
+    damageSystem(system.key, damage);
+    const after = systemHealth(system.key);
+    if (after >= before) continue;
+    damagedSystems.push(system.label);
+    addFloatingText(after <= 0 ? "OFFLINE" : "DAMAGED", cellCenter(system.x, system.y), after <= 0 ? "#ff665c" : "#ff9b75");
+  }
+  if (!damagedSystems.length) return false;
+  log(`Breach shock damaged ${damagedSystems.join(", ")}.`);
+  return true;
+}
+
 function spawnBreach(roomName = "", forcedSeverity = "") {
   if (state.breach) return false;
   const choice = chooseBreachSpot(roomName);
@@ -3945,6 +4379,10 @@ function spawnBreach(roomName = "", forcedSeverity = "") {
   addHitStop(0.09);
   addFloatingText("BREACH", cellCenter(choice.x, choice.y), "#ff8a5c");
   log(`Hull breach in ${choice.room}.`);
+  if (!triggerEmergencySealantFoam("breach", state.breach)) {
+    applyBreachOpeningSystemDamage(state.breach);
+    applyBreachOpeningCrewDamage(state.breach);
+  }
   return true;
 }
 
@@ -4092,6 +4530,7 @@ function weldBreachRig() {
       state.breach.sealed = true;
       state.breach.patched = true;
       state.breach.finalChoice = true;
+      stopBreachSound();
       addFloatingText("SEAL READY", state.player, "#ffcf8a");
       log("Breach sealed. Choose Seal Only for a weak seal or spend a carried Patch Kit for permanent repair.");
     }
@@ -4236,8 +4675,9 @@ function updateCombat(dt) {
   const weaponsReady = systemReadyForUse("weapons");
   const weaponHealth = weaponsReady ? systemHealth("weapons") / 100 : 0;
   const reactorHealth = systemHealth("reactor") / 100;
+  const peaceRechargeMultiplier = state.enemy ? 1 : PEACE_RECHARGE_MULTIPLIER;
   const chargeRate = weaponsReady
-    ? balance.weaponChargeBase * (0.45 + weaponHealth * 0.35 + reactorHealth * 0.2) * powerEffect("weapons")
+    ? balance.weaponChargeBase * (0.45 + weaponHealth * 0.35 + reactorHealth * 0.2) * powerEffect("weapons") * peaceRechargeMultiplier
     : 0;
   state.weaponCharge = clamp(state.weaponCharge + chargeRate * dt, 0, 100);
 
@@ -4258,17 +4698,16 @@ function updateCombat(dt) {
   }
   state.enemy.fireTimer -= dt;
   if (state.enemy.fireTimer <= 0) {
-    state.enemy.fireTimer = state.enemy.heavy ? 2.9 : 4;
-    const baseDodge = (currentCrew().key === "pilot" ? 0.23 : 0.1) + effectivePowerLevel("engines") * 0.055 + activeEngineDodgeBonus();
-    const dodge = clamp(baseDodge * (1 + activeEvasiveDodgeBonus()), 0, 0.85);
+    state.enemy.fireTimer = state.enemy.fireDelay ?? 4;
+    const dodge = combatDodgeChance();
     if (Math.random() < dodge) {
       log("Pilot evaded incoming fire.");
       return;
     }
-    const damage = state.enemy.heavy ? balance.enemyHeavyDamage : balance.enemyStandardDamage;
+    const damage = state.enemy.damage ?? (state.enemy.heavy ? balance.enemyHeavyDamage : balance.enemyStandardDamage);
     const damagedSystem = applyEnemyHit(damage, state.enemy.heavy);
     state.enemy.volley += 1;
-    if (state.enemy.heavy && damagedSystem && Math.random() < 0.85) queueHeavyEnemyBreachWarning(damagedSystem.key);
+    if (state.enemy.breachWarning && damagedSystem && Math.random() < (state.enemy.breachChance ?? 0.85)) queueHeavyEnemyBreachWarning(damagedSystem.key);
   }
 }
 
@@ -4322,7 +4761,8 @@ function updatePower(dt) {
   }
   const shieldHp = systemHealth("shields") / 100;
   if (shieldHp > 0 && powerLevel("shields") > 0) {
-    state.shield = clamp(state.shield + dt * shieldHp * powerLevel("shields") * 0.42, 0, 60);
+    const peaceRechargeMultiplier = state.enemy ? 1 : PEACE_RECHARGE_MULTIPLIER;
+    state.shield = clamp(state.shield + dt * shieldHp * powerLevel("shields") * 0.42 * peaceRechargeMultiplier, 0, SHIELD_MAX);
   }
 }
 
@@ -4335,7 +4775,7 @@ function updateRoomSimulation(dt) {
     const leak = breachLeakRate(state.breach);
     setRoomState(state.breach.room, {
       pressure: roomState.pressure - dt * leak,
-      oxygen: roomState.oxygen - dt * leak * 0.72,
+      oxygen: roomState.oxygen - dt * leak * 0.72 * breachOxygenMultiplier(),
     });
   }
 
@@ -4522,8 +4962,11 @@ function popupStyle(id) {
   return `${attr} style="left:${Math.round(clamped.x)}px; top:${Math.round(clamped.y)}px; right:auto; bottom:auto; transform:none"`;
 }
 
-function draggableHeader(id, label, detail = "") {
-  return `<div class="mini-header drag-handle" data-popup-handle="${id}"><span>${label}</span>${detail ? `<small>${detail}</small>` : ""}</div>`;
+function draggableHeader(id, label, detail = "", closeCommand = "") {
+  const closeButton = closeCommand
+    ? `<button class="popup-close command" data-command="${closeCommand}" ${tooltipAttr(`Close ${label}`)}>X</button>`
+    : "";
+  return `<div class="mini-header drag-handle${closeButton ? " with-close" : ""}" data-popup-handle="${id}"><span>${label}</span><span class="mini-header-actions">${detail ? `<small>${detail}</small>` : ""}${closeButton}</span></div>`;
 }
 
 function escapeAttr(value) {
@@ -4568,7 +5011,7 @@ function commandTooltip(command, element = null) {
     processor: "Close - close the Processor popup.",
     crafting: "Close - close the Research popup.",
     "craft-parts": "Parts - craft repair parts from available materials.",
-    "research-fire": "Fire Insulation - costs 3 Metal. Research time: 3 seconds. Effect: halves fire damage and oxygen drain.",
+    "research-fire": "Fire-Retardant Insulation - load 3 Metal into the Research Bay. Research time: 3 seconds. Effect: halves fire oxygen drain and system damage.",
     "isolate-breach": "Isolate - close linked bulkheads around the breached room.",
     "breach-align": "Align - press E when the marker is inside the green zone. Hold Space to speed the marker. Engineers repair permanently at 100%.",
     "breach-clamp": "Clamp - lock the highlighted clamp around the breach. Wrong clamps give feedback.",
@@ -4588,6 +5031,10 @@ function commandTooltip(command, element = null) {
     "test-breach": "Test hull breach - debug spawn a hull breach.",
   };
   if (staticTips[command]) return staticTips[command];
+  if (command.startsWith("enemy:")) {
+    const enemy = enemyTypeDefs[command.slice(6)];
+    return enemy ? `${enemy.label} - debug spawn this enemy type.` : "Enemy - debug spawn this enemy type.";
+  }
   if (command.startsWith("breach-clamp:")) return "Clamp - click the highlighted clamp. Wrong clamps do not advance.";
   if (command.startsWith("crew:")) {
     const index = Number.parseInt(command.slice(5), 10);
@@ -4600,6 +5047,10 @@ function commandTooltip(command, element = null) {
   if (command.startsWith("pull-storage:")) return `Pull ${inventoryItemLabel(command.slice(13))} - move one item to the character pack.`;
   if (command.startsWith("processor-queue:")) return `Craft Metal ${command.slice(16)} - add this many Metal to the Processor order.`;
   if (command.startsWith("craft-kit-queue:")) return `Craft Patch Kit ${command.slice(16)} - add this many Patch Kits to the Processor order.`;
+  if (command.startsWith("research:")) {
+    const def = UPGRADE_DEF_BY_ID[command.slice(9)];
+    return def ? `${def.label} - ${def.description} Load ${def.costMetal} Metal into the Research Bay. Research time: ${def.duration} seconds.` : "Research - unknown upgrade.";
+  }
   if (command.startsWith("power:")) {
     const [, key, direction] = command.split(":");
     return `${direction === "up" ? "Increase" : "Decrease"} ${key} power allocation.`;
@@ -4842,14 +5293,18 @@ function renderGalaxyPanel() {
     })
     .join("");
   const nodes = state.galaxy.nodes
-    .map((node) => `
-      <button class="galaxy-node ${node.status} ${node.type} ${node.id === state.galaxy.current ? "current" : ""}" style="--node-x:${node.x}%;--node-y:${node.y}%" data-command="galaxy-node:${node.id}" ${node.status !== "available" ? "disabled" : ""} ${tooltipAttr(`${node.label} - ${node.detail} Risk: ${node.risk}. Reward: ${node.reward}.`)}>
+    .map((node) => {
+      const revealDanger = upgradeUnlocked("familiarRoute") && node.status === "available" && node.hiddenDanger;
+      const tooltip = `${node.label} - ${node.detail} Risk: ${node.risk}. Reward: ${node.reward}.${revealDanger ? ` Hidden danger: ${node.hiddenDanger}.` : ""}`;
+      return `
+      <button class="galaxy-node ${node.status} ${node.type} ${node.id === state.galaxy.current ? "current" : ""}" style="--node-x:${node.x}%;--node-y:${node.y}%" data-command="galaxy-node:${node.id}" ${node.status !== "available" ? "disabled" : ""} ${tooltipAttr(tooltip)}>
         <span class="galaxy-node-ring" aria-hidden="true"><span class="galaxy-node-icon"></span></span>
         <span class="node-main">
           <strong>${node.label}</strong>
           <small>${node.risk} / ${node.reward}</small>
         </span>
-      </button>`)
+      </button>`;
+    })
     .join("");
   return `
     <section class="panel galaxy-panel" ${popupStyle("galaxy")}>
@@ -4928,18 +5383,25 @@ function renderPowerPanel() {
         <button class="command" data-command="power:${key}:up"${spare <= 0 || projected >= output || !pilotReady ? " disabled" : ""}>+</button>
       </div>`;
   }).join("");
+  const installed = installedUpgrades();
+  const installedUpgradeList = installed.length
+    ? installed.map((def) => `<span class="upgrade-chip" tabindex="0" ${tooltipAttr(`${def.label} - ${def.description}`)}>${def.label}</span>`).join("")
+    : `<span class="subtle">No upgrades installed.</span>`;
   const repairNote = !pilotReady ? ` | Pilot Console repair required ${Math.floor(systemHealth("pilot"))}%` : "";
   return `
     <section class="panel power-panel mini-console" ${popupStyle("power")}>
-      ${draggableHeader("power", "Pilot Power", `${used}/${output}`)}
+      ${draggableHeader("power", "Pilot Power", `${used}/${output}`, "power-close")}
       <div class="subtle">Allocated ${used}/${output} reactor output | Planned ${projectedUsed}/${output} | Spare ${spare}${boostLine ? ` | ${boostLine}` : ""}${repairNote}</div>
       <div class="subtle">${switchLine}</div>
       <div class="power-list">${systemsRows}</div>
+      <div class="installed-upgrades">
+        <div class="mini-header inline"><span>Installed Upgrades</span><small>${installed.length}/${UPGRADE_DEFS.length}</small></div>
+        <div class="upgrade-chip-list">${installedUpgradeList}</div>
+      </div>
       <div class="command-row">
         <button class="command" data-command="auto-fire">${state.autoFire ? "Auto fire is on" : "Auto fire is off"}</button>
         <button class="command" data-command="evasive"${state.task?.type === "evasive" || !pilotReady || !enginesReady ? " disabled" : ""}>Evasive</button>
-        <button class="command" data-command="galaxy">Galaxy Map</button>
-        <button class="command" data-command="power-close">Close</button>
+        <button class="command" data-command="galaxy"${state.enemy ? " disabled" : ""}>Galaxy Map</button>
       </div>
       <div class="subtle">${state.power.evasiveTimer > 0 ? `Evasive active ${state.power.evasiveTimer.toFixed(1)}s | +${Math.round(activeEvasiveDodgeBonus() * 100)}% dodge` : "Evasive drains weapon charge and raises current dodge by 25%, or 50% with the Pilot."}</div>
     </section>`;
@@ -5039,7 +5501,7 @@ function renderProcessorPopup() {
   if (!state.processorOpen || state.mode !== "playing") return "";
   return `
     <section class="panel processor-popup mini-console" ${popupStyle("processor")}>
-      ${draggableHeader("processor", "Processor", processorStatusLabel())}
+      ${draggableHeader("processor", "Processor", processorStatusLabel(), "processor")}
       ${renderProcessorPanel()}
       <div class="command-row">
         <button class="command" data-command="inventory">Inventory</button>
@@ -5060,53 +5522,66 @@ function patchKitCrafterStatusLabel() {
 }
 
 function renderResearchPanel() {
-  const research = state.research.fireInsulation;
-  const progress = Math.floor(research.progress * 100);
-  const processorMetal = processorMetalCount();
-  const totalMetal = countInventoryItem("metal");
+  const researchMetal = researchMetalCount();
   const researchReady = systemReadyForUse("crafting_table");
-  const activeJob = activeCraftingJob();
+  const activeResearch = activeResearchKey();
+  const installedCount = installedUpgrades().length;
   const researchStatus = !researchReady
     ? `Repair required ${Math.floor(systemHealth("crafting_table"))}%`
-    : research.unlocked
+    : activeResearch
+      ? `Researching ${UPGRADE_DEF_BY_ID[activeResearch].label}`
+      : `${installedCount}/${UPGRADE_DEFS.length} installed`;
+  const rows = UPGRADE_DEFS.map((def) => {
+    const research = researchEntry(def.id);
+    const progress = research.unlocked ? 100 : Math.floor(research.progress * 100);
+    const status = research.unlocked
       ? "Installed"
       : research.active
         ? "Researching"
-        : `${Math.min(totalMetal, research.costMetal)}/${research.costMetal} metal`;
-  const canResearch = researchReady && !activeJob && !research.unlocked && !research.active && totalMetal >= research.costMetal;
+        : `Cost ${def.costMetal} metal`;
+    const canResearch = researchReady && !activeResearch && !research.unlocked && !research.active && researchMetal >= def.costMetal;
+    const tooltip = `${def.label} - ${def.description} Cost: ${def.costMetal} Metal. Research time: ${def.duration} seconds. Effect: ${def.summary}`;
+    return `
+      <div class="research-upgrade ${research.unlocked ? "installed" : ""} ${research.active ? "active" : ""}" ${tooltipAttr(tooltip)}>
+        <div class="research-upgrade-main">
+          <span>${def.label}</span>
+          <small>${def.summary}</small>
+        </div>
+        <strong>${status}</strong>
+        <div class="machine-progress research-progress" aria-hidden="true"><div style="width:${progress}%"></div></div>
+        <button class="command" data-command="research:${def.id}" ${canResearch ? "" : "disabled"}>${research.unlocked ? "Installed" : research.active ? "Researching" : "Research"}</button>
+      </div>`;
+  }).join("");
   return `
     <div class="device-panel crafting-device research-device">
       <div class="mini-header inline"><span>Research</span><small>${researchStatus}</small></div>
-      <div class="research-row" ${tooltipAttr("Fire-Retardant Insulation - reduces fire chance, oxygen drain, and system damage after research completes.")}>
-        <span>Fire-retardant insulation</span>
-        <strong>${research.unlocked ? "on" : `${progress}%`}</strong>
+      <div class="research-upgrade-list">
+        ${rows}
       </div>
-      <div class="machine-progress" ${tooltipAttr(`Research progress - ${research.unlocked ? 100 : progress}%. Research time: ${research.duration} seconds.`)}><div style="width:${research.unlocked ? 100 : progress}%"></div></div>
-      <div class="processor-order-status" ${tooltipAttr(`Research consumes Metal stored in the Processor Machine Bay. Required: ${research.costMetal}.`)}>
-        <span>Cost</span><strong>${research.costMetal} metal</strong>
-        <span>Processor Metal</span><strong>${processorMetal}</strong>
-        <span>Total Metal</span><strong>${totalMetal}</strong>
+      <div class="device-slots shared research-bay">
+        <div>
+          <div class="slot-heading"><span>Research Bay</span><small>Metal only</small></div>
+          ${renderSlotGrid(researchInventorySlots(), "research")}
+        </div>
       </div>
-      <div class="crafting-actions single">
-        <button class="command" data-command="research-fire" ${canResearch ? "" : "disabled"}>Fire Insulation</button>
+      <div class="processor-order-status" ${tooltipAttr("Research consumes only Metal loaded into the Research Bay. It no longer pulls Metal from crew, storage, or the Processor.")}>
+        <span>Research Metal</span><strong>${researchMetal}</strong>
       </div>
-      <div class="subtle">${activeJob && activeJob !== "research" ? "Research waits until the active crafting job finishes." : "Research pulls available Metal into the Processor bay before it starts."}</div>
+      <div class="subtle">${activeResearch ? "Research waits until the active project finishes." : "Load Metal into the Research Bay before starting an upgrade."}</div>
     </div>`;
 }
 
 function renderCraftingPopup() {
   if (!state.craftingOpen || state.mode !== "playing") return "";
-  const research = state.research.fireInsulation;
-  const status = patchKitCrafterHasOrder() || state.patchKitCrafter.active
-    ? "Processor busy"
-    : research.unlocked ? "Installed" : research.active ? "Researching" : "Ready";
+  const activeResearch = activeResearchKey();
+  const installedCount = installedUpgrades().length;
+  const status = activeResearch ? "Researching" : installedCount ? `${installedCount} installed` : "Ready";
   return `
     <section class="panel crafting-popup mini-console" ${popupStyle("crafting")}>
-      ${draggableHeader("crafting", "Research", status)}
+      ${draggableHeader("crafting", "Research", status, "crafting")}
       ${renderResearchPanel()}
       <div class="command-row">
         <button class="command" data-command="inventory">Inventory</button>
-        <button class="command" data-command="crafting">Close</button>
       </div>
     </section>`;
 }
@@ -5306,7 +5781,7 @@ function updateHud() {
     .join("");
 
   const enemyLine = state.enemy
-    ? `${state.enemy.heavy ? "Heavy raider" : "Raider"} ${Math.max(0, Math.ceil(state.enemy.hull))}/${state.enemy.maxHull}`
+    ? `${state.enemy.label ?? "Enemy"} ${Math.max(0, Math.ceil(state.enemy.hull))}/${state.enemy.maxHull}`
     : "No enemy contact";
   const breachLine = state.breach ? `Breach: ${state.breach.room}` : "No breach";
   const breachActionStrip = renderBreachActionStrip();
@@ -5333,13 +5808,18 @@ function updateHud() {
   const uiScaleRatioValue = uiScaleRatio();
   const canSpawnEnemyFromPause = state.mode === "playing" && !state.outcome && !state.enemy;
   const canTestBreachFromPause = state.mode === "playing" && !state.outcome;
+  const debugEnemyButtons = canSpawnEnemyFromPause
+    ? enemyDebugTypes.map((type) => {
+      const enemy = enemyTypeDefs[type];
+      return `<button class="command" data-command="enemy:${type}">${enemy.label}</button>`;
+    }).join("")
+    : "";
   const debugPanel = state.debugOpen ? `
       <section class="panel pause-menu debug-menu">
         <h1>Debug</h1>
         <p class="subtle">Test tools.</p>
         <div class="command-row">
-          ${canSpawnEnemyFromPause ? `<button class="command" data-command="small">Small enemy</button>` : ""}
-          ${canSpawnEnemyFromPause ? `<button class="command" data-command="heavy">Heavy enemy</button>` : ""}
+          ${debugEnemyButtons}
           ${canTestBreachFromPause ? `<button class="command" data-command="test-breach">Test hull breach</button>` : ""}
           <button class="command" data-command="debug-close">Back</button>
         </div>
@@ -5536,7 +6016,14 @@ function handleHudCommand(command) {
     if (!state.scrapProcessor.powered) state.scrapProcessor.active = false;
     log(state.scrapProcessor.powered ? "Processor powered." : "Processor shut down.");
   }
-  if (command === "research-fire") startFireInsulationResearch();
+  if (command === "research-fire") {
+    startFireInsulationResearch();
+    return;
+  }
+  if (command.startsWith("research:")) {
+    startResearch(command.slice(9));
+    return;
+  }
   if (command === "processor") {
     state.processorOpen = !state.processorOpen;
     sfx(state.processorOpen ? "inventoryOpen" : "inventoryClose");
@@ -5553,7 +6040,7 @@ function handleHudCommand(command) {
   if (command === "mode-menu") returnToModeMenu();
   if (command === "combat") {
     beginRun();
-    startCombat(false);
+    startCombat("corsair_raider");
   }
   if (command === "resume") setUiScreen(UI_SCREEN.playing);
   if (command === "inventory") toggleInventory();
@@ -5599,11 +6086,13 @@ function handleHudCommand(command) {
       updateMusicAsset();
     } else {
       stopMusicAsset();
+      stopBreachSound();
     }
   }
   if (command.startsWith("sfx-vol:")) {
     sfxVolume = clamp(sfxVolume + (command.endsWith("up") ? 0.1 : -0.1), 0, 1);
     if (sfxVolume > 0) sfxLastNonzeroVolume = sfxVolume;
+    updateBreachSoundVolume();
     sfx("click");
   }
   if (command.startsWith("music-vol:")) {
@@ -5625,6 +6114,7 @@ function handleHudCommand(command) {
       sfxLastNonzeroVolume = sfxVolume;
       sfxVolume = 0;
     }
+    updateBreachSoundVolume();
     sfx("click");
   }
   if (command === "fullscreen") {
@@ -5632,12 +6122,16 @@ function handleHudCommand(command) {
     else document.documentElement.requestFullscreen?.().catch(() => {});
   }
   if (command === "pause") setUiScreen(UI_SCREEN.paused);
+  if (command.startsWith("enemy:")) {
+    startCombat(command.slice(6));
+    setUiScreen(UI_SCREEN.playing);
+  }
   if (command === "small") {
-    startCombat(false);
+    startCombat("pirate_scout");
     setUiScreen(UI_SCREEN.playing);
   }
   if (command === "heavy") {
-    startCombat(true);
+    startCombat("breach_cutter");
     setUiScreen(UI_SCREEN.playing);
   }
   if (command === "test-breach") {
@@ -5793,6 +6287,7 @@ function bindInventoryInteractions() {
 }
 
 function startPopupDrag(event) {
+  if (event.target.closest(".popup-close")) return;
   const handle = event.target.closest("[data-popup-handle]");
   if (!handle) return;
   const panel = handle.closest(".panel");
@@ -6008,6 +6503,9 @@ function gameInit() {
       scrapProcessor: { ...state.scrapProcessor },
       patchKitCrafter: { ...state.patchKitCrafter },
       research: JSON.parse(JSON.stringify(state.research)),
+      installedUpgrades: installedUpgrades().map((def) => def.id),
+      upgradeCharges: JSON.parse(JSON.stringify(state.upgradeCharges ?? {})),
+      upgradePopup: JSON.parse(JSON.stringify(state.upgradePopup ?? {})),
       inventorySlots: {
         character: JSON.parse(JSON.stringify(activeCrewInventory())),
         storageCrates: JSON.parse(JSON.stringify(state.storageCrates)),
@@ -6060,11 +6558,12 @@ function gameInit() {
         shake: state.shake,
         shakeTimer: state.shakeProfile.timer,
         hitStopTimer: state.hitStopTimer,
+        crewHitFlash: state.crewHitFlash,
       },
       breach: state.breach ? { ...state.breach } : null,
       breachInputCooldown: state.breachInputCooldown,
       weakSeals: JSON.parse(JSON.stringify(state.weakSeals)),
-      enemy: state.enemy ? { hull: state.enemy.hull, maxHull: state.enemy.maxHull, heavy: state.enemy.heavy } : null,
+      enemy: enemySnapshot(),
     }),
     moveTo: (x, y) => setPathToCell({ x, y }, ""),
     command: (command) => {
@@ -6166,6 +6665,7 @@ function gameInit() {
       state.breach.patched = true;
       state.breach.sealed = true;
       state.breach.finalChoice = true;
+      stopBreachSound();
       return { ...state.breach };
     },
     prepareBreachWeldReady: (roomName = "Bridge", severity = "hole", weld = 96) => {
@@ -6181,6 +6681,7 @@ function gameInit() {
       state.breach.patched = true;
       state.breach.sealed = true;
       state.breach.finalChoice = false;
+      stopBreachSound();
       return { ...state.breach };
     },
     finishBreachWeakSeal: () => finishBreachWeakSeal(),
@@ -6202,16 +6703,16 @@ function gameInit() {
       state.shieldHitFlash = 1.2;
       state.weaponFlash = 1.4;
       return {
-        enemy: state.enemy ? { hull: state.enemy.hull, maxHull: state.enemy.maxHull, heavy: state.enemy.heavy } : null,
+        enemy: enemySnapshot(),
         shieldHitFlash: state.shieldHitFlash,
         weaponFlash: state.weaponFlash,
       };
     },
-    startCombat: (heavy = false) => {
+    startCombat: (enemyType = false) => {
       saveCurrentMusicPosition();
       state.enemy = null;
-      startCombat(Boolean(heavy));
-      return state.enemy ? { hull: state.enemy.hull, maxHull: state.enemy.maxHull, heavy: state.enemy.heavy } : null;
+      startCombat(enemyType);
+      return enemySnapshot();
     },
     setWeaponCharge: (charge = 100) => {
       state.weaponCharge = clamp(charge, 0, 100);
@@ -6221,20 +6722,22 @@ function gameInit() {
       const steps = Math.ceil(seconds * 60);
       for (let i = 0; i < steps; i += 1) updateCombat(1 / 60);
       return {
-        enemy: state.enemy ? { hull: state.enemy.hull, maxHull: state.enemy.maxHull, heavy: state.enemy.heavy } : null,
+        enemy: enemySnapshot(),
         autoFireDelayTimer: state.autoFireDelayTimer,
         breach: state.breach ? { ...state.breach } : null,
         heavyBreachWarningTimer: state.heavyBreachWarningTimer,
       };
     },
-    enemyAttack: (heavy = false) => {
-      if (!state.enemy) startCombat(Boolean(heavy));
-      const system = applyEnemyHit(heavy ? balance.enemyHeavyDamage : balance.enemyStandardDamage, Boolean(heavy));
-      return { system: system?.key ?? "", breach: state.breach ? { ...state.breach } : null };
+    enemyAttack: (enemyType = false) => {
+      if (!state.enemy) startCombat(enemyType);
+      const damage = state.enemy?.damage ?? (state.enemy?.heavy ? balance.enemyHeavyDamage : balance.enemyStandardDamage);
+      const system = applyEnemyHit(damage, Boolean(state.enemy?.heavy));
+      return { enemy: enemySnapshot(), system: system?.key ?? "", breach: state.breach ? { ...state.breach } : null };
     },
     queueHeavyWarning: (systemKey = "shields") => queueHeavyEnemyBreachWarning(systemKey),
     createHeavyBreach: (systemKey = "shields") => createHeavyEnemyBreachNearSystem(systemKey),
     clearBreach: () => {
+      stopBreachSound();
       state.breach = null;
       state.breachTimer = 0;
       state.heavyBreachWarningTimer = 0;
@@ -6303,12 +6806,56 @@ function gameInit() {
       refreshResourceTotals();
       return true;
     },
+    setResearchSlots: ({ metal = 0, slots = null } = {}) => {
+      state.deviceSlots.researchInventory = createSlots(4);
+      const machineSlots = researchInventorySlots();
+      if (Array.isArray(slots)) {
+        slots.slice(0, 4).forEach((slot, index) => {
+          if (slot?.item === "metal" && slot.amount > 0) addItemToSlots([machineSlots[index]], "metal", slot.amount);
+        });
+      } else if (metal > 0) {
+        addItemToSlots(machineSlots, "metal", metal);
+      }
+      refreshResourceTotals();
+      return JSON.parse(JSON.stringify(machineSlots));
+    },
+    addResearchMetal: (amount = 1) => {
+      const leftover = addItemToSlots(researchInventorySlots(), "metal", Math.max(0, amount));
+      refreshResourceTotals();
+      return { slots: JSON.parse(JSON.stringify(researchInventorySlots())), leftover };
+    },
+    lootAmount: (base = 1, item = "scrap") => lootAmount(base, item),
+    combatDodgeChance: () => combatDodgeChance(),
+    damageSystem: (key = "shields", amount = 100) => {
+      damageSystem(key, amount);
+      return {
+        key,
+        hp: systemHealth(key),
+        charges: JSON.parse(JSON.stringify(state.upgradeCharges ?? {})),
+      };
+    },
     tickProcessor: (seconds = 6) => {
       const steps = Math.ceil(seconds * 60);
       for (let i = 0; i < steps; i += 1) updateScrapProcessor(1 / 60);
       return { ...state.scrapProcessor };
     },
     startFireResearch: () => startFireInsulationResearch(),
+    startResearch: (id = "fireInsulation") => startResearch(id),
+    unlockUpgrade: (id = "fireInsulation") => {
+      const def = UPGRADE_DEF_BY_ID[id];
+      if (!def) return false;
+      const research = researchEntry(id);
+      research.unlocked = true;
+      research.active = false;
+      research.progress = 1;
+      resetUpgradeCharges();
+      invalidateHud();
+      return JSON.parse(JSON.stringify(state.research));
+    },
+    resetUpgradeCharges: () => {
+      resetUpgradeCharges();
+      return JSON.parse(JSON.stringify(state.upgradeCharges));
+    },
     tickResearch: (seconds = 8) => {
       const steps = Math.ceil(seconds * 60);
       for (let i = 0; i < steps; i += 1) updateResearch(1 / 60);
@@ -6417,6 +6964,7 @@ function gameInit() {
       currentMusicKey,
       currentMusicSource,
       currentMusicRequestedStartTime,
+      breachSoundActive: Boolean(breachSoundPlayer),
       sfxVolume,
       musicVolume,
       sfxLastNonzeroVolume,
@@ -6466,6 +7014,7 @@ function gameUpdate() {
     if (state.rewardTimer > 0) state.rewardTimer -= dt;
     if (state.shieldHitFlash > 0) state.shieldHitFlash -= dt;
     if (state.hullHitFlash > 0) state.hullHitFlash -= dt;
+    if (state.crewHitFlash > 0) state.crewHitFlash -= dt;
     if (state.weaponFlash > 0) state.weaponFlash -= dt;
     if (state.hull <= 0) {
       endRun("loss", "Run failed. Ship systems collapsed.");
@@ -6632,9 +7181,9 @@ function drawSystemMachine(system, shake) {
     }
   }
 
-  if (hp < 100) {
+  if (hp < 99) {
     drawAtlasFrame("systemDamage", systemDamageFrame(system.key, hp), p, vec2(0.72, 0.72), new Color(1, 1, 1, hp <= 0 ? 0.98 : 0.86));
-    if (hp < 55) drawRect(p, vec2(0.94, 0.94), new Color(0.85, 0.12, 0.08, hp <= 0 ? 0.36 : 0.16));
+    if (hp < 50) drawRect(p, vec2(0.94, 0.94), new Color(0.85, 0.12, 0.08, hp <= 0 ? 0.36 : 0.16));
   }
   const lightAlpha = hp <= 0 ? 0.2 : active * (0.45 + hp / 180);
   const lightColor = system.kind === "weapon" ? new Color(0.31, 0.77, 1, lightAlpha) : system.kind === "heal" ? new Color(0.41, 0.92, 0.82, lightAlpha) : system.kind === "craft" ? new Color(0.9, 0.7, 0.25, lightAlpha) : new Color(0.48, 1, 0.61, lightAlpha);
@@ -6679,12 +7228,28 @@ function drawPowerTransferPopup(shake) {
   drawRect(p, vec2(width + pulse, 0.58 + pulse), new Color(color.r, color.g, color.b, 0.08));
 }
 
+function drawUpgradePopup(shake) {
+  const popup = state.upgradePopup;
+  if (!popup || popup.timer <= 0) return;
+  const color = new Color(0.62, 1, 0.78, 0.96);
+  const p = renderCellCenter(popup.x, popup.y).add(shake).add(vec2(0, 0.92));
+  const pulse = 0.08 + Math.sin(time * 6) * 0.02;
+  const detail = `${popup.detail} ${Math.ceil(popup.timer)}s`;
+  const width = Math.max(2.05, Math.min(3.35, 1.2 + Math.max(popup.title.length, detail.length) * 0.045));
+  drawRect(p, vec2(width, 0.62), new Color(0.02, 0.04, 0.035, 0.88));
+  drawRect(p.add(vec2(0, -0.24)), vec2(width - 0.2, 0.055), color);
+  drawText(popup.title, p.add(vec2(0, 0.09)), 0.15, new Color(0.94, 0.98, 1, 0.96), 0.012, new Color(0, 0, 0, 0.8));
+  drawText(detail, p.add(vec2(0, -0.14)), 0.12, color, 0.01, new Color(0, 0, 0, 0.75));
+  drawRect(p, vec2(width + pulse, 0.62 + pulse), new Color(color.r, color.g, color.b, 0.08));
+}
+
 function drawBoostPopups(shake) {
   drawBoostPopup("reactor", "REACTOR", `+${activeReactorBoostBonus()} energy`, state.reactorBoostTimer, new Color(0.47, 0.95, 0.88, 0.96), shake);
   drawBoostPopup("shields", "SHIELDS", `+${activeShieldBoostBonus()} shield`, state.shieldBoostTimer, new Color(0.49, 0.82, 1, 0.96), shake);
   drawBoostPopup("engines", "ENGINES", "+dodge", state.engineBoostTimer, new Color(0.6, 0.84, 1, 0.96), shake);
   drawBoostPopup("pilot", "EVASIVE", `+${Math.round(activeEvasiveDodgeBonus() * 100)}% dodge`, state.power.evasiveTimer, new Color(0.62, 0.84, 1, 0.96), shake);
   drawPowerTransferPopup(shake);
+  drawUpgradePopup(shake);
 }
 
 function drawWeakSealMarker(seal, shake) {
@@ -6703,6 +7268,20 @@ function drawWeakSeals(shake) {
   }
 }
 
+function storageCrateHasItems(index) {
+  const crate = state.storageCrates?.[index];
+  return Boolean(crate?.slots?.some((slot) => slot.amount > 0));
+}
+
+function drawStorageCrate(crate, shake) {
+  const p = renderCellCenter(crate.x, crate.y).add(shake);
+  if (crate.storageIndex !== undefined && storageCrateHasItems(crate.storageIndex)) {
+    drawAtlasFrame("storageCrateFilled", FRAME.storageCrate.filled, p, vec2(0.72, 0.72));
+    return;
+  }
+  drawAtlasFrame("tiles", FRAME.tiles.crate, p, vec2(0.72, 0.72), hexColor(crate.color, 1));
+}
+
 function drawDecorations(shake) {
   for (const scorch of scorchMarks) drawScorchMark(scorch, shake);
   for (const vent of vents) drawAtlasFrame("tiles", FRAME.tiles.vent, renderCellCenter(vent.x, vent.y).add(shake), vec2(0.62, 0.62));
@@ -6710,7 +7289,7 @@ function drawDecorations(shake) {
   for (const run of warningStripes) drawWarningStripes(run, shake);
   for (const plate of repairPlates) drawRepairPlate(plate, shake);
   for (const panel of sealedPanels) drawSealedPanel(panel, shake);
-  for (const crate of crateStacks) drawAtlasFrame("tiles", FRAME.tiles.crate, renderCellCenter(crate.x, crate.y).add(shake), vec2(0.72, 0.72), hexColor(crate.color, 1));
+  for (const crate of crateStacks) drawStorageCrate(crate, shake);
   for (const chair of chairs) drawChair(chair, shake);
   for (const mark of fadedMarkings) drawText(mark.text, renderPos(vec2(mark.x, mark.y)).add(shake), mark.size, new Color(0.62, 0.72, 0.76, 0.35), 0.012, new Color(0.02, 0.03, 0.04, 0.28));
   drawAtlasFrame("tiles", FRAME.tiles.terminal, renderCellCenter(18, 10).add(shake), vec2(0.68, 0.68), new Color(0.72, 1, 0.96, 0.9));
@@ -6829,10 +7408,10 @@ function drawEnemyView() {
     const lineY = y - 1.35 + i * 0.55 + (Math.sin(time * 2 + i) * 0.04);
     drawLine(vec2(x - 2.2, lineY), vec2(x + 2.2, lineY), 0.014, new Color(0.22, 0.95, 1, 0.16));
   }
-  const title = state.enemy ? (state.enemy.heavy ? "HEAVY RAIDER" : "RAIDER") : "NO CONTACT";
+  const title = state.enemy ? (state.enemy.scannerLabel ?? state.enemy.label ?? "ENEMY") : "NO CONTACT";
   drawText(title, vec2(x, y + 2.28), 0.28, new Color(0.86, 0.94, 0.98), 0.015, new Color(0, 0, 0, 0.75));
   if (state.enemy) {
-    drawAtlasFrame("enemy", 0, vec2(x, y + 0.25), vec2(4.15, 2.6));
+    drawAtlasFrame("enemyTypes", state.enemy.frame ?? FRAME.enemyTypes.corsairRaider, vec2(x, y + 0.25), vec2(4.15, 2.6));
     const sweepX = x - 2.15 + ((time * 1.8) % 4.3);
     drawLine(vec2(sweepX, y - 1.2), vec2(sweepX, y + 1.55), 0.025, new Color(0.26, 1, 0.76, 0.42));
     const ratio = state.enemy.hull / state.enemy.maxHull;
@@ -6899,6 +7478,23 @@ function drawOxygenTunnelVision() {
   mainContext.restore();
 }
 
+function drawCrewDamageFlash() {
+  if (!state.crewHitFlash || state.crewHitFlash <= 0) return;
+  const alpha = clamp(state.crewHitFlash * 1.25, 0, 0.48);
+  mainContext.save();
+  mainContext.setTransform(1, 0, 0, 1, 0, 0);
+  mainContext.fillStyle = `rgba(255, 24, 18, ${alpha})`;
+  mainContext.fillRect(0, 0, mainCanvas.width, mainCanvas.height);
+  const edge = Math.max(16, Math.min(mainCanvas.width, mainCanvas.height) * 0.055);
+  const edgeAlpha = clamp(alpha * 1.45, 0, 0.62);
+  mainContext.fillStyle = `rgba(255, 38, 28, ${edgeAlpha})`;
+  mainContext.fillRect(0, 0, mainCanvas.width, edge);
+  mainContext.fillRect(0, mainCanvas.height - edge, mainCanvas.width, edge);
+  mainContext.fillRect(0, 0, edge, mainCanvas.height);
+  mainContext.fillRect(mainCanvas.width - edge, 0, edge, mainCanvas.height);
+  mainContext.restore();
+}
+
 function gameRender() {
   mainContext.imageSmoothingEnabled = false;
   drawRect(vec2(12, 7.5), vec2(40, 25), new Color(0.02, 0.03, 0.055));
@@ -6941,6 +7537,7 @@ function gameRender() {
 
 function gameRenderPost() {
   drawOxygenTunnelVision();
+  drawCrewDamageFlash();
   if (state.rewardTimer > 0 && state.rewardText) {
     drawTextScreen(state.rewardText, vec2(mainCanvas.width / 2, 86), 34, new Color(0.92, 1, 0.74), 2, new Color(0, 0, 0, 0.75));
   }

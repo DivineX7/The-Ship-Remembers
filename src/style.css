@@ -254,11 +254,26 @@ body {
   font-size: 12px;
 }
 
+.mini-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .mini-header small {
   color: #fff1b8;
   font-size: 10px;
   font-weight: 680;
   text-transform: uppercase;
+}
+
+.popup-close {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+  line-height: 1;
 }
 
 .start-overlay {
@@ -531,7 +546,8 @@ body {
 }
 
 .crafting-popup {
-  top: 346px;
+  top: 120px;
+  width: min(640px, calc(var(--ui-vw) - 32px));
 }
 
 .breach-panel {
@@ -663,6 +679,36 @@ body {
 .power-list {
   display: grid;
   gap: 6px;
+}
+
+.installed-upgrades {
+  display: grid;
+  gap: 6px;
+  padding: 7px;
+  border: 1px solid rgba(144, 214, 255, 0.14);
+  background: rgba(35, 77, 96, 0.12);
+}
+
+.upgrade-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.upgrade-chip {
+  pointer-events: auto;
+  max-width: 100%;
+  min-width: 0;
+  padding: 3px 6px;
+  overflow: hidden;
+  color: #e7f7ff;
+  font-size: 10px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid rgba(125, 230, 246, 0.34);
+  background: rgba(20, 70, 84, 0.72);
 }
 
 .power-row {
@@ -1583,6 +1629,76 @@ body {
 
 .research-row strong {
   color: #fff1b8;
+}
+
+.research-upgrade-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 7px;
+}
+
+.research-bay {
+  margin-top: 7px;
+}
+
+.research-upgrade {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 8px;
+  align-items: center;
+  padding: 7px;
+  color: #cfe4f8;
+  border: 1px solid rgba(144, 214, 255, 0.15);
+  background: rgba(5, 15, 22, 0.5);
+}
+
+.research-upgrade.installed {
+  border-color: rgba(117, 222, 170, 0.32);
+  background: rgba(30, 82, 61, 0.22);
+}
+
+.research-upgrade.active {
+  border-color: rgba(255, 210, 118, 0.34);
+  background: rgba(94, 73, 28, 0.2);
+}
+
+.research-upgrade-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.research-upgrade-main span {
+  overflow: hidden;
+  color: #e7f7ff;
+  font-size: 12px;
+  font-weight: 800;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.research-upgrade-main small {
+  overflow: hidden;
+  color: #9fb6ce;
+  font-size: 10px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.research-upgrade strong {
+  color: #fff1b8;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.research-upgrade .research-progress {
+  grid-column: 1 / -1;
+}
+
+.research-upgrade .command {
+  grid-column: 1 / -1;
+  justify-self: stretch;
 }
 
 .pause-menu .command-row,

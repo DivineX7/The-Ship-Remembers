@@ -12,6 +12,7 @@ const expected = [
   ["room_props_96.png", 576, 96],
   ["crew_roles_32.png", 256, 128],
   ["enemy_raider_256x160.png", 256, 160],
+  ["enemy_types_256x160.png", 1792, 160],
   ["hull_breach_states_64.png", 384, 64],
   ["hull_breach_fx_32.png", 256, 32],
   ["fire_set_32.png", 384, 32],
@@ -30,8 +31,9 @@ const expected = [
   ["debug_log_ui.png", 320, 128],
   ["hazards_32.png", 128, 32],
   ["hull_breach_tiles_32.png", 256, 32],
-  ["system_damage_32.png", 224, 128],
+  ["system_damage_32.png", 288, 128],
   ["crew_engineer_32.png", 128, 64],
+  ["storage_crate_filled_32.png", 32, 32],
 ];
 
 const expectedAudio = [
