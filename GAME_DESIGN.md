@@ -104,6 +104,18 @@ Tooltips sollen kurz bleiben und immer dieselbe Struktur nutzen: Name, relevante
 
 Rewards sollen nach abgeschlossenen Kaempfen oder Events kurz oben im Spiel als eigenes Popup erscheinen. Das Popup zeigt die konkrete Belohnung, z. B. `+18 Scrap`, ohne dass der Spieler ins Debug-Log schauen muss.
 
+## Intro und Tutorial
+
+Der Spielstart nutzt ein kurzes 3-Slide-Cinematic-Intro:
+
+- The High Sovereign is dead.
+- The Accord is breaking apart.
+- The lanes are at war, und das alte Lane Warrant wird zur letzten Autoritaet der Crew.
+
+Nach der Charakterauswahl startet ein skippbares Ingame-Tutorial. Es benutzt keine statischen Screenshots und keine gefakten Konsolen, sondern zeigt das echte Schiff, echte Maschinen, echte HUD-Panels und echte Popups. Nur Erklaertext, Highlights und Next/Back/Skip liegen als Overlay darueber.
+
+Das Tutorial pausiert den Run, verbraucht keine Ressourcen, erzeugt keinen echten Kampf und spawnt keine echten Feuer oder Hull Breaches. Fire/Breach werden nur als visuelle Ghost-Marker erklaert. Das Pause-Menue kann das Intro und Tutorial jederzeit erneut anzeigen.
+
 ## Perspektive und Grafikstil
 
 Das Spiel nutzt eine 2D-Top-down-Perspektive wie `Space Station 13/14`.
@@ -263,7 +275,7 @@ Designziel:
 
 ### Crafting Table / Upgrade-Werkbank
 
-Der Crafting Table ist ein Gerät, an dem aus Metall Upgrades erforscht werden können.
+Der Crafting Table ist ein Gerät, an dem mit `Accord Research Data` Upgrades erforscht werden können. Metal bleibt fuer Patch Kits und Reparatur-Crafting relevant.
 
 Interaktion:
 
@@ -271,7 +283,7 @@ Interaktion:
 - Es öffnet sich ein Crafting-Popup.
 - Das Popup zeigt:
   - verfügbare Crafting-Rezepte
-  - Metallkosten
+  - Research-Data-Kosten
   - ob das Upgrade bereits erforscht wurde
   - einen Research-Fortschrittsbalken
   - eine kurze Wirkung des Upgrades
@@ -281,7 +293,7 @@ Erstes Crafting-Upgrade:
 
 #### Fire-Retardant Insulation
 
-- Kosten: `3` Metall
+- Kosten: `3` Accord Research Data
 - Forschungsdauer: `3` Sekunden
 - Effekt: Die Wahrscheinlichkeit, dass durch Treffer oder Systemschäden ein Feuer entsteht, wird um `50%` reduziert.
 - Designzweck: Das Upgrade ist defensiv und macht das Schiff stabiler, ohne Schaden oder Waffen direkt zu erhöhen.
@@ -300,7 +312,7 @@ Das Basic Inventory ist in zwei Ebenen getrennt:
 - Device Slots: Maschinen wie `Scrap Processor` und `Crafting Table` haben einfache Eingabe-/Ausgabe-Slots.
 - Der `Scrap Processor` zeigt sein eigenes kleines Inventar direkt im Processor-Popup. Es hat genau `4` Slots: `Input 1`, `Input 2`, `Output 1` und `Output 2`.
 - Der `Scrap Processor` ist standardmaessig eingeschaltet. Sein Button ist ein echter Power-Toggle: Er kann auch ohne geladenes Scrap an bleiben und verarbeitet automatisch, sobald Scrap im Input und Platz im Output vorhanden ist.
-- Der `Crafting Table` zeigt zwei eigene Metal-Input-Slots direkt im Werkbank-Popup.
+- Der `Crafting Table` zeigt eigene Research-Data-Slots direkt im Werkbank-Popup.
 - Maschineninventare nutzen denselben Slot-Stil wie das Character Inventory, nur mit weniger Slots.
 - Beim Ziehen eines Items mit gedrueckter linker Maustaste folgt eine halbtransparente Item-Vorschau dem Mauszeiger.
 - Doppelklick auf ein Item in einem Device-Inventar zieht den Stack ins Character Inventory, auch wenn das Character Inventory geschlossen ist.
@@ -318,8 +330,8 @@ Erste Interaktion:
 - Wenn der `Scrap Processor` an ist, verarbeitet er automatisch Scrap aus beiden Input-Slots, bis beide leer sind.
 - Wenn beide Input-Slots leer sind, bleibt der Processor an und wartet auf neues Scrap.
 - Fertiges `Metal` liegt in einem der Output-Slots und kann wieder ins Character Inventory gezogen werden.
-- `Metal` kann per Drag-and-drop in den `Crafting Table` gelegt werden.
-- Der `Crafting Table` nutzt sein geladenes Metal, um `Fire-Retardant Insulation` in `3` Sekunden zu erforschen.
+- `Accord Research Data` kann per Drag-and-drop in den `Crafting Table` gelegt werden.
+- Der `Crafting Table` nutzt Research Data, um Schiff-Upgrades zu rekonstruieren.
 
 Item-Dropping in die Welt, Item-Benutzung, Drag-and-drop zwischen komplexen Containern und Multiplayer-Sync sind bewusst noch nicht Teil dieses Systems.
 
@@ -349,13 +361,12 @@ Ist stark gegen Eindringlinge. Kann Kameras und Sicherheitssysteme besser nutzen
 
 #### Quartermaster
 
-Kann Ressourcen effizienter verwalten, Gegenstände herstellen, Forschung betreiben und Blaupausen oder Module freischalten.
+Kann Ressourcen effizienter verwalten, Beute besser sichern und langfristige Schiffsvorteile aus Salvage ziehen.
 
 Für den ersten Ressourcenloop ist der Quartermaster besonders stark an Schrottverarbeiter und Crafting Table:
 
-- verarbeitet Scrap schneller zu Metall
-- kann Crafting-Rezepte effizienter nutzen
-- reduziert eventuell Metallkosten oder Crafting-Zeit
+- verdoppelt Loot aus Kaempfen und Salvage
+- kann spaeter Crafting-Rezepte effizienter nutzen
 - erkennt in späteren Events bessere Loot-Optionen
 - ist die beste Rolle, um aus Beute langfristige Schiffsvorteile zu machen
 
@@ -412,17 +423,19 @@ Die Sternenkarte ist sektorbasiert wie bei `FTL`.
 
 ### Sternenkarten-Layout
 
-Die Sternenkarte ist ein verzweigter Knotenplan von links nach rechts. Der aktuelle Standort liegt links oder mittig, das naechste Sektorziel liegt rechts. Der Spieler sieht immer die direkt erreichbaren naechsten Knoten und zusaetzlich eine zweite Ebene im Voraus. Dadurch kann er kurzfristig taktisch entscheiden, ohne die komplette Route perfekt vorauszuplanen.
+Die Sternenkarte ist ein verzweigter Knotenplan von links nach rechts. Der aktuelle Standort liegt links oder mittig, das naechste Sektorziel liegt rechts. Ohne besondere Routendaten sieht der Spieler nur den aktuellen Standort und die direkt erreichbaren naechsten Knoten klar. Weiter entfernte Routen bleiben als unbekannte Silhouetten sichtbar, damit die Struktur erkennbar bleibt, aber nicht alle Details vorausplanbar sind.
 
 Designregel:
 
 - Es gibt meistens `2` waehbare Wege vom aktuellen Knoten aus.
-- Hinter jedem waehbaren Weg sind die naechsten moeglichen Folgeknoten sichtbar.
+- Direkt erreichbare naechste Knoten zeigen Namen und Tooltip-Details.
 - Weiter entfernte Knoten bleiben leer, unbekannt oder nur grob als Silhouette sichtbar.
 - Verbindungen zeigen klar, welche Knoten nach der aktuellen Wahl noch erreichbar bleiben.
 - Ein gewaehlter Weg sperrt alternative Pfade dieser Ebene, damit Entscheidungen Gewicht haben.
 
-Jeder sichtbare Knoten zeigt einen klaren Typ ueber Icon, Farbe und Tooltip. Die Anzeige soll genug Information fuer eine Entscheidung geben, aber nicht jedes Detail verraten. Ein Knoten kann zum Beispiel als `Distress Signal` sichtbar sein, aber erst beim Betreten stellt sich heraus, ob es eine Rettung, ein Wrack, eine Falle oder ein Hinterhalt ist.
+Jeder klar gescannte Knoten zeigt einen Typ ueber Icon, Farbe, Name und Tooltip. Die Anzeige soll genug Information fuer die naechste Entscheidung geben, aber nicht jedes Detail verraten. Ein Knoten kann zum Beispiel als `Distress Signal` sichtbar sein, aber erst beim Betreten stellt sich heraus, ob es eine Rettung, ein Wrack, eine Falle oder ein Hinterhalt ist.
+
+Das Upgrade `Familiar Route` erweitert diese Informationslogik: Alte Routendaten der Bordassistenz zeigen Namen und Tooltip-Details auch fuer weiter entfernte Knoten frueher an. Hidden-Danger-Warnungen bleiben ein besonderer Nutzen dieses Upgrades und erscheinen nur bei passenden, aktuell waehlbaren Routen.
 
 Knotentypen fuer die erste Version:
 
@@ -432,10 +445,12 @@ Knotentypen fuer die erste Version:
 - `Event`: Entscheidungsszene, z. B. helfen, pluendern, handeln, fliehen oder untersuchen.
 - `Distress Signal`: Notsignal mit unklarem Ausgang. Es kann echte Hilfe, ein Wrack, eine Falle, ein Hinterhalt oder eine Crew-/Ruf-Chance sein.
 - `Ambush`: wird oft als normales Event oder Notsignal getarnt und startet einen Kampf unter schlechteren Bedingungen.
-- `Shop`: sicherer Knoten zum Kaufen, Verkaufen, Reparieren, Treibstoff auffuellen und eventuell Crew/Upgrades finden. `Shop`, `Fuel Depot` und `Repair/Safe Node` werden fuer die erste Version als ein Knotentyp zusammengefasst.
+- `Shop & Repair`: sicherer Knoten zum Kaufen und Verkaufen einfacher Items mit Scrap als Waehrung sowie Hull-Reparatur gegen Scrap. Kein Fuel in der ersten Version.
 - `Wreck`: Ressourcenfund mit Risiko auf Feuer, Breach, Verletzung oder Hinterhalt.
 - `Upgrade Cache`: seltener Belohnungsknoten mit Blueprint, Upgrade Part, Modul-Hinweis oder besonderem Crafting-Material.
-- `Faction Checkpoint`: Fraktionskontrolle mit Dialog-, Zoll-, Bestechungs-, Kampf- oder Hilfsoptionen.
+- `Accord Inspection`: Accord-Kontrolle mit Lane-Warrant-Pruefung, Reparaturhilfe, Beschlagnahmung oder Kampf.
+- `Alternative Contact`: Kontakt zu freien Grenzsektor-Crews mit Schmuggelhilfe, Sabotage, improvisierter Hilfe oder Accord-Risiko.
+- `Pirate Toll`: Erpressungsknoten mit Tribut, riskantem Schwarzmarktangebot oder Hinterhalt.
 - `Anomaly`: gefaehrlicher Raumsektor mit Systemstoerungen, Sensorrauschen oder ungewoehnlicher Beute.
 - `Sector Exit/Boss`: Abschluss eines Sektorabschnitts. Meist ein schwerer Kampf, eine Blockade oder eine harte Entscheidung vor dem naechsten Sektor.
 
@@ -447,26 +462,28 @@ Fuer Fraktionsknoten und Fraktionsereignisse gibt es zunaechst drei Hauptgruppen
 - `The Accord`: die Hauptfraktion. Sie kaempft ums Ueberleben, seit der High Sovereign gestorben ist. Ein Regent versucht, die zerfallende Ordnung und die offenen Sprungrouten zu retten. The Accord ist ein altes Machtgefuege aus Haeusern, Verwaltungen, Militaergruppen, Handelsprivilegien und konkurrierenden Unterfraktionen. Sie ist nicht rein gut, aber sie ist die groesste organisierte Kraft gegen Chaos und Piraterie.
 - `The Alternative`: freie Guerillakaempfer und Grenzsektor-Crews. Sie sind dezentral, arm an Ressourcen und stark auf Improvisation angewiesen. Sie sind an die Belt-Fraktionen aus `The Expanse` angelehnt: unabhaengig, misstrauisch gegenueber grossen Machtbloecken und bereit, fuer Freiheit harte Mittel einzusetzen. Sie koennen Verbündete, Rivalen oder moralisch schwierige Auftraggeber sein.
 
-`Faction Checkpoint`-Knoten nutzen diese Gruppen fuer konkrete Entscheidungen:
+Ein Faction-Slot auf der Galaxy Map wird pro Run als konkrete Begegnung aufgeloest:
 
-- Pirates verlangen Tribut, starten einen Hinterhalt oder bieten riskante Beuteinformationen an.
-- The Accord kann Papiere pruefen, Reparaturhilfe geben, Ressourcen beschlagnahmen, Schutz anbieten oder einen Auftrag vergeben.
-- The Alternative kann Schmuggelhilfe, Sabotageauftraege, improvisierte Upgrades oder politische Entscheidungen anbieten.
+- `Accord Inspection`: The Accord prueft Papiere, gibt begrenzte Reparaturhilfe, beschlagnahmt Cargo oder greift bei verweigerter Kontrolle an.
+- `Alternative Contact`: The Alternative bietet Schmuggelhilfe, Sabotageauftraege oder improvisierte Unterstuetzung, kann aber Accord-Patrouillen anziehen.
+- `Pirate Toll`: Pirates verlangen Tribut, starten einen Hinterhalt oder bieten riskante Schwarzmarktware an.
 
 ### Erster Galaxy-Map-Loop
 
 Der erste spielbare Reise-Loop ist ein kurzer Mini-Sektor:
 
 1. `Start Run` im ESC-Menue.
-2. Kurzer Story-Text.
+2. 3-Slide-Cinematic-Intro: High Sovereign dead, Accord breaking apart, Lanes at war / Lane Warrant.
 3. Warnung vor einem ankommenden Gegner.
 4. Intro-Kampf gegen einen einfachen Gegner.
 5. Reward-Popup nach dem Sieg.
 6. Galaxy Map wird freigeschaltet.
 7. `Level 1`: Der Spieler waehlt aus `3` sichtbaren Optionen.
 8. `Level 2`: Danach waehlt der Spieler aus `5` sichtbaren Optionen.
-9. `Sector Exit/Boss`: Abschlusskampf oder harte Sektorentscheidung.
-10. Nach Sieg endet der erste Prototyp-Run mit einem `Sector Cleared`-Popup.
+9. `Level 3`: Konsequenzebene mit `3` Knoten, die die Route wieder enger macht.
+10. `Level 4`: Letzte Route vor dem Boss mit `2` Knoten.
+11. `Sector Exit/Boss`: Abschlusskampf oder harte Sektorentscheidung.
+12. Nach Sieg endet der erste Prototyp-Run mit einem `Sector Cleared`-Popup.
 
 Das ESC-Menue dient im Prototyp als schneller Zugriffspunkt:
 
@@ -476,6 +493,12 @@ Das ESC-Menue dient im Prototyp als schneller Zugriffspunkt:
 Langfristig sollte die Galaxy Map ueber Bruecke, Pilotpult oder Navigationskonsole erreichbar sein. Das ESC-Menue bleibt fuer den Prototyp bewusst pragmatisch.
 
 Story-Setup fuer den ersten Run:
+
+Der Start laeuft als 3-Slide-Cinematic mit grossen Story-Bildern:
+
+1. `THE HIGH SOVEREIGN IS DEAD`: Die Kommandosaele verstummen, der alte Mittelpunkt der Ordnung ist verloren.
+2. `THE ACCORD IS BREAKING APART`: Haeuser, Patrouillen, Handelsbueros und Grenzstationen beanspruchen dieselben sterbenden Lanes.
+3. `THE LANES ARE AT WAR`: The Alternative kaempft gegen The Accord, Piraten raiden die Luecken, und das Schiff traegt ein altes Lane Warrant.
 
 ```text
 The High Sovereign is dead.
@@ -504,6 +527,8 @@ Map-Struktur fuer den ersten Prototyp:
 - `Intro Fight`: einfacher Pirate Scout, startet direkt nach der Warnung.
 - `Level 1`: `3` Optionen mit niedrigem bis mittlerem Risiko.
 - `Level 2`: `5` Optionen mit hoeherem Risiko und besseren Rewards.
+- `Level 3`: `3` Optionen als Konsequenzebene, z. B. Salvage Lane, War Zone oder Dead Signal.
+- `Level 4`: `2` Optionen als letzte Route vor dem Boss, z. B. Blockade Runner oder Unstable Lane.
 - `Sector Exit/Boss`: Pirate Blockade, Elite Raider oder Fraktionsblockade als Abschluss.
 
 Moegliche `Level 1`-Knoten:
@@ -511,8 +536,8 @@ Moegliche `Level 1`-Knoten:
 - `Small Enemy`: Pirate Scout.
 - `Distress Signal`: beschaedigtes Accord-Schiff, echte Rettung oder versteckte Gefahr.
 - `Wreck`: verlassenes Wrack mit Scrap, aber Chance auf Breach, Feuer oder Verletzung.
-- `Shop`: Reparatur, Fuel und einfache Items.
-- `Faction Checkpoint`: kleine Accord-Kontrolle oder Kontakt mit The Alternative.
+- `Shop & Repair`: Markt fuer einfache Items, Research Data, Scrap-Handel und Hull-Reparatur gegen Scrap.
+- `Faction Encounter`: kleine konkrete Begegnung wie Accord Inspection, Alternative Contact oder Pirate Toll.
 
 Pro Run werden daraus `3` Optionen gezeigt.
 
@@ -521,25 +546,42 @@ Moegliche `Level 2`-Knoten:
 - `Heavy Enemy`: Pirate Raider.
 - `Anomaly`: Systemstoerung mit Chance auf Upgrade Part.
 - `Upgrade Cache`: Blueprint, Upgrade Part oder besonderes Crafting-Material.
-- `Faction Checkpoint`: The Accord, Pirates oder The Alternative.
+- `Faction Encounter`: pro Run eine konkrete Variante: Accord Inspection, Alternative Contact oder Pirate Toll.
 - `Distress Signal`: echte Rettung, Ambush oder moralische Entscheidung.
-- `Shop`: bessere Waren, Reparatur, Fuel und eventuell Upgrades.
+- `Shop & Repair`: bessere Waren, Research Data, Hull-Reparatur gegen Scrap und eventuell seltene Upgrade-Hinweise.
 - `Wreck`: bessere Salvage, aber hoeheres Hazard-Risiko.
 
 Pro Run werden daraus `5` Optionen gezeigt.
+
+Moegliche `Level 3`-Knoten:
+
+- `Salvage Lane`: alter Wrackstrom mit Scrap/Data-Rewards und Dormant-Hulk-Risiko.
+- `War Zone`: Accord-/Alternative-Kreuzfeuer oder schwerer Kontakt.
+- `Dead Signal`: vertrautes Signal aus einer Route, die nicht mehr existieren sollte.
+
+Pro Run werden daraus `3` Optionen gezeigt.
+
+Moegliche `Level 4`-Knoten:
+
+- `Blockade Runner`: schwerer Cutter auf der letzten Route zur Blockade.
+- `Unstable Lane`: kollabierende Route mit Anomaly-Risiko und System-Surge-Gefahr.
+
+Pro Run werden daraus `2` Optionen gezeigt.
 
 Reward-Regeln fuer den ersten Prototyp:
 
 - `Intro Fight`: kleine sichere Belohnung, hauptsaechlich Scrap.
 - `Level 1`: kleine Belohnungen, wenig Risiko, gute Einstiegsauswahl.
 - `Level 2`: bessere Belohnungen, mehr Risiko, mehr Hazards oder staerkere Gegner.
+- `Level 3`: Konsequenzen aus der bisherigen Route, mittlere bis hohe Gefahr und bessere Rewards.
+- `Level 4`: letzte Engstelle vor dem Boss, hohe Gefahr und wenig Ausweichmoeglichkeit.
 - `Boss`: grosse Belohnung oder Run-Abschluss.
 
 Reward-Arten:
 
 - `Scrap`
 - `Metal`
-- `Fuel`
+- `Accord Research Data`
 - `Med Supplies`
 - `Upgrade Part`
 - `Blueprint`
@@ -547,18 +589,19 @@ Reward-Arten:
 
 Der Spass des ersten Loops entsteht aus sichtbaren Tradeoffs:
 
-- sicherer Shop oder riskanter Kampf fuer bessere Beute
+- sicherer Shop & Repair oder riskanter Kampf fuer bessere Beute
 - Wrack-Salvage trotz Breach-/Feuergefahr
 - Distress Signal als Chance auf Ruf, Crew oder Falle
-- Faction Checkpoint als moralische oder politische Entscheidung
+- Faction Encounter als konkrete Accord-, Alternative- oder Pirate-Entscheidung
 - Upgrade Cache als Lockmittel fuer riskantere Routen
 
-Sinnvolle Zusatzinformationen auf der Karte:
+Sinnvolle Zusatzinformationen fuer klar gescannte Knoten und Tooltips:
 
-- Risikostufe: niedrig, mittel, hoch.
-- Erwartete Belohnungsart: Scrap, Metal, Fuel, Med Supplies, Upgrade Part oder Crew-Hinweis.
+- Grobe Risikostufe oder erwartete Belohnungsart, wenn Sensoren genug Informationen liefern.
 - Fraktions- oder Gefahrensymbol, wenn Sensoren genug Informationen liefern.
 - Warnung, wenn der Schiffszustand eine Option gefaehrlicher macht, z. B. niedriger Sauerstoff bei Rettungsmissionen.
+- Ohne `Familiar Route` bleiben spaetere Knoten als `Unknown` oder `Sector Exit` sichtbar, aber ohne Details.
+- Mit `Familiar Route` werden Node-Namen und Details frueher sichtbar; Hidden-Danger-Badges bleiben auf aktuell waehlbaren Routen.
 
 Die Karte soll keine reine Menue-Auswahl sein. Sie ist Teil des Ressourcenloops: Der Spieler entscheidet, ob er sicher spielt, einen schweren Kampf fuer bessere Beute riskiert, einen Shop ansteuert oder ein Event nimmt, das je nach Crewrolle besser geloest werden kann.
 

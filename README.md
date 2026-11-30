@@ -1,36 +1,42 @@
-# Routine Drift
+# The Ship Remembers
 
-Browser version of the former Godot `SpaceShipCrewSimulator` prototype, rebuilt on LittleJS.
+The Ship Remembers is a single-player, real-time spaceship crew game made for **AI Browser Game Jam 3**. Keep an aging ship running by routing power, repairing damage, salvaging supplies, and choosing your next jump.
 
-The original Godot project was moved to:
+**[Play in your browser on itch.io](https://divine950.itch.io/the-ship-remembers)**
 
-```text
-backup/godot-prototype/
-```
-
-## Run
+## Run Locally
 
 ```powershell
-npm install
+npm ci
 npm run dev
 ```
 
-Open the local Vite URL shown by the command.
+Open the local URL printed by Vite. Run `npm run build` to create a production build in `dist/`, then `npm run preview` to test it locally.
 
 ## Controls
 
 - `WASD` / arrow keys: move
-- `E`: use nearby station
-- `1-5`: switch active crew role
-- `M`: toggle tactical map
+- `E`: interact with a nearby station or door
+- `Tab`: open inventory
+- `1-4`: select a crew role on the start screen
 - `Space`: fire weapons when in combat
 - `Esc`: pause
 
-## Jam Scope
+## Latest Updates
 
-This is now the active web build. The player routes a small crew through ship systems, bulkheads, hazards, salvage, and raider pressure until the jump vector locks.
+- The first jump highlights the Pilot Console, and Galaxy Map destinations require confirmation before jumping.
+- The Galaxy Map can scroll on shorter screens so lower destinations stay accessible.
+- The cinematic intro uses asset paths that also work when the game is hosted in a subdirectory.
+
+## Multiplayer Prototype
+
+`main` is the current LittleJS browser game and does not require a multiplayer server. The original Godot project was a working multiplayer test. It is preserved on the [`multiplayer-test` branch](../../tree/multiplayer-test), but does not reflect the current game. The server and its setup documentation are only on that branch.
 
 ## Credits
 
-- LittleJS engine by Frank Force.
-- Live tuning and lightweight game-feel patterns were adapted for this Vite build after reviewing `KilledByAPixel/LittleJS-AI` (MIT).
+- Created by Divine for AI Browser Game Jam 3.
+- Game design, implementation, and integration: Divine7865.
+- Built with LittleJS by Frank Force and Vite.
+- AI-assisted development: OpenAI Codex.
+- Music created with Suno.
+- Additional reference: `KilledByAPixel/LittleJS-AI` (MIT).

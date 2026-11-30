@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1",
     "package": "npm run build && powershell -ExecutionPolicy Bypass -File tools/package_web.ps1",
-    "package:jam": "npm run build && node tools/package_jam_single.mjs",
+    "package:jam": "npm run package",
     "test:visual": "node tools/edge_visual_qa.mjs"
   },
   "dependencies": {
