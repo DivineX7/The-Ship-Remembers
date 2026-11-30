@@ -37,6 +37,7 @@ const expected = [
 ];
 
 const expectedAudio = [
+  "music/clean/Dead Warrant Drift.mp3",
   "music/clean/01_peace_machine_chapel.wav",
   "music/clean/02_battle_iron_liturgy.wav",
   "music/clean/03_win_ritual_ascent.wav",

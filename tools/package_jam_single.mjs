@@ -8,7 +8,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(root, "dist");
 const release = join(root, "release");
 const singleDir = join(release, "single-file");
-const singleHtml = join(singleDir, "index.html");
+const preview = process.argv.includes("--preview");
+const singleHtml = preview ? join(release, "first-jump-preview.html") : join(singleDir, "index.html");
 const zipPath = join(release, "routine-drift-jam-single.zip");
 
 if (!existsSync(join(dist, "index.html"))) {
@@ -23,6 +24,7 @@ const mimeTypes = new Map([
   [".svg", "image/svg+xml"],
   [".wav", "audio/wav"],
   [".ogg", "audio/ogg"],
+  [".mp3", "audio/mpeg"],
 ]);
 
 const assetDataUrlCache = new Map();
@@ -40,7 +42,7 @@ async function assetDataUrl(url) {
 }
 
 async function inlineAssetUrls(text) {
-  const urls = [...new Set([...text.matchAll(/\/assets\/(?:graphics|audio)\/[A-Za-z0-9_./-]+/g)].map((match) => match[0]))];
+  const urls = [...new Set([...text.matchAll(/\/assets\/(?:graphics|audio)\/[^"'`),]+/g)].map((match) => match[0]))];
   let result = text;
   for (const url of urls) {
     const dataUrl = await assetDataUrl(url);
@@ -61,14 +63,14 @@ const cssLinks = [...html.matchAll(/<link rel="stylesheet" crossorigin href="([^
 for (const match of cssLinks) {
   const href = match[1].replace(/^\//, "");
   const css = await inlineAssetUrls(await readFile(join(dist, href), "utf8"));
-  html = html.replace(match[0], `<style>\n${css}\n</style>`);
+  html = html.replace(match[0], () => `<style>\n${css}\n</style>`);
 }
 
 const moduleScripts = [...html.matchAll(/<script type="module" crossorigin src="([^"]+)"><\/script>/g)];
 for (const match of moduleScripts) {
   const src = match[1].replace(/^\//, "");
   const js = scriptToClassic(await inlineAssetUrls(await readFile(join(dist, src), "utf8")));
-  html = html.replace(match[0], `<script>\n${js}\n</script>`);
+  html = html.replace(match[0], () => `<script>\n${js}\n</script>`);
 }
 
 html = html
@@ -76,11 +78,13 @@ html = html
   .replace(/^\s*<link rel="modulepreload"[^>]+>\s*$/gm, "")
   .replace(/^\s*\n/gm, "");
 
-await rm(singleDir, { recursive: true, force: true });
-await mkdir(singleDir, { recursive: true });
+if (!preview) await rm(singleDir, { recursive: true, force: true });
+await mkdir(dirname(singleHtml), { recursive: true });
 await writeFile(singleHtml, html, "utf8");
 
-await mkdir(release, { recursive: true });
+console.log(`Single-file jam build: ${singleHtml}`);
+if (preview) process.exit(0);
+
 await rm(zipPath, { force: true });
 execFileSync("powershell", [
   "-NoProfile",
@@ -90,5 +94,4 @@ execFileSync("powershell", [
   `Compress-Archive -Path '${singleHtml.replaceAll("'", "''")}' -DestinationPath '${zipPath.replaceAll("'", "''")}' -CompressionLevel Optimal`,
 ], { stdio: "inherit" });
 
-console.log(`Single-file jam build: ${singleHtml}`);
 console.log(`Packaged ${zipPath}`);

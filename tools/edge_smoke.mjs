@@ -118,7 +118,7 @@ try {
         const startButton = document.querySelector('[data-command="start"]');
         const hudText = document.querySelector('#hud')?.textContent || '';
         return {
-          hasTitle: hudText.includes('Routine Drift'),
+          hasTitle: hudText.includes('The Ship Remembers'),
           startLabel: startButton?.textContent?.trim() || '',
           noStartRun: !hudText.includes('Start Run'),
         };
