@@ -585,8 +585,7 @@ const INVENTORY_CLICK_DELAY = 180;
 const INVENTORY_DRAG_THRESHOLD = 6;
 const BREACH_PRIMARY_ACTION_COOLDOWN = 0.28;
 const PATCH_KIT_METAL_COST = 1;
-const BULKHEAD_CLOSE_LOCK_DELAY = 1;
-const BULKHEAD_CLOSE_DURATION = 5;
+const BULKHEAD_CLOSE_DURATION = 2;
 const ROUTE_LIGHT_DURATION = 1.65;
 const ROUTE_BLOCKED_DURATION = 1.45;
 
@@ -1818,7 +1817,7 @@ function setPathToCell(goal, pendingAction = "") {
     // Trace the route with doors ignored to identify the first barrier toward this goal.
     const blockedBulkhead = findPath(start, goal, isFloorCell)
       .map((cell) => bulkheadAtCell(cell.x, cell.y))
-      .find((bulkhead) => bulkhead && bulkheadBlocksEntry(bulkhead));
+      .find((bulkhead) => bulkhead && bulkheadIsClosed(bulkhead));
     if (blockedBulkhead) {
       state.routeFeedback = { timer: ROUTE_BLOCKED_DURATION, bulkheadId: blockedBulkhead.id };
     }
@@ -1833,9 +1832,30 @@ function setPathToCell(goal, pendingAction = "") {
 }
 
 function updateRouteAfterBulkheadLock() {
-  if (state.moveTarget && state.path.some((cell) => !isWalkableForPlayer(cell))) {
+  const movedPlayer = movePlayerOutOfLockedBulkhead();
+  if (state.moveTarget && (movedPlayer || state.path.some((cell) => !isWalkableForPlayer(cell)))) {
     setPathToCell(state.moveTarget, state.pendingAction);
   }
+}
+
+function movePlayerOutOfLockedBulkhead() {
+  const cell = currentPlayerCell();
+  const bulkhead = bulkheadAtCell(cell.x, cell.y);
+  if (!bulkhead || !bulkheadIsClosed(bulkhead)) return false;
+
+  const axis = bulkhead.vertical ? "y" : "x";
+  const side = Math.sign(state.player[axis] - (cell[axis] + 0.5))
+    || -Math.sign(state.playerVelocity[axis])
+    || -1;
+  for (const direction of [side, -side]) {
+    const x = cell.x + (axis === "x" ? direction : 0);
+    const y = cell.y + (axis === "y" ? direction : 0);
+    if (!isWalkableCell(x, y)) continue;
+    state.player = cellCenter(x, y);
+    state.playerVelocity = vec2();
+    return true;
+  }
+  return false;
 }
 
 function toggleBulkhead(bulkhead) {
@@ -1893,14 +1913,7 @@ function bulkheadIsClosing(bulkhead) {
 function bulkheadCloseProgress(bulkhead) {
   if (bulkheadIsClosed(bulkhead)) return 1;
   const closing = bulkheadCloseState(bulkhead);
-  if (!closing) return 0;
-  return clamp((closing.timer - BULKHEAD_CLOSE_LOCK_DELAY) / BULKHEAD_CLOSE_DURATION, 0, 1);
-}
-
-function bulkheadBlocksEntry(bulkhead) {
-  if (bulkheadIsClosed(bulkhead)) return true;
-  const closing = bulkheadCloseState(bulkhead);
-  return Boolean(closing && closing.timer >= BULKHEAD_CLOSE_LOCK_DELAY);
+  return closing ? clamp(closing.timer / BULKHEAD_CLOSE_DURATION, 0, 1) : 0;
 }
 
 function startBulkheadClosing(bulkhead, silent = false) {
@@ -1932,16 +1945,17 @@ function openBulkhead(bulkhead, silent = false) {
 
 function updateBulkheadClosing(dt) {
   if (!state.bulkheadClosing) return;
-  let entryLocked = false;
+  let closed = false;
   for (const bulkhead of bulkheads) {
     const closing = bulkheadCloseState(bulkhead);
     if (!closing) continue;
-    const wasLocked = bulkheadBlocksEntry(bulkhead);
     closing.timer += dt;
-    if (!wasLocked && bulkheadBlocksEntry(bulkhead)) entryLocked = true;
-    if (closing.timer >= BULKHEAD_CLOSE_LOCK_DELAY + BULKHEAD_CLOSE_DURATION) finishBulkheadClosing(bulkhead);
+    if (closing.timer >= BULKHEAD_CLOSE_DURATION) {
+      finishBulkheadClosing(bulkhead);
+      closed = true;
+    }
   }
-  if (entryLocked) updateRouteAfterBulkheadLock();
+  if (closed) updateRouteAfterBulkheadLock();
 }
 
 function bulkheadLinksActiveBreach(bulkhead) {
@@ -1950,7 +1964,8 @@ function bulkheadLinksActiveBreach(bulkhead) {
 
 function isClosedBulkheadCell(x, y) {
   if (!state?.bulkheadClosed) return false;
-  return bulkheads.some((bulkhead) => bulkheadBlocksEntry(bulkhead) && bulkhead.cells.some((cell) => cell.x === x && cell.y === y));
+  const bulkhead = bulkheadAtCell(x, y);
+  return Boolean(bulkhead && bulkheadIsClosed(bulkhead));
 }
 
 function initialRoomStates() {
@@ -8761,11 +8776,11 @@ function drawBulkheads(shake) {
   const textOutline = new Color(0.02, 0.03, 0.04, 0.9);
   const hintSize = Math.max(0.2, 11 / cameraWorldScale);
   for (const bulkhead of bulkheads) {
-    const closing = bulkheadCloseState(bulkhead);
-    const entryLocked = bulkheadBlocksEntry(bulkhead);
+    const closing = bulkheadIsClosing(bulkhead);
+    const closed = bulkheadIsClosed(bulkhead);
     const linked = bulkheadLinksActiveBreach(bulkhead);
     const pressureWarning = bulkhead.rooms.some((roomName) => getRoomState(roomName).pressure < 92);
-    const statusLight = entryLocked
+    const statusLight = closed
       ? new Color(1, 0.26, 0.23, 0.95)
       : linked || pressureWarning || closing
         ? new Color(1, 0.67, 0.32, 0.95)
@@ -8782,12 +8797,22 @@ function drawBulkheads(shake) {
     };
 
     part(0, -0.37, span - 0.28, 0.046, threshold);
-    if (entryLocked) {
-      const depth = 0.29 + bulkheadCloseProgress(bulkhead) * 0.37;
-      part(0, 0, span - 0.12, depth, steelEdge);
-      part(0, 0, span - 0.26, depth - 0.075, steel);
-      part(0, depth / 2 - 0.07, span - 0.30, 0.044, steelLight);
-      part(0, 0, span - 0.24, 0.07, steelEdge);
+    const progress = bulkheadCloseProgress(bulkhead);
+    const halfSpan = (span - 0.12) / 2;
+    const leafWidth = halfSpan * progress * progress * (3 - 2 * progress);
+    if (leafWidth > 0) {
+      for (const side of [-1, 1]) {
+        const leafCenter = side * (halfSpan - leafWidth / 2);
+        part(leafCenter, 0, leafWidth, 0.66, steelEdge);
+        const faceWidth = leafWidth - 0.075;
+        if (faceWidth > 0) {
+          part(leafCenter, 0, faceWidth, 0.58, steel);
+          part(leafCenter, 0.26, faceWidth, 0.044, steelLight);
+          part(leafCenter, 0, faceWidth, 0.07, steelEdge);
+        }
+      }
+    }
+    if (closed) {
       part(0, 0, 0.24, 0.19, steelEdge);
       part(0, 0, 0.13, 0.09, brass);
     }
@@ -8866,6 +8891,7 @@ function cellsOnRun(run) {
 
 function drawPipeRun(run, shake) {
   for (const cell of cellsOnRun(run)) {
+    if (bulkheadAtCell(cell.x, cell.y)) continue;
     drawAtlasFrame("tiles", FRAME.tiles.pipe, renderCellCenter(cell.x, cell.y).add(shake), vec2(0.62, 0.62), hexColor(run.color, 0.9));
   }
 }
@@ -9124,8 +9150,8 @@ function drawShip() {
   }
 
   drawWallEdges(shake);
-  drawBulkheads(shake);
   drawDecorations(shake);
+  drawBulkheads(shake);
 
   for (const system of systems) {
     drawSystemMachine(system, shake);
