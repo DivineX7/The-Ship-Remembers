@@ -1988,6 +1988,35 @@ body {
   right: 22px;
   top: 136px;
   width: min(430px, calc(var(--ui-vw) - 32px));
+  max-height: calc(var(--ui-vh) - 152px);
+  overflow: auto;
+  padding: 12px;
+  pointer-events: auto;
+  display: grid;
+  gap: 8px;
+}
+
+#hud[data-workshop-layout="paired"] .storage-crate-popup {
+  left: 16px;
+  right: auto;
+  top: 120px;
+  width: min(430px, calc(var(--ui-vw) * 0.4 - 24px));
+}
+
+#hud[data-workshop-layout="paired"] :is(.processor-popup, .crafting-popup) {
+  max-width: calc(var(--ui-vw) * 0.6 - 24px);
+}
+
+#hud[data-workshop-layout="stacked"] :is(.processor-popup, .crafting-popup, .storage-crate-popup) {
+  left: 12px;
+  right: auto;
+  top: 70px;
+  width: min(640px, calc(var(--ui-vw) - 24px));
+  max-height: calc((var(--ui-vh) - 96px) / 2);
+}
+
+#hud[data-workshop-layout="stacked"] .storage-crate-popup {
+  top: calc((var(--ui-vh) + 60px) / 2);
 }
 
 .storage-crate-summary {

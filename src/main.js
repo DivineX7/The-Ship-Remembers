@@ -3121,8 +3121,10 @@ function setRouteBlockedFlash() {
 function setProcessorOpen(open, quiet = false) {
   if (state.processorOpen === open) return false;
   state.processorOpen = open;
-  if (open) markPopupOpened("processor");
-  else markPopupClosed("processor");
+  if (open) {
+    openWorkshopStorageWithMachine();
+    markPopupOpened("processor");
+  } else markPopupClosed("processor");
   sfx(open ? "inventoryOpen" : "inventoryClose");
   if (!quiet) log(open ? "Processor opened." : "Processor closed.");
   invalidateHud();
@@ -3133,8 +3135,10 @@ function setProcessorOpen(open, quiet = false) {
 function setCraftingOpen(open, quiet = false) {
   if (state.craftingOpen === open) return false;
   state.craftingOpen = open;
-  if (open) markPopupOpened("crafting");
-  else markPopupClosed("crafting");
+  if (open) {
+    openWorkshopStorageWithMachine();
+    markPopupOpened("crafting");
+  } else markPopupClosed("crafting");
   sfx(open ? "craftingOpen" : "inventoryClose");
   if (!quiet) log(open ? "Research opened." : "Research closed.");
   invalidateHud();
@@ -5062,9 +5066,17 @@ function distanceToSystem(key) {
   return system ? state.player.distance(cellCenter(system.x, system.y)) : Infinity;
 }
 
-function distanceToActiveStorageCrate() {
-  const crate = storageCrateDefs[state.activeStorageCrate];
-  return crate ? state.player.distance(cellCenter(crate.x, crate.y)) : Infinity;
+function nearOpenWorkshopMachine() {
+  return (state.processorOpen && distanceToSystem("scrap_processor") <= 1.25)
+    || (state.craftingOpen && distanceToSystem("crafting_table") <= 1.25);
+}
+
+function canAccessStorageCrate(crate) {
+  return crate && (nearOpenWorkshopMachine() || state.player.distance(cellCenter(crate.x, crate.y)) <= 1.25);
+}
+
+function openWorkshopStorageWithMachine() {
+  if (!state.storageOpen && nearOpenWorkshopMachine()) openStorageCrate(0, { quiet: true });
 }
 
 function closePanelsOutOfRange() {
@@ -5072,14 +5084,13 @@ function closePanelsOutOfRange() {
   if (state.powerOpen && distanceToSystem("pilot") > 1.25) closePilotPowerMenu(false, true);
   if (state.processorOpen && distanceToSystem("scrap_processor") > 1.25) setProcessorOpen(false, true);
   if (state.craftingOpen && distanceToSystem("crafting_table") > 1.25) setCraftingOpen(false, true);
-  if (state.storageOpen && distanceToActiveStorageCrate() > 1.25) closeStorageCrate();
+  if (state.storageOpen && !canAccessStorageCrate(storageCrateDefs[state.activeStorageCrate])) closeStorageCrate();
 }
 
-function openStorageCrate(index, force = false) {
+function openStorageCrate(index, { force = false, quiet = false } = {}) {
   const crate = storageCrateDefs[index];
   if (!crate || !state.storageCrates[index]) return false;
-  const near = force || state.player.distance(vec2(crate.x + 0.5, crate.y + 0.5)) <= 1.25;
-  if (!near) {
+  if (!force && !canAccessStorageCrate(crate)) {
     log("Move closer to the Workshop Storage crate.");
     return false;
   }
@@ -5087,8 +5098,10 @@ function openStorageCrate(index, force = false) {
   state.activeStorageCrate = index;
   state.inventoryCrate = index;
   markPopupOpened("storage_crate");
-  sfx("inventoryOpen");
-  log(`${crate.label} opened.`);
+  if (!quiet) {
+    sfx("inventoryOpen");
+    log(`${crate.label} opened.`);
+  }
   return true;
 }
 
@@ -7108,6 +7121,10 @@ function renderTutorialPanel() {
 
 function updateHud() {
   applyUiScale();
+  const workshopLayout = state.storageOpen && (state.processorOpen || state.craftingOpen)
+    ? uiViewportWidth() < 760 ? "stacked" : "paired"
+    : "";
+  if (hud.dataset.workshopLayout !== workshopLayout) hud.dataset.workshopLayout = workshopLayout;
   const signature = JSON.stringify({
     mode: state.mode,
     uiScreen: state.uiScreen,
@@ -7582,7 +7599,7 @@ function handleHudCommand(command) {
     return;
   }
   if (command.startsWith("storage-open:")) {
-    openStorageCrate(clamp(Number.parseInt(command.slice(13), 10), 0, state.storageCrates.length - 1), true);
+    openStorageCrate(clamp(Number.parseInt(command.slice(13), 10), 0, state.storageCrates.length - 1), { force: true });
     return;
   }
   if (command === "storage-close") {
@@ -8432,7 +8449,7 @@ function gameInit() {
       if (researchData || research_data) addInventoryItem("research_data", researchData + research_data, "character");
       return true;
     },
-    openStorageCrate: (index = 0) => openStorageCrate(index, true),
+    openStorageCrate: (index = 0) => openStorageCrate(index, { force: true }),
     closeStorageCrate: () => closeStorageCrate(),
     transferToStorage: (item = "") => transferFirstItem(activeCrewInventory(), activeStorageSlots(), item),
     pullFromStorage: (item = "") => transferFirstItem(activeStorageSlots(), activeCrewInventory(), item),
