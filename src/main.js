@@ -30,12 +30,12 @@ const GRID_W = 24;
 const GRID_H = 15;
 const HUD_WIDTH_WORLD = 6.2;
 const GAME_ZOOM_STORAGE_KEY = "routine-drift-game-zoom";
-const GAME_ZOOM_DEFAULT = 1;
+const GAME_ZOOM_DEFAULT = 0.85;
 const GAME_ZOOM_MIN = 0.75;
 const GAME_ZOOM_MAX = 1.45;
 const GAME_ZOOM_STEP = 0.05;
 const UI_SCALE_STORAGE_KEY = "routine-drift-ui-scale";
-const UI_SCALE_DEFAULT = 1.25;
+const UI_SCALE_DEFAULT = 1.1;
 const UI_SCALE_MIN = 1;
 const UI_SCALE_MAX = 1.75;
 const UI_SCALE_STEP = 0.05;
@@ -299,12 +299,12 @@ const roomColors = {
 };
 
 const rooms = [
-  { name: "Bridge", x: 10, y: 1, w: 4, h: 3 },
+  { name: "Bridge", x: 10, y: 1, w: 4, h: 3, labelOffset: [1, 0] },
   { name: "Weapons", x: 5, y: 4, w: 5, h: 4 },
   { name: "Medbay", x: 14, y: 3, w: 5, h: 4 },
-  { name: "Main Corridor", x: 10, y: 4, w: 4, h: 7 },
+  { name: "Main Corridor", x: 10, y: 4, w: 4, h: 7, labelOffset: [0.58, -0.2] },
   { name: "Workshop", x: 4, y: 10, w: 6, h: 4 },
-  { name: "Engineering", x: 14, y: 8, w: 6, h: 5 },
+  { name: "Engineering", x: 14, y: 8, w: 6, h: 5, labelOffset: [0, 1.15] },
   { name: "Engines", x: 10, y: 11, w: 4, h: 3 },
 ];
 
@@ -8699,7 +8699,6 @@ function drawBulkheads(shake) {
   const activeDoor = activeBulkheadInteraction();
   const railBase = new Color(0.13, 0.18, 0.22, 0.98);
   const textOutline = new Color(0.02, 0.03, 0.04, 0.9);
-  const signSize = Math.max(0.16, 10 / cameraWorldScale);
   const hintSize = Math.max(0.2, 11 / cameraWorldScale);
   for (const bulkhead of bulkheads) {
     const closed = bulkheadIsClosed(bulkhead);
@@ -8736,9 +8735,6 @@ function drawBulkheads(shake) {
         const rail = p.add(across.scale(side * 0.42));
         drawRect(rail, railSize, railBase);
         drawRect(rail, lightSize, stripe);
-      }
-      if (bulkhead.id === "corridor_medbay") {
-        drawText("CORRIDOR", p.add(vec2(0, -0.58)), signSize, new Color(0.72, 0.85, 0.88), 0.025, textOutline);
       }
       if (activeDoor?.cell === cell) {
         const hintSide = state.player.y < cell.y + 0.3 ? -1 : 1;
@@ -9043,10 +9039,8 @@ function drawShip() {
   }
 
   for (const room of rooms) {
-    const labelAnchor = room.name === "Main Corridor"
-      ? vec2(room.x + room.w / 2 + 0.58, room.y + room.h / 2 - 0.2)
-      : vec2(room.x + room.w / 2, room.y + room.h / 2);
-    const center = renderPos(labelAnchor).add(shake);
+    const [labelX, labelY] = room.labelOffset ?? [0, 0];
+    const center = renderPoint(room.x + room.w / 2 + labelX, room.y + room.h / 2 + labelY).add(shake);
     const roomLabel = room.name === "Main Corridor" ? "Main\nCorridor" : room.name;
     const labelSize = room.name === "Main Corridor" ? 0.22 : room.w <= 4 || room.h <= 3 ? 0.28 : 0.34;
     drawText(roomLabel, center, labelSize, new Color(0.78, 0.88, 0.96, 0.78), 0.02, new Color(0.02, 0.03, 0.04, 0.74));
