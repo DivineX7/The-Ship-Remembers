@@ -24,6 +24,8 @@ Open the local URL printed by Vite. Run `npm run build` to create a production b
 
 ## Latest Updates
 
+- Machine status signs keep a readable text size at every in-game zoom level.
+- Holding a movement key against a wall no longer blocks movement along it.
 - The first jump highlights the Pilot Console, and Galaxy Map destinations require confirmation before jumping.
 - The Galaxy Map can scroll on shorter screens so lower destinations stay accessible.
 - The cinematic intro uses asset paths that also work when the game is hosted in a subdirectory.

@@ -23,6 +23,7 @@ import {
   tile,
   time,
   vec2,
+  worldToScreen,
 } from "littlejsengine";
 
 const TILE = 1;
@@ -6135,9 +6136,12 @@ function updateInput(dt) {
   if (input.length()) {
     if (state.moveTarget) clearMoveRoute();
     const move = input.normalize().scale(4.8 * dt);
-    const next = state.player.add(move);
-    if (isWalkableForPlayer(next)) state.player = next;
-    state.playerVelocity = move;
+    const start = state.player;
+    const nextX = start.add(vec2(move.x, 0));
+    if (move.x && isWalkableForPlayer(nextX)) state.player = nextX;
+    const nextY = state.player.add(vec2(0, move.y));
+    if (move.y && isWalkableForPlayer(nextY)) state.player = nextY;
+    state.playerVelocity = state.player.subtract(start);
   } else if (state.path.length) {
     const target = state.path[0];
     const delta = target.subtract(state.player);
@@ -9026,59 +9030,112 @@ function drawTutorialPreview(shake) {
   drawText("BREACH", breachP.add(vec2(0, -0.62)), 0.17, new Color(0.72, 0.92, 1, 0.9), 0.012, new Color(0, 0, 0, 0.72));
 }
 
-function drawBoostPopup(systemKey, title, detail, timer, color, shake) {
+function drawWorldStatusPopup(anchor, title, detail, color, layout) {
+  const p = worldToScreen(anchor);
+  if (p.x < 0 || p.x > mainCanvas.width || p.y < 0 || p.y > mainCanvas.height) return;
+
+  const margin = 6;
+  const padding = 8;
+  const titleFont = "bold 13px sans-serif";
+  const detailFont = "12px sans-serif";
+  const lineHeight = 15;
+  const maxTextWidth = mainCanvas.width - 2 * (margin + padding);
+  mainContext.save();
+  mainContext.setTransform(1, 0, 0, 1, 0, 0);
+  mainContext.font = titleFont;
+  const titleWidth = mainContext.measureText(title).width;
+  mainContext.font = detailFont;
+  const lines = [""];
+  for (const part of detail.split(" | ")) {
+    const index = lines.length - 1;
+    const line = lines[index] ? `${lines[index]} | ${part}` : part;
+    if (lines[index] && mainContext.measureText(line).width > maxTextWidth) lines.push(part);
+    else lines[index] = line;
+  }
+  const textWidth = Math.max(titleWidth, ...lines.map((line) => mainContext.measureText(line).width));
+  const width = Math.ceil(textWidth) + padding * 2;
+  const height = 24 + lines.length * lineHeight;
+  const x = Math.round(clamp(p.x - width / 2, margin, mainCanvas.width - width - margin));
+  if (layout.top === undefined) {
+    layout.top = Math.ceil(hud?.querySelector(".topbar")?.getBoundingClientRect().bottom ?? 0) + margin;
+    const crew = worldToScreen(renderPos(state.player));
+    // Keep the crew sprite and its name clear of the status signs.
+    layout.placed.push({
+      x: crew.x - cameraWorldScale * 0.45,
+      y: crew.y - cameraWorldScale * 0.76,
+      width: cameraWorldScale * 0.9,
+      height: cameraWorldScale * 1.22,
+    });
+  }
+
+  const gap = 4;
+  const stationOffset = cameraWorldScale * 0.46 + gap;
+  const overlap = (y) => layout.placed.find((box) =>
+    x < box.x + box.width + gap && x + width + gap > box.x
+    && y < box.y + box.height + gap && y + height + gap > box.y);
+  let y = Math.round(Math.min(p.y - stationOffset - height, mainCanvas.height - height - margin));
+  for (let box; (box = overlap(y));) y = box.y - height - gap;
+  if (y < layout.top) {
+    y = Math.round(Math.max(layout.top, p.y + stationOffset));
+    for (let box; (box = overlap(y));) y = box.y + box.height + gap;
+  }
+  if (width > mainCanvas.width - margin * 2 || y + height > mainCanvas.height - margin) {
+    mainContext.restore();
+    return;
+  }
+  layout.placed.push({ x, y, width, height });
+
+  mainContext.fillStyle = "rgba(5, 11, 16, 0.96)";
+  mainContext.fillRect(x, y, width, height);
+  mainContext.strokeStyle = new Color(color.r, color.g, color.b, 0.32 + Math.sin(time * 6) * 0.06).toString();
+  mainContext.lineWidth = 1;
+  mainContext.strokeRect(x + 0.5, y + 0.5, width - 1, height - 1);
+  mainContext.fillStyle = color.toString();
+  mainContext.fillRect(x + 5, y + height - 4, width - 10, 2);
+  mainContext.textAlign = "center";
+  mainContext.textBaseline = "middle";
+  mainContext.font = titleFont;
+  mainContext.fillStyle = "#eef8ff";
+  mainContext.fillText(title, x + width / 2, y + 11);
+  mainContext.font = detailFont;
+  mainContext.fillStyle = color.toString();
+  lines.forEach((line, index) => mainContext.fillText(line, x + width / 2, y + 25 + index * lineHeight));
+  mainContext.restore();
+}
+
+function drawBoostPopup(systemKey, title, detail, timer, color, shake, layout) {
   if (timer <= 0) return;
   const system = systems.find((entry) => entry.key === systemKey);
   if (!system) return;
-  const p = renderCellCenter(system.x, system.y).add(shake).add(vec2(0, 0.82));
-  const pulse = 0.08 + Math.sin(time * 6) * 0.025;
-  drawRect(p, vec2(1.72, 0.58), new Color(0.02, 0.035, 0.045, 0.86));
-  drawRect(p.add(vec2(0, -0.22)), vec2(1.52, 0.055), color);
-  drawText(title, p.add(vec2(0, 0.08)), 0.16, new Color(0.94, 0.98, 1, 0.96), 0.012, new Color(0, 0, 0, 0.8));
-  drawText(`${detail} ${Math.ceil(timer)}s`, p.add(vec2(0, -0.13)), 0.13, color, 0.01, new Color(0, 0, 0, 0.75));
-  drawRect(p, vec2(1.72 + pulse, 0.58 + pulse), new Color(color.r, color.g, color.b, 0.08));
+  drawWorldStatusPopup(renderCellCenter(system.x, system.y).add(shake), title, `${detail} ${Math.ceil(timer)}s`, color, layout);
 }
 
-function drawPowerTransferPopup(shake) {
+function drawPowerTransferPopup(shake, layout) {
   const popup = state.powerTransferPopup;
   const detail = powerTransferPopupDetail();
   if (!popup || popup.timer <= 0 || !detail) return;
   const system = systems.find((entry) => entry.key === "pilot");
   if (!system) return;
   const color = new Color(0.56, 0.9, 1, 0.96);
-  const yOffset = state.power.evasiveTimer > 0 ? 1.46 : 0.82;
-  const p = renderCellCenter(system.x, system.y).add(shake).add(vec2(0, yOffset));
-  const pulse = 0.07 + Math.sin(time * 7) * 0.018;
-  const width = Math.max(1.9, Math.min(3.25, 1.1 + detail.length * 0.045));
-  drawRect(p, vec2(width, 0.58), new Color(0.02, 0.035, 0.045, 0.86));
-  drawRect(p.add(vec2(0, -0.22)), vec2(width - 0.2, 0.055), color);
-  drawText("POWER", p.add(vec2(0, 0.08)), 0.16, new Color(0.94, 0.98, 1, 0.96), 0.012, new Color(0, 0, 0, 0.8));
-  drawText(detail, p.add(vec2(0, -0.13)), 0.12, color, 0.01, new Color(0, 0, 0, 0.75));
-  drawRect(p, vec2(width + pulse, 0.58 + pulse), new Color(color.r, color.g, color.b, 0.08));
+  drawWorldStatusPopup(renderCellCenter(system.x, system.y).add(shake), "POWER", detail, color, layout);
 }
 
-function drawUpgradePopup(shake) {
+function drawUpgradePopup(shake, layout) {
   const popup = state.upgradePopup;
   if (!popup || popup.timer <= 0) return;
   const color = new Color(0.62, 1, 0.78, 0.96);
-  const p = renderCellCenter(popup.x, popup.y).add(shake).add(vec2(0, 0.92));
-  const pulse = 0.08 + Math.sin(time * 6) * 0.02;
   const detail = `${popup.detail} ${Math.ceil(popup.timer)}s`;
-  const width = Math.max(2.05, Math.min(3.35, 1.2 + Math.max(popup.title.length, detail.length) * 0.045));
-  drawRect(p, vec2(width, 0.62), new Color(0.02, 0.04, 0.035, 0.88));
-  drawRect(p.add(vec2(0, -0.24)), vec2(width - 0.2, 0.055), color);
-  drawText(popup.title, p.add(vec2(0, 0.09)), 0.15, new Color(0.94, 0.98, 1, 0.96), 0.012, new Color(0, 0, 0, 0.8));
-  drawText(detail, p.add(vec2(0, -0.14)), 0.12, color, 0.01, new Color(0, 0, 0, 0.75));
-  drawRect(p, vec2(width + pulse, 0.62 + pulse), new Color(color.r, color.g, color.b, 0.08));
+  drawWorldStatusPopup(renderCellCenter(popup.x, popup.y).add(shake), popup.title, detail, color, layout);
 }
 
 function drawBoostPopups(shake) {
-  drawBoostPopup("reactor", "REACTOR", `+${activeReactorBoostBonus()} energy`, state.reactorBoostTimer, new Color(0.47, 0.95, 0.88, 0.96), shake);
-  drawBoostPopup("shields", "SHIELDS", `+${activeShieldBoostBonus()} shield`, state.shieldBoostTimer, new Color(0.49, 0.82, 1, 0.96), shake);
-  drawBoostPopup("engines", "ENGINES", "+dodge", state.engineBoostTimer, new Color(0.6, 0.84, 1, 0.96), shake);
-  drawBoostPopup("pilot", "EVASIVE", `+${Math.round(activeEvasiveDodgeBonus() * 100)}% dodge`, state.power.evasiveTimer, new Color(0.62, 0.84, 1, 0.96), shake);
-  drawPowerTransferPopup(shake);
-  drawUpgradePopup(shake);
+  const layout = { placed: [] };
+  drawBoostPopup("reactor", "REACTOR", `+${activeReactorBoostBonus()} energy`, state.reactorBoostTimer, new Color(0.47, 0.95, 0.88, 0.96), shake, layout);
+  drawBoostPopup("shields", "SHIELDS", `+${activeShieldBoostBonus()} shield`, state.shieldBoostTimer, new Color(0.49, 0.82, 1, 0.96), shake, layout);
+  drawBoostPopup("engines", "ENGINES", "+dodge", state.engineBoostTimer, new Color(0.6, 0.84, 1, 0.96), shake, layout);
+  drawBoostPopup("pilot", "EVASIVE", `+${Math.round(activeEvasiveDodgeBonus() * 100)}% dodge`, state.power.evasiveTimer, new Color(0.62, 0.84, 1, 0.96), shake, layout);
+  drawPowerTransferPopup(shake, layout);
+  drawUpgradePopup(shake, layout);
 }
 
 function drawWeakSealMarker(seal, shake) {
