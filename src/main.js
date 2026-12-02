@@ -288,14 +288,16 @@ const SHOP_ITEMS = [
 ];
 const SHOP_ITEM_BY_ID = Object.fromEntries(SHOP_ITEMS.map((entry) => [entry.item, entry]));
 
-const roomColors = {
-  Bridge: "#273e49",
-  Weapons: "#323a47",
-  Medbay: "#304642",
-  "Main Corridor": "#2d333a",
-  Workshop: "#3e3930",
-  Engineering: "#3a3a4e",
-  Engines: "#343746",
+const floorSeam = hexColor("#333b40");
+const defaultFloor = hexColor("#4b5359");
+const roomFloorColors = {
+  Bridge: hexColor("#4b585e"),
+  Weapons: hexColor("#4d535a"),
+  Medbay: hexColor("#4b5855"),
+  "Main Corridor": hexColor("#51595e"),
+  Workshop: hexColor("#56534d"),
+  Engineering: hexColor("#4e5059"),
+  Engines: hexColor("#4c535e"),
 };
 
 const rooms = [
@@ -585,6 +587,8 @@ const BREACH_PRIMARY_ACTION_COOLDOWN = 0.28;
 const PATCH_KIT_METAL_COST = 1;
 const BULKHEAD_CLOSE_LOCK_DELAY = 1;
 const BULKHEAD_CLOSE_DURATION = 5;
+const ROUTE_LIGHT_DURATION = 1.65;
+const ROUTE_BLOCKED_DURATION = 1.45;
 
 let inventorySlotClickTimer = 0;
 let inventoryDragCandidate = null;
@@ -1053,15 +1057,18 @@ function normalizeRoomName(roomName) {
   return roomName;
 }
 
+function isFloorCell(x, y) {
+  return SHIP_MAP[y]?.[x] === ".";
+}
+
 function isWalkableCell(x, y) {
-  if (x < 0 || x >= GRID_W || y < 0 || y >= GRID_H) return false;
-  return SHIP_MAP[y][x] === "." && !isClosedBulkheadCell(x, y);
+  return isFloorCell(x, y) && !isClosedBulkheadCell(x, y);
 }
 
 function isWalkableForPlayer(pos) {
   const x = Math.floor(pos.x);
   const y = Math.floor(pos.y);
-  if (x < 0 || x >= GRID_W || y < 0 || y >= GRID_H || SHIP_MAP[y][x] !== ".") return false;
+  if (!isFloorCell(x, y)) return false;
   const current = currentPlayerCell();
   if (x === current.x && y === current.y) return true;
   return !isClosedBulkheadCell(x, y);
@@ -1746,8 +1753,8 @@ function cellKey(x, y) {
   return `${x},${y}`;
 }
 
-function findPath(start, goal) {
-  if (!isWalkableCell(goal.x, goal.y)) return [];
+function findPath(start, goal, canEnter = isWalkableCell) {
+  if (!canEnter(goal.x, goal.y)) return [];
   const queue = [start];
   const cameFrom = new Map([[cellKey(start.x, start.y), null]]);
   const dirs = [
@@ -1762,7 +1769,7 @@ function findPath(start, goal) {
     for (const dir of dirs) {
       const next = { x: cell.x + dir.x, y: cell.y + dir.y };
       const key = cellKey(next.x, next.y);
-      if (cameFrom.has(key) || !isWalkableCell(next.x, next.y)) continue;
+      if (cameFrom.has(key) || !canEnter(next.x, next.y)) continue;
       cameFrom.set(key, cell);
       queue.push(next);
     }
@@ -1796,17 +1803,39 @@ function storageCrateAtCell(x, y) {
   return storageCrateDefs.findIndex((crate) => crate.x === x && crate.y === y);
 }
 
+function clearMoveRoute() {
+  state.path = [];
+  state.moveTarget = null;
+  state.pendingAction = "";
+  state.routeFeedback = null;
+}
+
 function setPathToCell(goal, pendingAction = "") {
   const start = currentPlayerCell();
   const path = findPath(start, goal);
   if (!path.length && !(start.x === goal.x && start.y === goal.y)) {
-    log("No clear route.");
+    clearMoveRoute();
+    // Trace the route with doors ignored to identify the first barrier toward this goal.
+    const blockedBulkhead = findPath(start, goal, isFloorCell)
+      .map((cell) => bulkheadAtCell(cell.x, cell.y))
+      .find((bulkhead) => bulkhead && bulkheadBlocksEntry(bulkhead));
+    if (blockedBulkhead) {
+      state.routeFeedback = { timer: ROUTE_BLOCKED_DURATION, bulkheadId: blockedBulkhead.id };
+    }
+    log(blockedBulkhead ? `No clear route. ${blockedBulkhead.label} is locked.` : "No clear route.");
     return false;
   }
   state.path = path.map((cell) => cellCenter(cell.x, cell.y));
-  state.pendingAction = pendingAction;
-  state.moveTarget = goal;
+  state.pendingAction = path.length ? pendingAction : "";
+  state.moveTarget = path.length ? goal : null;
+  state.routeFeedback = path.length ? { timer: ROUTE_LIGHT_DURATION } : null;
   return true;
+}
+
+function updateRouteAfterBulkheadLock() {
+  if (state.moveTarget && state.path.some((cell) => !isWalkableForPlayer(cell))) {
+    setPathToCell(state.moveTarget, state.pendingAction);
+  }
 }
 
 function toggleBulkhead(bulkhead) {
@@ -1847,11 +1876,6 @@ function handleWorldClick(event) {
     return;
   }
   if (isWalkableCell(cell.x, cell.y)) setPathToCell(cell, "");
-}
-
-function isWallOrOutside(x, y) {
-  if (x < 0 || x >= GRID_W || y < 0 || y >= GRID_H) return false;
-  return SHIP_MAP[y][x] === "#";
 }
 
 function bulkheadIsClosed(bulkhead) {
@@ -1899,6 +1923,7 @@ function openBulkhead(bulkhead, silent = false) {
   state.bulkheadClosing ??= {};
   delete state.bulkheadClosing[bulkhead.id];
   state.bulkheadClosed[bulkhead.id] = false;
+  if (state.routeFeedback?.bulkheadId === bulkhead.id) state.routeFeedback = null;
   if (!silent) {
     sfx("bulkheadOpen");
     log(`${bulkhead.label} opened.`);
@@ -1907,12 +1932,16 @@ function openBulkhead(bulkhead, silent = false) {
 
 function updateBulkheadClosing(dt) {
   if (!state.bulkheadClosing) return;
+  let entryLocked = false;
   for (const bulkhead of bulkheads) {
     const closing = bulkheadCloseState(bulkhead);
     if (!closing) continue;
+    const wasLocked = bulkheadBlocksEntry(bulkhead);
     closing.timer += dt;
+    if (!wasLocked && bulkheadBlocksEntry(bulkhead)) entryLocked = true;
     if (closing.timer >= BULKHEAD_CLOSE_LOCK_DELAY + BULKHEAD_CLOSE_DURATION) finishBulkheadClosing(bulkhead);
   }
+  if (entryLocked) updateRouteAfterBulkheadLock();
 }
 
 function bulkheadLinksActiveBreach(bulkhead) {
@@ -2552,6 +2581,7 @@ function resetGame() {
     path: [],
     moveTarget: null,
     pendingAction: "",
+    routeFeedback: null,
     hull: 100,
     shield: 48,
     oxygen: 100,
@@ -4091,6 +4121,7 @@ function lockConnectedBulkheadsInstant(roomName) {
     delete state.bulkheadClosing[bulkhead.id];
     state.bulkheadClosed[bulkhead.id] = true;
   }
+  if (changed) updateRouteAfterBulkheadLock();
   return changed;
 }
 
@@ -4679,9 +4710,7 @@ function reviveCrewAtMedDevice(index) {
     state.selectedCrew = index;
     state.player = cellCenter(medDevice.x, medDevice.y);
     state.playerVelocity = vec2();
-    state.path = [];
-    state.moveTarget = null;
-    state.pendingAction = "";
+    clearMoveRoute();
   }
   return true;
 }
@@ -6076,8 +6105,7 @@ function updateInput(dt) {
   );
 
   if (input.length()) {
-    state.path = [];
-    state.pendingAction = "";
+    if (state.moveTarget) clearMoveRoute();
     const move = input.normalize().scale(4.8 * dt);
     const next = state.player.add(move);
     if (isWalkableForPlayer(next)) state.player = next;
@@ -6087,20 +6115,23 @@ function updateInput(dt) {
     const delta = target.subtract(state.player);
     const distance = delta.length();
     const step = 4.2 * dt;
+    const move = distance <= step ? delta : delta.normalize().scale(step);
+    const next = distance <= step ? target : state.player.add(move);
+    if (!isWalkableForPlayer(next)) {
+      updateRouteAfterBulkheadLock();
+      state.playerVelocity = vec2();
+      return;
+    }
+    state.player = next;
+    state.playerVelocity = move;
     if (distance <= step) {
-      state.player = target;
       state.path.shift();
-      if (!state.path.length && state.pendingAction) {
+      if (!state.path.length) {
         const action = state.pendingAction;
-        state.pendingAction = "";
+        clearMoveRoute();
         if (action === "interact") interact();
       }
-    } else {
-      const move = delta.normalize().scale(step);
-      const next = state.player.add(move);
-      if (isWalkableForPlayer(next)) state.player = next;
     }
-    state.playerVelocity = delta.length() ? delta.normalize().scale(step) : vec2();
   } else {
     state.playerVelocity = vec2();
   }
@@ -8633,6 +8664,10 @@ function gameUpdate() {
   updateInput(dt);
   pressedKeys.clear();
   if (state.mode === "playing" && !state.paused) {
+    if (state.routeFeedback) {
+      state.routeFeedback.timer -= rawDt;
+      if (state.routeFeedback.timer <= 0) state.routeFeedback = null;
+    }
     updateDirector(dt);
     updateTask(dt);
     updateBreachMinigame(dt);
@@ -8675,73 +8710,117 @@ function drawStarfield() {
 
 function drawWallEdges(shake) {
   const outer = new Color(0.68, 0.73, 0.8, 0.95);
-  const inner = new Color(0.1, 0.14, 0.18, 0.92);
+  const inner = new Color(0.09, 0.12, 0.15);
+  const shadow = new Color(0.045, 0.07, 0.09, 0.58);
+  const sides = [[0, -1], [1, 0], [0, 1], [-1, 0]];
   for (let y = 0; y < GRID_H; y += 1) {
     for (let x = 0; x < GRID_W; x += 1) {
       if (SHIP_MAP[y][x] !== "#") continue;
-      const isOuter = [
-        { x: x - 1, y },
-        { x: x + 1, y },
-        { x, y: y - 1 },
-        { x, y: y + 1 },
-      ].some((cell) => cell.x < 0 || cell.x >= GRID_W || cell.y < 0 || cell.y >= GRID_H || SHIP_MAP[cell.y][cell.x] === " ");
+      const isOuter = sides.some(([dx, dy]) => (SHIP_MAP[y + dy]?.[x + dx] ?? " ") === " ");
       const color = isOuter ? outer : inner;
       const width = isOuter ? 0.075 : 0.052;
-      if (!isWallOrOutside(x, y - 1)) drawLine(renderPoint(x, y).add(shake), renderPoint(x + 1, y).add(shake), width, color);
-      if (!isWallOrOutside(x + 1, y)) drawLine(renderPoint(x + 1, y).add(shake), renderPoint(x + 1, y + 1).add(shake), width, color);
-      if (!isWallOrOutside(x, y + 1)) drawLine(renderPoint(x + 1, y + 1).add(shake), renderPoint(x, y + 1).add(shake), width, color);
-      if (!isWallOrOutside(x - 1, y)) drawLine(renderPoint(x, y + 1).add(shake), renderPoint(x, y).add(shake), width, color);
+      const p = renderCellCenter(x, y).add(shake);
+      for (const [dx, dy] of sides) {
+        const neighbor = SHIP_MAP[y + dy]?.[x + dx];
+        if (neighbor === "#") continue;
+        const normal = vec2(dx, -dy);
+        if (neighbor === ".") {
+          drawRect(p.add(normal.scale(0.55)), dx ? vec2(0.1, 1) : vec2(1, 0.1), shadow);
+        }
+        drawRect(p.add(normal.scale(0.5)), dx ? vec2(width, 1) : vec2(1, width), color);
+      }
     }
   }
 }
 
 function drawBulkheads(shake) {
   const activeDoor = activeBulkheadInteraction();
-  const railBase = new Color(0.13, 0.18, 0.22, 0.98);
+  const steelEdge = new Color(0.067, 0.085, 0.105);
+  const steel = new Color(0.25, 0.29, 0.33);
+  const steelLight = new Color(0.40, 0.45, 0.49);
+  const brass = new Color(0.62, 0.48, 0.27);
+  const brassLight = new Color(0.78, 0.65, 0.38);
+  const threshold = new Color(0.13, 0.17, 0.19, 0.82);
   const textOutline = new Color(0.02, 0.03, 0.04, 0.9);
   const hintSize = Math.max(0.2, 11 / cameraWorldScale);
   for (const bulkhead of bulkheads) {
-    const closed = bulkheadIsClosed(bulkhead);
     const closing = bulkheadCloseState(bulkhead);
-    const closeProgress = bulkheadCloseProgress(bulkhead);
     const entryLocked = bulkheadBlocksEntry(bulkhead);
     const linked = bulkheadLinksActiveBreach(bulkhead);
     const pressureWarning = bulkhead.rooms.some((roomName) => getRoomState(roomName).pressure < 92);
-    const stripe = closed || entryLocked
+    const statusLight = entryLocked
       ? new Color(1, 0.26, 0.23, 0.95)
       : linked || pressureWarning || closing
         ? new Color(1, 0.67, 0.32, 0.95)
         : new Color(0.54, 0.86, 0.8, 0.85);
+    const span = bulkhead.cells.length;
+    const [first] = bulkhead.cells;
+    const last = bulkhead.cells[span - 1];
+    const center = renderCellCenter((first.x + last.x) / 2, (first.y + last.y) / 2).add(shake);
     const along = bulkhead.vertical ? vec2(0, 1) : vec2(1, 0);
     const across = vec2(along.y, along.x);
-    const railSize = bulkhead.vertical ? vec2(0.13, 0.94) : vec2(0.94, 0.13);
-    const lightSize = bulkhead.vertical ? vec2(0.035, 0.23) : vec2(0.23, 0.035);
-    for (const cell of bulkhead.cells) {
-      const p = renderCellCenter(cell.x, cell.y).add(shake);
-      if (closed) {
-        drawRect(p, vec2(0.9, 0.9), railBase);
-        drawAtlasFrame("doors", FRAME.doors.closed, p, vec2(0.82, 0.82));
-      } else if (closing) {
-        const delayPulse = closing.timer < BULKHEAD_CLOSE_LOCK_DELAY ? 0.12 + 0.08 * Math.sin(time * 14) : 0;
-        const panelWidth = 0.05 + closeProgress * 0.37 + delayPulse * 0.25;
-        const panelSize = bulkhead.vertical ? vec2(panelWidth, 0.76) : vec2(0.76, panelWidth);
-        for (const side of [-1, 1]) {
-          const panelCenter = across.scale(side * (0.43 - panelWidth / 2));
-          drawRect(p.add(panelCenter), panelSize, railBase);
-          drawRect(p.add(panelCenter).add(across.scale(-side * panelWidth / 2)), lightSize, stripe);
+    const part = (side, offset, width, depth, color) => {
+      const size = bulkhead.vertical ? vec2(width, depth) : vec2(depth, width);
+      drawRect(center.add(across.scale(side)).add(along.scale(offset)), size, color);
+    };
+
+    part(0, -0.37, span - 0.28, 0.046, threshold);
+    if (entryLocked) {
+      const depth = 0.29 + bulkheadCloseProgress(bulkhead) * 0.37;
+      part(0, 0, span - 0.12, depth, steelEdge);
+      part(0, 0, span - 0.26, depth - 0.075, steel);
+      part(0, depth / 2 - 0.07, span - 0.30, 0.044, steelLight);
+      part(0, 0, span - 0.24, 0.07, steelEdge);
+      part(0, 0, 0.24, 0.19, steelEdge);
+      part(0, 0, 0.13, 0.09, brass);
+    }
+
+    for (const side of [-1, 1]) {
+      const jamb = side * (span / 2 - 0.09);
+      part(jamb, 0, 0.20, 0.89, steelEdge);
+      part(jamb, 0, 0.13, 0.82, steel);
+      part(jamb - side * 0.04, 0, 0.03, 0.64, steelLight);
+      for (const end of [-1, 1]) {
+        part(jamb, end * 0.36, 0.16, 0.11, brass);
+        part(jamb, end * 0.36 + 0.027, 0.12, 0.028, brassLight);
+      }
+      part(jamb, 0, 0.10, 0.23, steelEdge);
+      part(jamb, 0, 0.043, 0.16, statusLight);
+    }
+
+    if (state.routeFeedback?.bulkheadId === bulkhead.id) {
+      const timer = state.routeFeedback.timer;
+      const alpha = clamp(timer / 0.28, 0, 1) * (0.80 + 0.20 * Math.sin(timer * 16));
+      const marker = new Color(1, 0.74, 0.37, alpha);
+      for (const side of [-1, 1]) {
+        for (const end of [-1, 1]) {
+          part(side * (span / 2 + 0.05), end * 0.46, 0.054, 0.19, marker);
+          part(side * (span / 2 - 0.03), end * 0.54, 0.21, 0.054, marker);
         }
       }
-      for (const side of [-1, 1]) {
-        const rail = p.add(across.scale(side * 0.42));
-        drawRect(rail, railSize, railBase);
-        drawRect(rail, lightSize, stripe);
-      }
-      if (activeDoor?.cell === cell) {
-        const hintSide = state.player.y < cell.y + 0.3 ? -1 : 1;
-        const hintOffset = 0.64 + Math.max(0.36, 13 / cameraWorldScale);
-        drawText(`[E] ${bulkheadActionLabel(bulkhead)}`, p.add(vec2(0, hintSide * hintOffset)), hintSize, new Color(0.91, 0.99, 1), 0.035, textOutline);
-      }
     }
+
+    if (activeDoor?.bulkhead === bulkhead) {
+      const cell = activeDoor.cell;
+      const p = renderCellCenter(cell.x, cell.y).add(shake);
+      const hintSide = state.player.y < cell.y + 0.3 ? -1 : 1;
+      const hintOffset = 0.64 + Math.max(0.36, 13 / cameraWorldScale);
+      drawText(`[E] ${bulkheadActionLabel(bulkhead)}`, p.add(vec2(0, hintSide * hintOffset)), hintSize, new Color(0.91, 0.99, 1), 0.035, textOutline);
+    }
+  }
+}
+
+function drawRouteLights(shake) {
+  const feedback = state.routeFeedback;
+  if (!feedback || feedback.bulkheadId || !state.path.length) return;
+  const alpha = clamp(feedback.timer / 0.45, 0, 1);
+  const casing = new Color(0.12, 0.12, 0.11, alpha * 0.9);
+  const lamp = new Color(0.94, 0.78, 0.48, alpha * 0.95);
+  for (const [index, cell] of state.path.entries()) {
+    const p = renderPos(cell).add(shake).add(vec2(0, -0.28));
+    const destination = index === state.path.length - 1;
+    drawRect(p, vec2(destination ? 0.28 : 0.17, 0.13), casing);
+    drawRect(p, vec2(destination ? 0.21 : 0.10, 0.056), lamp);
   }
 }
 
@@ -9009,7 +9088,6 @@ function drawShip() {
     for (let x = 0; x < GRID_W; x += 1) {
       const cell = SHIP_MAP[y][x];
       if (cell === " ") continue;
-      const pos = cellCenter(x, y).add(shake);
       const drawPos = renderCellCenter(x, y).add(shake);
       if (cell === "#") {
         const frame = (x + y) % 3 !== 0 ? FRAME.tiles.wallPanel : FRAME.tiles.wallAlt;
@@ -9017,10 +9095,8 @@ function drawShip() {
         drawAtlasFrame("tiles", frame, drawPos, vec2(1, 1), new Color(1, 1, 1, 0.95));
       } else {
         const roomName = getRoomAtCell(x, y);
-        const base = hexColor(roomColors[roomName] ?? "#262c34");
-        drawRect(drawPos, vec2(1, 1), base);
-        drawAtlasFrame("tiles", FRAME.tiles.floorA, drawPos, vec2(1, 1), new Color(1, 1, 1, 0.72));
-        if ((x + y) % 2 === 0) drawRect(drawPos, vec2(0.86, 0.86), new Color(1, 1, 1, 0.035));
+        drawRect(drawPos, vec2(1, 1), floorSeam);
+        drawRect(drawPos, vec2(0.977, 0.977), roomFloorColors[roomName] ?? defaultFloor);
         if (roomName) {
           const roomState = getRoomState(roomName);
           const stress = clamp((92 - Math.min(roomState.pressure, roomState.oxygen)) / 92, 0, 1);
@@ -9037,6 +9113,7 @@ function drawShip() {
   for (const system of systems) {
     drawSystemMachine(system, shake);
   }
+  drawRouteLights(shake);
 
   for (const room of rooms) {
     const [labelX, labelY] = room.labelOffset ?? [0, 0];
