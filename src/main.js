@@ -5873,7 +5873,6 @@ function updateTask(dt) {
     const dodgeBonus = currentCrew().key === "pilot" ? 0.5 : 0.25;
     state.power.evasiveTimer = EVASIVE_BOOST_DURATION;
     state.power.evasiveDodgeBonus = dodgeBonus;
-    state.weaponCharge = Math.max(0, state.weaponCharge - 12);
     sfx("map");
     addFloatingText(`EVASIVE +${Math.round(dodgeBonus * 100)}% 2:00`, state.player, "#9ad6ff");
     log(`Evasive maneuver active: +${Math.round(dodgeBonus * 100)}% dodge for 120s.`);
@@ -6279,6 +6278,7 @@ function tooltipAttr(text) {
 function commandTooltip(command, element = null) {
   const staticTips = {
     start: "Singleplayer - start the run.",
+    "keep-flying": "Keep Flying - continue this run with Debug Fly Everywhere enabled.",
     "story-start": "Start Game - open the cinematic intro.",
     "story-begin": "Continue - close the cinematic.",
     "story-next": "Next - continue the briefing.",
@@ -6335,7 +6335,7 @@ function commandTooltip(command, element = null) {
     "close-bulkheads": "Lock Down - close all bulkheads.",
     "open-bulkheads": "Open All - open every bulkhead.",
     "auto-fire": "Auto-fire - weapons fire automatically after charge and delay are ready.",
-    evasive: "Evasive - charge an evasive maneuver, then raise dodge for 2 minutes and drain weapon charge.",
+    evasive: "Evasive - charge an evasive maneuver, then raise dodge for 2 minutes.",
     "power-close": "Close - close Pilot Power menu.",
     small: "Small enemy - debug spawn a standard raider.",
     heavy: "Heavy enemy - debug spawn a heavy raider with breach warning.",
@@ -6884,7 +6884,7 @@ function renderPowerPanel() {
         <button class="command" data-command="shop-open" ${!(state.galaxyShop?.available && state.galaxy?.current === state.galaxyShop.nodeId && !state.enemy) ? "disabled" : ""}>Shop</button>
         <button class="command${firstJumpGuideActive() ? " first-jump-command" : ""}" data-command="galaxy"${state.enemy ? " disabled" : ""}>Galaxy Map</button>
       </div>
-      <div class="subtle">${state.power.evasiveTimer > 0 ? `Evasive active ${state.power.evasiveTimer.toFixed(1)}s | +${Math.round(activeEvasiveDodgeBonus() * 100)}% dodge` : "Evasive drains weapon charge and raises current dodge by 25%, or 50% with the Pilot."}</div>
+      <div class="subtle">${state.power.evasiveTimer > 0 ? `Evasive active ${state.power.evasiveTimer.toFixed(1)}s | +${Math.round(activeEvasiveDodgeBonus() * 100)}% dodge` : "Evasive raises current dodge by 25%, or 50% with the Pilot."}</div>
     </section>`;
 }
 
@@ -7138,12 +7138,20 @@ function renderTutorialPanel() {
       </section>`;
 }
 
+function renderBoostableMeterName(label, boost, timer) {
+  const marks = boost > 0
+    ? `<span class="meter-boost" role="img" aria-label="+${boost} power ${boost === 1 ? "level" : "levels"}">${Array(boost).fill("+").join(" ")}</span><span class="meter-countdown">${Math.ceil(timer)}s</span>`
+    : "";
+  return `<span class="meter-name boostable-meter-name">${label}${marks}</span>`;
+}
+
 function updateHud() {
   applyUiScale();
   const workshopLayout = state.storageOpen && (state.processorOpen || state.craftingOpen)
     ? uiViewportWidth() < 760 ? "stacked" : "paired"
     : "";
   if (hud.dataset.workshopLayout !== workshopLayout) hud.dataset.workshopLayout = workshopLayout;
+  const dodgePercent = Math.round(combatDodgeChance() * 100);
   const signature = JSON.stringify({
     mode: state.mode,
     uiScreen: state.uiScreen,
@@ -7161,6 +7169,7 @@ function updateHud() {
       medbay: state.power.medbay,
       evasiveTimer: Math.ceil(state.power.evasiveTimer),
       evasiveDodgeBonus: activeEvasiveDodgeBonus(),
+      dodgePercent,
       reactorOutput: reactorOutput(),
       baseReactorOutput: baseReactorOutput(),
       reactorBoostBonus: activeReactorBoostBonus(),
@@ -7289,17 +7298,27 @@ function updateHud() {
   const meters = [
     [`${activeRole?.name ?? "Crew"} HP`, activeHpPercent, activeRole?.color ?? "#fff1b8", activeHpLabel],
     ["Hull", state.hull, "#ff6666"],
-    ["Shield", state.shield, "#62b7ff"],
+    ["Shield", state.shield, "#62b7ff", undefined, activeShieldBoostBonus(), state.shieldBoostTimer],
     ["Weapon", state.weaponCharge, "#f59f62"],
   ];
 
   const topbar = meters
-    .map(([label, value, color, valueLabel]) => `
+    .map(([label, value, color, valueLabel, boost, timer]) => `
       <div class="meter">
-        <div class="meter-label"><span>${label}</span><span>${valueLabel ?? `${Math.floor(value)}%`}</span></div>
+        <div class="meter-label">${boost === undefined ? `<span class="meter-name">${label}</span>` : renderBoostableMeterName(label, boost, timer)}<span>${valueLabel ?? `${Math.floor(value)}%`}</span></div>
         <div class="meter-track"><div class="meter-fill" style="width:${clamp(value, 0, 100)}%; --meter-color:${color}"></div></div>
       </div>`)
     .join("");
+  const systemMeters = `<div class="topbar-systems">
+    <div class="meter reactor-meter">
+      <div class="meter-label">${renderBoostableMeterName("Reactor", activeReactorBoostBonus(), state.reactorBoostTimer)}<span>${reactorOutput()}</span></div>
+    </div>
+    <div class="meter engines-meter">
+      <div class="meter-label">${renderBoostableMeterName("Engines", activeEngineBoostBonus(), state.engineBoostTimer)}</div>
+      <div class="meter-detail">Dodge ${dodgePercent}%</div>
+      <div class="meter-detail meter-countdown">${activeEvasiveDodgeBonus() > 0 ? `Evasive ${Math.ceil(state.power.evasiveTimer)}s` : "&nbsp;"}</div>
+    </div>
+  </div>`;
 
   const crew = crewRoles
     .map((role, index) => {
@@ -7463,7 +7482,7 @@ function updateHud() {
   const mapScrollLeft = mapScroll?.scrollLeft ?? 0;
   const mapScrollTop = mapScroll?.scrollTop ?? 0;
   hud.innerHTML = `
-    <div class="panel topbar">${topbar}</div>
+    <div class="panel topbar"><div class="topbar-meters">${topbar}</div>${systemMeters}</div>
     ${state.mode === "playing" ? `
       <aside class="panel status-panel">
         <div class="status-title">${GAME_TITLE}</div>
@@ -7503,6 +7522,7 @@ function updateHud() {
         <h1>${state.outcome === "win" ? "Vector Stable" : state.outcome === "loss" ? "Run Failed" : "Paused"}</h1>
         <p class="subtle">${state.outcome ? state.log[0] : "Game paused."}</p>
         <div class="command-row">
+          ${state.outcome === "win" ? `<button class="command" data-command="keep-flying">Keep Flying</button>` : ""}
           ${state.outcome ? `<button class="command" data-command="restart">Restart</button>` : `<button class="command" data-command="resume">Resume</button>`}
           ${!state.outcome ? `<button class="command" data-command="restart">Restart</button>` : ""}
           ${!state.outcome ? `<button class="command" data-command="show-intro">Show Intro</button>` : ""}
@@ -7517,6 +7537,8 @@ function updateHud() {
     ${creditsPanel}
     ${inventoryPanel}
   `;
+  const topbarElement = hud.querySelector(".topbar");
+  hud.style.setProperty("--topbar-bottom", `${topbarElement.offsetTop + topbarElement.offsetHeight}px`);
   if (mapScrollLeft || mapScrollTop) {
     const nextMapScroll = hud.querySelector(".galaxy-map-scroll");
     if (nextMapScroll) {
@@ -7543,6 +7565,15 @@ function handleHudCommand(command) {
   if (command.startsWith("bulkhead:")) {
     const bulkhead = bulkheads.find((entry) => entry.id === command.slice(9));
     if (bulkhead) toggleBulkhead(bulkhead);
+    return;
+  }
+  if (command === "keep-flying") {
+    if (!state.paused || state.outcome !== "win") return;
+    state.outcome = "";
+    state.galaxyDebugFlyEverywhere = true;
+    setUiScreen(UI_SCREEN.playing);
+    log("Sector cleared. Fly Everywhere enabled.");
+    setGalaxyOpen(true);
     return;
   }
   if (command === "galaxy-debug-fly") {
@@ -9103,13 +9134,6 @@ function drawWorldStatusPopup(anchor, title, detail, color, layout) {
   mainContext.restore();
 }
 
-function drawBoostPopup(systemKey, title, detail, timer, color, shake, layout) {
-  if (timer <= 0) return;
-  const system = systems.find((entry) => entry.key === systemKey);
-  if (!system) return;
-  drawWorldStatusPopup(renderCellCenter(system.x, system.y).add(shake), title, `${detail} ${Math.ceil(timer)}s`, color, layout);
-}
-
 function drawPowerTransferPopup(shake, layout) {
   const popup = state.powerTransferPopup;
   const detail = powerTransferPopupDetail();
@@ -9128,12 +9152,8 @@ function drawUpgradePopup(shake, layout) {
   drawWorldStatusPopup(renderCellCenter(popup.x, popup.y).add(shake), popup.title, detail, color, layout);
 }
 
-function drawBoostPopups(shake) {
+function drawWorldStatusPopups(shake) {
   const layout = { placed: [] };
-  drawBoostPopup("reactor", "REACTOR", `+${activeReactorBoostBonus()} energy`, state.reactorBoostTimer, new Color(0.47, 0.95, 0.88, 0.96), shake, layout);
-  drawBoostPopup("shields", "SHIELDS", `+${activeShieldBoostBonus()} shield`, state.shieldBoostTimer, new Color(0.49, 0.82, 1, 0.96), shake, layout);
-  drawBoostPopup("engines", "ENGINES", "+dodge", state.engineBoostTimer, new Color(0.6, 0.84, 1, 0.96), shake, layout);
-  drawBoostPopup("pilot", "EVASIVE", `+${Math.round(activeEvasiveDodgeBonus() * 100)}% dodge`, state.power.evasiveTimer, new Color(0.62, 0.84, 1, 0.96), shake, layout);
   drawPowerTransferPopup(shake, layout);
   drawUpgradePopup(shake, layout);
 }
@@ -9223,7 +9243,7 @@ function drawShip() {
     drawText(roomLabel, center, labelSize, new Color(0.78, 0.88, 0.96, 0.78), 0.02, new Color(0.02, 0.03, 0.04, 0.74));
   }
 
-  drawBoostPopups(shake);
+  drawWorldStatusPopups(shake);
   drawWeakSeals(shake);
 
   if (state.breach) {

@@ -70,10 +70,27 @@ body {
   left: 12px;
   right: 12px;
   top: 10px;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(96px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 7px;
   padding: 7px;
+}
+
+.topbar-meters,
+.topbar-systems {
+  display: grid;
+  min-width: 0;
+  gap: inherit;
+}
+
+.topbar-meters {
+  flex: 1 1 436px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.topbar-systems {
+  flex: 0 1 244px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .meter {
@@ -87,6 +104,38 @@ body {
   font-size: 11px;
   line-height: 1.2;
   color: #c9d9e8;
+}
+
+.boostable-meter-name {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 4px;
+  white-space: nowrap;
+}
+
+.meter-boost,
+.meter-countdown {
+  color: #83f0d7;
+}
+
+.meter-boost {
+  font-weight: 700;
+}
+
+.meter-countdown {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.meter-detail {
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.reactor-meter,
+.engines-meter {
+  border-left: 1px solid rgba(201, 217, 232, 0.24);
+  padding-left: 7px;
 }
 
 .meter-track {
@@ -103,7 +152,7 @@ body {
 
 .status-panel {
   right: 14px;
-  top: 66px;
+  top: max(66px, calc(var(--topbar-bottom, 0px) + 8px));
   width: 258px;
   padding: 9px;
   display: grid;
@@ -1085,9 +1134,12 @@ body {
 }
 
 .power-panel {
+  --power-panel-top: max(72px, calc(var(--topbar-bottom, 0px) + 8px));
   left: 14px;
-  top: 72px;
+  top: var(--power-panel-top);
   width: 278px;
+  max-height: calc(var(--ui-vh) - var(--power-panel-top) - 12px);
+  overflow: auto;
   padding: 12px;
   pointer-events: auto;
   display: grid;
@@ -2227,17 +2279,41 @@ body {
   .topbar {
     right: auto;
     width: min(360px, calc(var(--ui-vw) - 24px));
-    grid-template-columns: repeat(2, minmax(120px, 1fr));
     gap: 5px;
     padding: 6px;
   }
 
+  .topbar-meters,
+  .topbar-systems {
+    flex-basis: 100%;
+  }
+
+  .topbar-meters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .meter-label {
+    flex-wrap: wrap;
+    gap: 0 4px;
+  }
+
+  .meter-label,
+  .meter-detail {
     font-size: 10px;
   }
 
-  .meter-label span:first-child {
+  .meter-label > .meter-name:not(.boostable-meter-name) {
     display: none;
+  }
+
+  .topbar-systems {
+    border-top: 1px solid rgba(201, 217, 232, 0.24);
+    padding-top: 4px;
+  }
+
+  .reactor-meter {
+    border-left: 0;
+    padding-left: 0;
   }
 
   .meter-track {
@@ -2332,9 +2408,9 @@ body {
   }
 
   .power-panel {
+    --power-panel-top: max(64px, calc(var(--topbar-bottom, 0px) + 8px));
     left: 12px;
     right: auto;
-    top: 64px;
     width: min(360px, calc(var(--ui-vw) - 24px));
   }
 
