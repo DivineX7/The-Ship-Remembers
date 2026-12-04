@@ -114,7 +114,7 @@ Der Spielstart nutzt ein kurzes 3-Slide-Cinematic-Intro:
 
 Nach der Charakterauswahl beginnt ein spielbarer Kurs an Bord. Jede Aufgabe verlangt eine echte Aktion: Feuer loeschen, Inventar oeffnen, Medbay mit Strom versorgen, Life Support reparieren, Crew heilen, Reactor/Shields/Engines boosten, Metal und Patch Kit herstellen und entladen, forschen und ein Leck abdichten. Die Forschung verwendet die Uebungsdaten direkt aus dem Lager. Ein Pfeil markiert die naechste Station. Uebungsfeuer und Uebungsleck verursachen keinen laufenden Schaden. Der bestaetigte erste Sprung beendet die Uebung und startet die gewaehlte Begegnung; mit `Skip practice` ist auch ein direkter Start auf der Bruecke moeglich. In beiden Faellen beginnt der Run mit regulaeren Ressourcen und ohne Uebungsschaeden oder -Upgrades.
 
-Das ausfuehrliche Tutorial ist unter `Show Tutorial` im Pause-Menue verfuegbar. Es pausiert den Run und zeigt das echte Schiff mit seinen Maschinen, Panels und Popups. Fire/Breach werden dort nur mit visuellen Ghost-Markern gezeigt. Die Werkstatt-Popups zeigen die Hinweise fuer Crafting und Research direkt an der jeweiligen Maschine.
+Im Pause-Menue startet `Replay Tutorial` nach einer Bestaetigung einen frischen Run ab der ersten Uebung. Das urspruengliche Texttutorial bleibt unter `Debug > Legacy Text Tutorial` erhalten und kann ohne Neustart gelesen werden.
 
 ## Perspektive und Grafikstil
 

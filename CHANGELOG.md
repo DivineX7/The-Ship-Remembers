@@ -1,8 +1,8 @@
 # Changelog
 
-## 2026-12-04: Hands-on ship training
+## 2026-12-04: Hands-on Training & Dead Signal
 
-- Added optional, 14-step training aboard the ship. Follow the marked stations to practice firefighting, power routing, medical treatment, system boosts, crafting, research, breach repair, and your first jump.
-- Research in training uses data directly from Workshop Storage. There is no separate storage transfer or manual firing lesson; weapons still use autofire in combat.
-- You can skip training to start a standard run. Practice damage, supplies, and upgrades do not carry over. The original text guide remains available under **Esc > Show Tutorial**.
-- **Dead Signal** is now a distinct Galaxy Map encounter. Listen safely from a distance, follow the signal and risk an ambush, or use a maintenance code recovered at **Old Wreck** to claim a service cache.
+- Added optional 14-step hands-on training aboard the ship. The original text guide remains available under **Esc > Debug > Legacy Text Tutorial**.
+- Training research uses data directly from Workshop Storage. No manual inventory transfer or practice shot is required.
+- Added **Dead Signal** as a distinct encounter, with a special option unlocked by recovering maintenance codes at **Old Wreck**.
+- Use **Esc > Replay Tutorial** to start training again. The game asks for confirmation before resetting your current run.

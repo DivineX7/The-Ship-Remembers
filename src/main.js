@@ -453,6 +453,7 @@ const UI_SCREEN = {
   title: "title",
   playing: "playing",
   paused: "paused",
+  tutorialRestart: "tutorial-restart",
   options: "options",
   debug: "debug",
   credits: "credits",
@@ -2797,7 +2798,7 @@ function setUiScreen(screen, { refreshMusic = true } = {}) {
     if (refreshMusic) updateMusicAsset();
     return;
   }
-  if (screen === UI_SCREEN.paused) {
+  if (screen === UI_SCREEN.paused || screen === UI_SCREEN.tutorialRestart) {
     state.mode = "playing";
     state.paused = true;
     state.optionsOpen = false;
@@ -2848,7 +2849,7 @@ function togglePauseScreen() {
     setUiScreen(state.mode === "menu" ? UI_SCREEN.title : UI_SCREEN.paused);
   } else if (state.uiScreen === UI_SCREEN.debug) {
     setUiScreen(UI_SCREEN.paused);
-  } else if (state.uiScreen === UI_SCREEN.credits) {
+  } else if (state.uiScreen === UI_SCREEN.credits || state.uiScreen === UI_SCREEN.tutorialRestart) {
     setUiScreen(UI_SCREEN.paused);
   } else if (state.outcome) {
     return;
@@ -6158,6 +6159,7 @@ function updateHazards(dt) {
 }
 
 function updateInput(dt) {
+  if (state.uiScreen === UI_SCREEN.tutorialRestart) return;
   if (state.tutorialOpen) {
     if (wasPressed("Escape", "Esc")) {
       skipTutorial();
@@ -6383,7 +6385,8 @@ function commandTooltip(command, element = null) {
     "story-prev": "Back - return to the previous briefing slide.",
     "story-skip": "Skip - close the cinematic.",
     "show-intro": "Show Intro - replay the cinematic, then return to pause.",
-    "show-tutorial": "Show Tutorial - replay the ship tutorial, then return to pause.",
+    "show-tutorial": "Replay Tutorial - restart the run with hands-on training after confirmation.",
+    "show-legacy-tutorial": "Show the original text-only tutorial without restarting.",
     "skip-ship-drill": "Leave practice and start with the normal ship and supplies.",
     "tutorial-next": "Next - continue the tutorial.",
     "tutorial-prev": "Back - return to the previous tutorial step.",
@@ -7476,6 +7479,7 @@ function updateHud() {
         <div class="command-row">
           ${debugEnemyButtons}
           ${canTestBreachFromPause ? `<button class="command" data-command="test-breach">Test hull breach</button>` : ""}
+          <button class="command" data-command="show-legacy-tutorial">Legacy Text Tutorial</button>
           <button class="command" data-command="debug-close">Back</button>
         </div>
       </section>` : "";
@@ -7620,7 +7624,16 @@ function updateHud() {
     ${storyStartPanel}
     ${storyIntroPanel}
     ${tutorialPanel}
-    ${state.paused && !state.optionsOpen && !state.debugOpen && !state.creditsOpen && !state.storyIntroOpen && !state.tutorialOpen ? `
+    ${state.uiScreen === UI_SCREEN.tutorialRestart ? `
+      <dialog class="panel pause-menu tutorial-restart-menu" role="alertdialog" aria-labelledby="tutorial-restart-title" aria-describedby="tutorial-restart-warning">
+        <h1 id="tutorial-restart-title">Restart for Training?</h1>
+        <p id="tutorial-restart-warning">Your current run and all its progress will be lost. Start over from the first tutorial step?</p>
+        <div class="command-row">
+          <button class="command" data-command="tutorial-restart-cancel" autofocus>Cancel</button>
+          <button class="command danger" data-command="tutorial-restart-confirm">Restart and Play</button>
+        </div>
+      </dialog>` : ""}
+    ${state.paused && state.uiScreen !== UI_SCREEN.tutorialRestart && !state.optionsOpen && !state.debugOpen && !state.creditsOpen && !state.storyIntroOpen && !state.tutorialOpen ? `
       <section class="panel pause-menu">
         <h1>${state.outcome === "win" ? "Vector Stable" : state.outcome === "loss" ? "Run Failed" : "Paused"}</h1>
         <p class="subtle">${state.outcome ? state.log[0] : "Game paused."}</p>
@@ -7629,7 +7642,7 @@ function updateHud() {
           ${state.outcome ? `<button class="command" data-command="restart">Restart</button>` : `<button class="command" data-command="resume">Resume</button>`}
           ${!state.outcome ? `<button class="command" data-command="restart">Restart</button>` : ""}
           ${!state.outcome ? `<button class="command" data-command="show-intro">Show Intro</button>` : ""}
-          ${!state.outcome ? `<button class="command" data-command="show-tutorial">Show Tutorial</button>` : ""}
+          ${!state.outcome ? `<button class="command" data-command="show-tutorial">Replay Tutorial</button>` : ""}
           ${currentShipDrill() && !state.outcome ? '<button class="command" data-command="skip-ship-drill">Skip practice</button>' : ""}
           <button class="command" data-command="options">Options</button>
           <button class="command" data-command="credits">Credits</button>
@@ -7657,10 +7670,45 @@ function updateHud() {
   }
   clampOpenPopupsToViewport();
   applyHudTooltips();
+  const restartDialog = hud.querySelector(".tutorial-restart-menu");
+  if (restartDialog) {
+    restartDialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      handleHudCommand("tutorial-restart-cancel");
+    });
+    restartDialog.showModal();
+  }
 
 }
 
 function handleHudCommand(command) {
+  if (state.uiScreen === UI_SCREEN.tutorialRestart) {
+    if (command === "tutorial-restart-cancel") {
+      setUiScreen(UI_SCREEN.paused);
+      updateHud();
+      hud.querySelector('[data-command="show-tutorial"]')?.focus();
+    } else if (command === "tutorial-restart-confirm") {
+      resetGame({ selectedCrew: state.selectedCrew });
+      beginRun();
+      invalidateHud();
+      updateHud();
+    }
+    return;
+  }
+  if (command === "show-tutorial") {
+    if (state.uiScreen === UI_SCREEN.paused && !state.outcome && !state.storyIntroOpen && !state.tutorialOpen) {
+      setUiScreen(UI_SCREEN.tutorialRestart);
+      updateHud();
+    }
+    return;
+  }
+  if (command === "show-legacy-tutorial") {
+    if (state.uiScreen === UI_SCREEN.debug && !state.outcome) {
+      setUiScreen(UI_SCREEN.paused);
+      openTutorial();
+    }
+    return;
+  }
   if (command === "skip-ship-drill") {
     if (currentShipDrill() && !state.tutorialOpen && !state.outcome) leaveShipDrill();
     return;
@@ -7839,7 +7887,6 @@ function handleHudCommand(command) {
   if (command === "story-prev") previousStoryIntroSlide();
   if (command === "story-skip") skipStoryIntro();
   if (command === "show-intro") openStoryIntro(false);
-  if (command === "show-tutorial") openTutorial({ resumeOnClose: false });
   if (command === "tutorial-next") nextTutorialSlide();
   if (command === "tutorial-prev") previousTutorialSlide();
   if (command === "tutorial-skip") skipTutorial();
@@ -8225,7 +8272,9 @@ function handleZoomKeydown(event) {
 
 function handleHudEscapeKeydown(event) {
   if (event.key !== "Escape" && event.key !== "Esc") return;
-  if (state.tutorialOpen) {
+  if (state.uiScreen === UI_SCREEN.tutorialRestart) {
+    handleHudCommand("tutorial-restart-cancel");
+  } else if (state.tutorialOpen) {
     skipTutorial();
   } else if (state.storyIntroOpen) {
     skipStoryIntro();

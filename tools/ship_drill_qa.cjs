@@ -34,7 +34,8 @@ async function run() {
     };
     await start();
     await page.keyboard.press("Escape");
-    await click("show-tutorial");
+    await click("debug");
+    await click("show-legacy-tutorial");
     for (let i = 0; i < 12; i++) {
       const manual = await state();
       assert.equal(manual.shipDrill, "fire");
@@ -115,7 +116,39 @@ async function run() {
     assert.equal(launched.systemHp.life_support, 100);
     assert.equal(launched.inventorySlots.character.find(slot => slot.item === "scrap").amount, engineer ? 6 : 5);
     assert.equal(launched.breach, null);
-    await start();
+    await click("galaxy-event-choice:wreck-codes");
+    await page.keyboard.press("Escape");
+    await click("show-tutorial");
+    const dialog = page.getByRole("alertdialog", { name: "Restart for Training?" });
+    await dialog.getByText("Your current run and all its progress will be lost.", { exact: false }).waitFor();
+    assert.ok(await button("tutorial-restart-cancel").evaluate(el => el === document.activeElement));
+    const paused = await state();
+    assert.ok(paused.inventory.researchData > 0);
+    await click("tutorial-restart-cancel");
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual((await state()).galaxy, paused.galaxy);
+    assert.deepEqual((await state()).inventorySlots, paused.inventorySlots);
+    assert.ok((await state()).paused);
+
+    await page.setViewportSize({ width: 390, height: 640 });
+    await click("show-tutorial");
+    const bounds = await dialog.boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 390 && bounds.y + bounds.height <= 640);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal((await state()).galaxy.current, "d1_wreck");
+    assert.ok((await state()).paused);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await click("show-tutorial");
+    await click("tutorial-restart-confirm");
+    await step("fire");
+    const replay = await state();
+    assert.equal(replay.galaxy.current, "start");
+    assert.equal(replay.enemy, null);
+    assert.equal(replay.galaxyEvent, null);
+    assert.equal(replay.inventorySlots.character.find(slot => slot.item === "scrap").amount, engineer ? 6 : 5);
+    assert.ok(!replay.paused);
     await click("skip-ship-drill");
     await step(null);
     const skipped = await state();
@@ -131,7 +164,7 @@ async function run() {
     });
     assert.ok(combat.after < combat.before, "auto fire still damages enemies");
     assert.deepEqual(errors, []);
-    console.log("PASS: text manual, full course, confirmed departure, skip and runtime errors");
+    console.log("PASS: legacy manual, full course, confirmed departure, cancel/replay, skip and runtime errors");
   } finally {
     await browser.close();
   }
