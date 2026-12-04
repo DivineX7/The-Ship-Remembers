@@ -581,6 +581,23 @@ const TUTORIAL_SLIDES = [
     ],
   },
 ];
+// These lessons observe the same controls and completed jobs used during a run.
+const SHIP_DRILLS = [
+  { id: "fire", title: "Fire drill", hint: "Move with WASD or arrows. Stand beside the Bridge fire, press E and stay until it is out.", done: () => !firstRunDrillFire() },
+  { id: "pack", title: "Character pack", hint: "Press Tab to open your pack. This is what your crew member carries.", done: () => state.inventoryOpen },
+  { id: "power", title: "Route power", target: "pilot", panel: "power", hint: "Use the Pilot Console (E). Click + beside Medbay to power its Med Device.", done: () => state.power.medbay > 0 },
+  { id: "oxygen", title: "Restore life support", target: "life_support", hint: "Life Support is offline. Follow the arrow to Medbay and press E at the machine to repair it.", done: () => systemHealth("life_support") > 0 },
+  { id: "heal", title: "Treat the crew", target: "medbay", hint: "Use the powered Med Device (E) to treat a practice injury." },
+  { id: "reactor", title: "Boost the reactor", target: "reactor", hint: "Use the Reactor in Engineering (E). Finish the boost to gain temporary power.", done: () => state.reactorBoostTimer > 0 },
+  { id: "shields", title: "Raise shields", target: "shields", hint: "Press E at Shields and finish the boost to improve shield recharge.", done: () => state.shieldBoostTimer > 0 },
+  { id: "engines", title: "Improve dodge", target: "engines", hint: "Use Engines (E) and finish the boost to increase your chance to dodge.", done: () => state.engineBoostTimer > 0 },
+  { id: "metal", title: "Process scrap", target: "scrap_processor", panel: "processor", hint: "Open the Workshop Processor (E). Under Craft Metal, queue +1 and let it finish.", done: () => state.scrapProcessor.processed > 0 },
+  { id: "kit", title: "Craft a patch kit", target: "scrap_processor", panel: "processor", hint: "At the same Processor, queue +1 under Craft Patch Kit. It uses the Metal you made.", done: () => state.patchKitCrafter.processed > 0 },
+  { id: "unload", title: "Collect the kit", target: "scrap_processor", panel: "processor", hint: "Unload the finished kit from the Machine Bay, or double-click its slot to take it.", done: () => countItemInSlots(scrapProcessorInventorySlots(), "patch_kit") === 0 },
+  { id: "research", title: "Install an upgrade", target: "crafting_table", panel: "crafting", hint: "Use Research (E) and choose an upgrade. It uses the Research Data in Workshop Storage automatically.", done: () => installedUpgrades().length > 0 },
+  { id: "breach", title: "Seal the hull", hint: "Find the practice breach in Weapons. Press E when the marker is green. Finish with a seal or a carried kit.", done: () => !state.breach },
+  { id: "jump", title: "Ready for your first jump", target: "pilot", panel: "power", hint: "Use the Pilot Console (E), open Galaxy Map, select a connected destination and confirm to start the real run." },
+];
 const INVENTORY_MAX_STACK = 99;
 const INVENTORY_CLICK_DELAY = 180;
 const INVENTORY_DRAG_THRESHOLD = 6;
@@ -1121,7 +1138,7 @@ function createGalaxyMap() {
     { id: "d2_heavy", depth: 2, type: "heavy", enemyType: "breach_cutter", label: "Breach Cutter", detail: "Hard contact with hull-breach pressure before the sector lock.", risk: "high", reward: "scrap+", hiddenDanger: "Breach ambush", status: "locked", x: 45, y: 90 },
     { id: "d3_salvage_lane", depth: 3, type: "wreck", label: "Salvage Lane", detail: "Old wreckage drifts along a service lane that no public map still admits.", risk: "medium", reward: "scrap/data", hiddenDanger: "Dormant hulk", status: "locked", x: 62, y: 24 },
     { id: "d3_war_zone", depth: 3, type: "heavy", enemyType: warZoneEnemyType, label: "War Zone", detail: "Accord and Alternative signals crossfire over a collapsing lane.", risk: "high", reward: "scrap+", hiddenDanger: "Crossfire", status: "locked", x: 62, y: 50 },
-    { id: "d3_dead_signal", depth: 3, type: "distress", label: "Dead Signal", detail: "A familiar voice repeats from a route that should not exist anymore.", risk: "medium", reward: "parts/data", hiddenDanger: "Ambush", status: "locked", x: 62, y: 76 },
+    { id: "d3_dead_signal", depth: 3, type: "dead_signal", label: "Dead Signal", detail: "A familiar voice repeats from a route that should not exist anymore.", risk: "medium", reward: "parts/data", hiddenDanger: "Ambush", status: "locked", x: 62, y: 76 },
     { id: "d4_blockade_runner", depth: 4, type: "heavy", enemyType: "breach_cutter", label: "Blockade Runner", detail: "A cutter guards the last route into the blockade perimeter.", risk: "high", reward: "scrap++", hiddenDanger: "Breach ambush", status: "locked", x: 77, y: 36 },
     { id: "d4_unstable_lane", depth: 4, type: "anomaly", label: "Unstable Lane", detail: "A collapsing route bends toward the sector exit.", risk: "high", reward: "data", hiddenDanger: "System surge", status: "locked", x: 77, y: 64 },
     { id: "boss", depth: 5, type: "boss", enemyType: "blockade_frigate_boss", label: "Pirate Blockade", detail: "Sector exit. A blockade frigate holds the route.", risk: "boss", reward: "clear", hiddenDanger: "Heavy ambush", status: "locked", x: 90, y: 50 },
@@ -1164,9 +1181,10 @@ function createGalaxyMap() {
   return { depth: 0, current: "start", nodes, edges, lastChoice: "", sector: "Outer Accord Lane", maxDepth: 5 };
 }
 
-const GALAXY_EVENT_NODE_TYPES = new Set(["wreck", "distress", "accord_inspection", "alternative_contact", "pirate_toll", "anomaly"]);
+const GALAXY_EVENT_NODE_TYPES = new Set(["wreck", "distress", "dead_signal", "accord_inspection", "alternative_contact", "pirate_toll", "anomaly"]);
 const GALAXY_EVENT_SFX = {
   distress: "distress",
+  dead_signal: "distress",
   accord_inspection: "faction",
   alternative_contact: "faction",
   pirate_toll: "shop",
@@ -1189,6 +1207,15 @@ const GALAXY_EVENT_DEFS = {
       { id: "distress-answer", label: "Answer Call", text: "Dock and render aid.", hint: "+1 Med-Gel, +1 Parts. 35% breach risk." },
       { id: "distress-scan", label: "Scan First", text: "Hold distance and verify the signal.", hint: "+1 Parts, +1 Research Data. Ambush risk: pirate bait or Alternative gunboat." },
       { id: "distress-strip", label: "Strip Beacon", text: "Take the beacon apart and leave.", hint: "+2 Scrap. 35% bridge fire risk." },
+    ],
+  },
+  dead_signal: {
+    title: "Dead Signal",
+    body: "A voice calls the ship by an old patrol name. It repeats the same set of coordinates, then asks for the maintenance reply. The ship remembers the voice, but not who is transmitting it.",
+    choices: [
+      { id: "dead-signal-listen", label: "Listen from Range", text: "Record the transmission without approaching.", hint: "+1 Research Data. No ambush risk." },
+      { id: "dead-signal-follow", label: "Follow the Voice", text: "Approach the coordinates and try to recover the relay.", hint: "+2 Parts, +1 Research Data on success. 25% chance of pirate combat instead." },
+      { id: "dead-signal-reply", label: "Reply with the Old Code", text: "Transmit the maintenance code recovered at Old Wreck.", hint: "+1 Patch Kit, +1 Research Data. No ambush risk.", requiresMaintenanceCode: true },
     ],
   },
   accord_inspection: {
@@ -1296,6 +1323,7 @@ function selectGalaxyNode(id) {
     log("Route is not connected.");
     return false;
   }
+  if (currentShipDrill()) leaveShipDrill();
   resetUpgradeCharges();
   if (state.galaxyShop?.available && state.galaxyShop.nodeId !== node.id) {
     state.galaxyShop = null;
@@ -1348,7 +1376,7 @@ function openGalaxyEvent(node) {
     nodeId: node.id,
     title: def.title || node.label,
     body: def.body,
-    choices: def.choices.map((choice) => ({
+    choices: def.choices.filter((choice) => !choice.requiresMaintenanceCode || state.recoveredMaintenanceCode).map((choice) => ({
       id: choice.id,
       label: choice.label,
       text: choice.text,
@@ -1615,6 +1643,10 @@ function executeGalaxyEventChoice(event, choiceId) {
     case "wreck-codes":
       grantGalaxyItems({ parts: 1, researchData: 1 });
       log("Old Accord maintenance codes recovered.");
+      if (event.nodeId === "d1_wreck") {
+        state.recoveredMaintenanceCode = true;
+        log("Onboard assistant: maintenance reply code archived.");
+      }
       if (upgradeUnlocked("familiarRoute")) {
         grantGalaxyItems({ parts: 1 });
         log("Familiar Route matched the dead patrol codes.");
@@ -1648,6 +1680,23 @@ function executeGalaxyEventChoice(event, choiceId) {
       grantGalaxyItems({ scrap: 2 });
       log("Beacon stripped. No reply was sent.");
       maybeSpawnGalaxyFire(0.35, "Bridge", "Beacon feedback started a bridge fire.");
+      break;
+    case "dead-signal-listen":
+      grantGalaxyItems({ researchData: 1 });
+      log("Recovered a fragment of the old patrol signal.");
+      break;
+    case "dead-signal-follow":
+      if (Math.random() < 0.25) {
+        log("A pirate scout was rebroadcasting the old patrol call.");
+        startCombat("pirate_scout");
+      } else {
+        grantGalaxyItems({ parts: 2, researchData: 1 });
+        log("Recovered the relay before it fell silent.");
+      }
+      break;
+    case "dead-signal-reply":
+      grantGalaxyItems({ patchKits: 1, researchData: 1 });
+      log("The old code verified a recorded maintenance call. Service cache recovered.");
       break;
     case "accord-warrant": {
       const roll = Math.random();
@@ -2579,7 +2628,7 @@ function isDown(...keys) {
   return keys.some((key) => keyIsDown(key) || heldKeys.has(key));
 }
 
-function resetGame() {
+function resetGame({ selectedCrew = 0, galaxy = createGalaxyMap() } = {}) {
   stopBreachSound();
   const storageCrates = createStorageCrates();
   state = {
@@ -2590,7 +2639,7 @@ function resetGame() {
     runTime: 0,
     eventCount: 0,
     objective: "Hold the ship together until the jump vector stabilizes.",
-    selectedCrew: 0,
+    selectedCrew,
     crewStatus: createCrewStatus(),
     player: cellCenter(11, 2),
     playerVelocity: vec2(),
@@ -2659,13 +2708,15 @@ function resetGame() {
     tutorialSlide: 0,
     tutorialResumeOnClose: false,
     tutorialPreview: null,
+    shipDrillIndex: -1,
     galaxyOpen: false,
     galaxyDestinationId: "",
     galaxyDebugFlyEverywhere: false,
     galaxyRouteBlockedFlash: 0,
     galaxyShop: { open: false, nodeId: "", stock: {}, tab: "buy" },
     galaxyEvent: null,
-    galaxy: createGalaxyMap(),
+    recoveredMaintenanceCode: false,
+    galaxy,
     popupStack: [],
     powerOpen: false,
     power: {
@@ -3001,46 +3052,46 @@ function applyScenarioFromUrl() {
   const scenario = new URLSearchParams(window.location.search).get("scenario");
   if (!scenario) return;
   if (scenario === "normal") {
-    beginRun({ skipTutorial: true });
+    beginRun({ skipDrill: true });
   } else if (scenario === "combat") {
-    beginRun({ skipTutorial: true });
+    beginRun({ skipDrill: true });
     startCombat("corsair_raider");
   } else if (scenario === "combat_hit") {
-    beginRun({ skipTutorial: true });
+    beginRun({ skipDrill: true });
     startCombat("breach_cutter");
     state.weaponCharge = 100;
     fireWeapon(true);
     state.shieldHitFlash = 1.4;
     state.weaponFlash = 1.6;
   } else if (scenario === "heavy") {
-    beginRun({ skipTutorial: true });
+    beginRun({ skipDrill: true });
     startCombat("breach_cutter");
   } else if (scenario === "breach") {
-    beginRun({ skipTutorial: true });
+    beginRun({ skipDrill: true });
     spawnBreach();
   } else if (scenario === "weak_seal") {
-    beginRun({ skipTutorial: true });
+    beginRun({ skipDrill: true });
     state.weakSeals = [{ x: 19, y: 10, room: "Engineering", severity: "hole", reopened: false }];
   } else if (scenario === "fire") {
-    beginRun({ skipTutorial: true });
+    beginRun({ skipDrill: true });
     spawnFire("Engineering");
     spawnFire("Weapons");
   } else if (scenario === "inventory") {
-    beginRun({ skipTutorial: true });
+    beginRun({ skipDrill: true });
     state.inventoryOpen = true;
   } else if (scenario === "panels") {
-    beginRun({ skipTutorial: true });
+    beginRun({ skipDrill: true });
     spawnBreach();
     state.inventoryOpen = true;
     addInventoryItem("metal", 3, "character");
     addInventoryItem("parts", 2, "storage");
   } else if (scenario === "galaxy") {
-    beginRun({ skipTutorial: true });
+    beginRun({ skipDrill: true });
     state.galaxyOpen = true;
   }
 }
 
-function beginRun({ skipTutorial = false } = {}) {
+function beginRun({ skipDrill = false } = {}) {
   if (currentMusicKey === "intro") stopMusicAsset(false);
   state.storyIntroGateOpen = false;
   state.storyIntroOpen = false;
@@ -3052,13 +3103,15 @@ function beginRun({ skipTutorial = false } = {}) {
   state.tutorialPreview = null;
   state.galaxyEvent = null;
   markPopupClosed("galaxy_event");
-  setUiScreen(UI_SCREEN.playing, { refreshMusic: skipTutorial });
+  setUiScreen(UI_SCREEN.playing);
   state.outcome = "";
   sfx("start");
   log(`${crewRoles[state.selectedCrew].name} takes point.`);
+  if (!skipDrill) {
+    state.shipDrillIndex = 0;
+    spawnFire("Bridge", { x: 13, y: 2 }, { drill: true });
+  }
   updatePrompt();
-  if (!skipTutorial) openTutorial({ resumeOnClose: true });
-  else updateMusicAsset();
 }
 
 function endRun(outcome, message) {
@@ -4241,7 +4294,7 @@ function shieldAtFireThreshold() {
   return state.shield <= LOW_SHIELD_FIRE_THRESHOLD;
 }
 
-function spawnFire(roomName = "", preferredCell = null) {
+function spawnFire(roomName = "", preferredCell = null, { drill = false } = {}) {
   const normalizedRoom = normalizeRoomName(roomName);
   const preferredRoom = preferredCell ? getRoomAtCell(preferredCell.x, preferredCell.y) : "";
   const usePreferred = preferredCell
@@ -4252,15 +4305,55 @@ function spawnFire(roomName = "", preferredCell = null) {
     : chooseWalkableCell((candidate) => !normalizedRoom || candidate.room === normalizedRoom);
   if (!cell) return null;
   if (state.fires.some((fire) => fire.x === cell.x && fire.y === cell.y)) return null;
-  const fire = { x: cell.x, y: cell.y, room: cell.room, timer: 0, intensity: 1, beingExtinguished: false };
+  const fire = { x: cell.x, y: cell.y, room: cell.room, timer: 0, intensity: 1, beingExtinguished: false, drill };
   state.fires.push(fire);
   sfx("fire");
   addImpactRing(cellCenter(cell.x, cell.y), "#ff9b55", 0.85, 0.55);
   addParticles(cellCenter(cell.x, cell.y), "#ff9b55", 14, 1.1, 0.82, 0.07);
   addFloatingText("FIRE", cellCenter(cell.x, cell.y), "#ff9b55");
-  log(`Fire in ${cell.room || "ship"}.`);
-  triggerEmergencySealantFoam("fire", fire);
+  log(drill ? "Fire drill on the Bridge." : `Fire in ${cell.room || "ship"}.`);
+  if (!drill) triggerEmergencySealantFoam("fire", fire);
   return fire;
+}
+
+function firstRunDrillFire() {
+  return state.fires.find((fire) => fire.drill);
+}
+
+function currentShipDrill() {
+  return SHIP_DRILLS[state.shipDrillIndex];
+}
+
+function advanceShipDrill(id) {
+  if (state.paused || currentShipDrill()?.id !== id) return;
+  const next = SHIP_DRILLS[++state.shipDrillIndex];
+  if (next.id === "oxygen") damageSystem("life_support", 100);
+  if (next.id === "heal") currentCrewStatus().hp = Math.max(1, currentCrewStatus().hp - 18);
+  if (next.id === "research") addInventoryItem("research_data", 5, "storage");
+  if (next.id === "breach") spawnBreach("Weapons", "hole", { drill: true });
+  log(`Practice: ${next.title}.`);
+  invalidateHud();
+}
+
+function leaveShipDrill() {
+  // Keep the route the player saw, but never carry practice loot, damage or boosts into it.
+  const { galaxy, galaxyDebugFlyEverywhere, selectedCrew, popupPositions } = state;
+  resetGame({ galaxy, selectedCrew });
+  Object.assign(state, { galaxyDebugFlyEverywhere, popupPositions });
+  beginRun({ skipDrill: true });
+  invalidateHud();
+}
+
+function shipDrillHint(lesson) {
+  if (lesson.id === "heal" && !medDeviceHasPower()) return "Route +1 to Medbay at the Pilot Console, then return to the Med Device.";
+  return lesson.hint;
+}
+
+function shipDrillTarget(lesson) {
+  if (lesson.id === "fire") return firstRunDrillFire();
+  if (lesson.id === "breach") return state.breach;
+  if (lesson.id === "heal" && !medDeviceHasPower()) return systemByKey("pilot");
+  return lesson.target ? systemByKey(lesson.target) : null;
 }
 
 function trySpawnFireBeforeBreach(roomName) {
@@ -5162,6 +5255,7 @@ function activeBulkheadInteraction() {
 
 function firstJumpGuideActive() {
   return state.mode === "playing" && !state.paused && !state.enemy
+    && (!currentShipDrill() || currentShipDrill().id === "jump")
     && state.galaxy.current === "start" && currentCrewStatus()?.hp > 0;
 }
 
@@ -5245,6 +5339,7 @@ function interact() {
     healCrew(18);
     sfx("repair");
     log("Med Device heals living crew. Down crew revives automatically.");
+    advanceShipDrill("heal");
   } else if (system.kind === "craft") {
     if (system.key === "scrap_processor") {
       setProcessorOpen(!state.processorOpen);
@@ -5568,7 +5663,7 @@ function applyBreachOpeningSystemDamage(breach) {
   return true;
 }
 
-function spawnBreach(roomName = "", forcedSeverity = "") {
+function spawnBreach(roomName = "", forcedSeverity = "", { drill = false } = {}) {
   if (state.breach) return false;
   const choice = chooseBreachSpot(roomName);
   if (choice.weakSeal) choice.weakSeal.reopened = true;
@@ -5578,6 +5673,7 @@ function spawnBreach(roomName = "", forcedSeverity = "") {
       ? choice.weakSeal.severity
     : BREACH_SEVERITIES[Math.floor(Math.random() * BREACH_SEVERITIES.length)];
   state.breach = {
+    drill,
     x: choice.x,
     y: choice.y,
     room: choice.room,
@@ -5600,7 +5696,7 @@ function spawnBreach(roomName = "", forcedSeverity = "") {
   addHitStop(0.09);
   addFloatingText("BREACH", cellCenter(choice.x, choice.y), "#ff8a5c");
   log(`Hull breach in ${choice.room}.`);
-  if (!triggerEmergencySealantFoam("breach", state.breach)) {
+  if (!drill && !triggerEmergencySealantFoam("breach", state.breach)) {
     applyBreachOpeningSystemDamage(state.breach);
     applyBreachOpeningCrewDamage(state.breach);
   }
@@ -6009,7 +6105,7 @@ function updateRoomSimulation(dt) {
   equalizeOpenBulkheads(dt);
   applyLifeSupport(dt);
 
-  if (state.breach) {
+  if (state.breach && !state.breach.drill) {
     const roomState = getRoomState(state.breach.room);
     const leak = breachLeakRate(state.breach);
     setRoomState(state.breach.room, {
@@ -6019,7 +6115,7 @@ function updateRoomSimulation(dt) {
   }
 
   for (const fire of [...state.fires]) {
-    if (!fireAtCell(fire.x, fire.y)) continue;
+    if (fire.drill || !fireAtCell(fire.x, fire.y)) continue;
     const activelyExtinguishing = state.task?.type === "fire" && state.task.fireKey === fireKey(fire) && isNearFire(fire);
     fire.beingExtinguished = Boolean(activelyExtinguishing);
     if (!fire.beingExtinguished) {
@@ -6054,7 +6150,7 @@ function updateHazards(dt) {
   state.impactRings = state.impactRings.filter((ring) => ring.timer > 0);
   if (state.breach) {
     state.breachTimer += dt;
-    if (state.breachTimer > 9) {
+    if (!state.breach.drill && state.breachTimer > 9) {
       state.hull = clamp(state.hull - dt * 2.4, 0, 100);
     }
   }
@@ -6259,7 +6355,9 @@ function draggableHeader(id, label, detail = "", closeCommand = "") {
   const closeButton = closeCommand
     ? `<button class="popup-close command" data-command="${closeCommand}" ${tooltipAttr(`Close ${label}`)}>X</button>`
     : "";
-  return `<div class="mini-header drag-handle${closeButton ? " with-close" : ""}" data-popup-handle="${id}"><span>${label}</span><span class="mini-header-actions">${detail ? `<small>${detail}</small>` : ""}${closeButton}</span></div>`;
+  const lesson = currentShipDrill();
+  const note = lesson?.panel === id && !state.paused ? `<p class="drill-note">${shipDrillHint(lesson)}</p>` : "";
+  return `<div class="mini-header drag-handle${closeButton ? " with-close" : ""}" data-popup-handle="${id}"><span>${label}</span><span class="mini-header-actions">${detail ? `<small>${detail}</small>` : ""}${closeButton}</span></div>${note}`;
 }
 
 function escapeAttr(value) {
@@ -6286,6 +6384,7 @@ function commandTooltip(command, element = null) {
     "story-skip": "Skip - close the cinematic.",
     "show-intro": "Show Intro - replay the cinematic, then return to pause.",
     "show-tutorial": "Show Tutorial - replay the ship tutorial, then return to pause.",
+    "skip-ship-drill": "Leave practice and start with the normal ship and supplies.",
     "tutorial-next": "Next - continue the tutorial.",
     "tutorial-prev": "Back - return to the previous tutorial step.",
     "tutorial-skip": "Skip - close the tutorial.",
@@ -6649,6 +6748,7 @@ function renderGalaxyPanel() {
       <div class="galaxy-route-meta">
         <span>${state.galaxy.sector}</span>
         ${firstJump ? `<span class="first-jump-hint">${firstJumpHint()}</span>` : ""}
+        ${currentShipDrill() && !state.paused ? '<span class="first-jump-hint">Confirming ends practice and launches with standard supplies.</span>' : ""}
         <strong>${state.galaxy.lastChoice || "Start"}</strong>
       </div>
       <div class="galaxy-debug-controls">
@@ -7153,6 +7253,7 @@ function updateHud() {
   if (hud.dataset.workshopLayout !== workshopLayout) hud.dataset.workshopLayout = workshopLayout;
   const dodgePercent = Math.round(combatDodgeChance() * 100);
   const signature = JSON.stringify({
+    shipDrillIndex: state.shipDrillIndex,
     mode: state.mode,
     uiScreen: state.uiScreen,
     paused: state.paused,
@@ -7342,7 +7443,8 @@ function updateHud() {
   const promptStatusLine = breachActionStrip ? enemyLine : `${enemyLine} | ${breachLine}`;
   const door = activeBulkheadInteraction()?.bulkhead;
   const jumpHint = firstJumpHint();
-  const repeatsPilotPrompt = jumpHint === "[E] Use Pilot Console" || jumpHint === "[E] Repair Pilot Console";
+  const lesson = !state.paused && currentShipDrill();
+  const repeatsPrompt = lesson || jumpHint === "[E] Use Pilot Console" || jumpHint === "[E] Repair Pilot Console";
   const recentLog = state.log.slice(0, 3).map((line) => `<div>${line}</div>`).join("");
   const breachPanel = renderBreachPanel();
   const powerPanel = renderPowerPanel();
@@ -7492,11 +7594,12 @@ function updateHud() {
       </aside>
       <div class="panel prompt-bar">
         <div class="prompt-context">
-          ${jumpHint ? `<strong class="first-jump-hint">First jump: ${jumpHint}</strong>` : ""}
-          ${!repeatsPilotPrompt && (state.prompt || !jumpHint) ? `<span>${state.prompt || "Ship stable."}</span>` : ""}
+          ${lesson ? `<strong class="first-jump-hint">Practice ${state.shipDrillIndex + 1}/${SHIP_DRILLS.length}: ${lesson.title}</strong><span>${shipDrillHint(lesson)}</span>`
+            : jumpHint ? `<strong class="first-jump-hint">First jump: ${jumpHint}</strong>` : ""}
+          ${!repeatsPrompt && (state.prompt || !jumpHint) ? `<span>${state.prompt || "Ship stable."}</span>` : ""}
           ${door ? `<button class="command" data-command="bulkhead:${door.id}">${bulkheadActionLabel(door)}</button>` : ""}
         </div>
-        <span class="prompt-status"><span class="subtle">${promptStatusLine}</span>${breachActionStrip}</span>
+        <span class="prompt-status">${lesson ? '<button class="command" data-command="skip-ship-drill">Skip practice</button>' : `<span class="subtle">${promptStatusLine}</span>`}${breachActionStrip}</span>
       </div>
       ${breachPanel}
       ${powerPanel}
@@ -7527,6 +7630,7 @@ function updateHud() {
           ${!state.outcome ? `<button class="command" data-command="restart">Restart</button>` : ""}
           ${!state.outcome ? `<button class="command" data-command="show-intro">Show Intro</button>` : ""}
           ${!state.outcome ? `<button class="command" data-command="show-tutorial">Show Tutorial</button>` : ""}
+          ${currentShipDrill() && !state.outcome ? '<button class="command" data-command="skip-ship-drill">Skip practice</button>' : ""}
           <button class="command" data-command="options">Options</button>
           <button class="command" data-command="credits">Credits</button>
           ${!state.outcome ? `<button class="command" data-command="debug">Debug</button>` : ""}
@@ -7557,6 +7661,10 @@ function updateHud() {
 }
 
 function handleHudCommand(command) {
+  if (command === "skip-ship-drill") {
+    if (currentShipDrill() && !state.tutorialOpen && !state.outcome) leaveShipDrill();
+    return;
+  }
   if (command.startsWith("crew:")) {
     state.selectedCrew = clamp(Number.parseInt(command.slice(5), 10), 0, crewRoles.length - 1);
     sfx("crewSelected");
@@ -7740,7 +7848,7 @@ function handleHudCommand(command) {
   }
   if (command === "mode-menu") returnToModeMenu();
   if (command === "combat") {
-    beginRun({ skipTutorial: true });
+    beginRun({ skipDrill: true });
     startCombat("corsair_raider");
   }
   if (command === "resume") setUiScreen(UI_SCREEN.playing);
@@ -8209,6 +8317,7 @@ function gameInit() {
   applyScenarioFromUrl();
   window.__routineDriftDebug = {
     getState: () => ({
+      shipDrill: currentShipDrill()?.id ?? null,
       mode: state.mode,
       uiScreen: state.uiScreen,
       paused: state.paused,
@@ -8749,6 +8858,8 @@ function gameUpdate() {
     updateHazards(dt);
     updateCrew(dt);
     updateMedDeviceRevive(dt);
+    const lesson = currentShipDrill();
+    if (lesson?.done?.()) advanceShipDrill(lesson.id);
     closePanelsOutOfRange();
     updateAudio(dt);
     updateGameFx(dt);
@@ -9020,16 +9131,16 @@ function drawSystemMachine(system, shake) {
   }
 }
 
-function drawSystemFocus(shake) {
+function drawGuideFocus(shake) {
   const tutorial = state.tutorialOpen;
-  const keys = tutorial ? currentTutorialSlide()?.focusSystems ?? []
-    : firstJumpGuideActive() && !state.powerOpen && !state.galaxyOpen ? ["pilot"] : [];
-  if (!keys.length) return;
+  const lesson = !state.paused && currentShipDrill();
+  const targets = tutorial ? (currentTutorialSlide()?.focusSystems ?? []).map(systemByKey)
+    : lesson && !state.galaxyOpen ? [shipDrillTarget(lesson)]
+    : firstJumpGuideActive() && !state.powerOpen && !state.galaxyOpen ? [systemByKey("pilot")] : [];
   const pulse = tutorial ? 0.5 + Math.sin(time * 5.2) * 0.5 : 0;
-  for (const key of keys) {
-    const system = systems.find((entry) => entry.key === key);
-    if (!system) continue;
-    const p = renderCellCenter(system.x, system.y).add(shake);
+  for (const target of targets) {
+    if (!target) continue;
+    const p = renderCellCenter(target.x, target.y).add(shake);
     const color = new Color(1, 0.86, 0.24, 0.55 + pulse * 0.35);
     const size = 1.26 + pulse * 0.12;
     drawRect(p, vec2(size, size), new Color(1, 0.74, 0.18, 0.08 + pulse * 0.08));
@@ -9268,7 +9379,7 @@ function drawShip() {
   }
 
   drawTutorialPreview(shake);
-  drawSystemFocus(shake);
+  drawGuideFocus(shake);
 }
 
 function drawCrew() {

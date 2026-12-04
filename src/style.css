@@ -219,6 +219,13 @@ body {
   font-weight: 700;
 }
 
+.drill-note {
+  margin: 4px 0;
+  color: #fff1b8;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
 .prompt-context .first-jump-hint {
   flex-basis: 100%;
 }
@@ -1472,7 +1479,8 @@ body {
   --node-glow: rgba(139, 224, 178, 0.26);
 }
 
-.galaxy-node.distress {
+.galaxy-node.distress,
+.galaxy-node.dead_signal {
   --galaxy-icon-index: 2;
   --node-accent: #ffdc7d;
   --node-core: rgba(255, 220, 125, 0.88);

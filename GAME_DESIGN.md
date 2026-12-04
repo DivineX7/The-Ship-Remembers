@@ -112,9 +112,9 @@ Der Spielstart nutzt ein kurzes 3-Slide-Cinematic-Intro:
 - The Accord is breaking apart.
 - The lanes are at war, und das alte Lane Warrant wird zur letzten Autoritaet der Crew.
 
-Nach der Charakterauswahl startet ein skippbares Ingame-Tutorial. Es benutzt keine statischen Screenshots und keine gefakten Konsolen, sondern zeigt das echte Schiff, echte Maschinen, echte HUD-Panels und echte Popups. Nur Erklaertext, Highlights und Next/Back/Skip liegen als Overlay darueber.
+Nach der Charakterauswahl beginnt ein spielbarer Kurs an Bord. Jede Aufgabe verlangt eine echte Aktion: Feuer loeschen, Inventar oeffnen, Medbay mit Strom versorgen, Life Support reparieren, Crew heilen, Reactor/Shields/Engines boosten, Metal und Patch Kit herstellen und entladen, forschen und ein Leck abdichten. Die Forschung verwendet die Uebungsdaten direkt aus dem Lager. Ein Pfeil markiert die naechste Station. Uebungsfeuer und Uebungsleck verursachen keinen laufenden Schaden. Der bestaetigte erste Sprung beendet die Uebung und startet die gewaehlte Begegnung; mit `Skip practice` ist auch ein direkter Start auf der Bruecke moeglich. In beiden Faellen beginnt der Run mit regulaeren Ressourcen und ohne Uebungsschaeden oder -Upgrades.
 
-Das Tutorial pausiert den Run, verbraucht keine Ressourcen, erzeugt keinen echten Kampf und spawnt keine echten Feuer oder Hull Breaches. Fire/Breach werden nur als visuelle Ghost-Marker erklaert. Das Pause-Menue kann das Intro und Tutorial jederzeit erneut anzeigen.
+Das ausfuehrliche Tutorial ist unter `Show Tutorial` im Pause-Menue verfuegbar. Es pausiert den Run und zeigt das echte Schiff mit seinen Maschinen, Panels und Popups. Fire/Breach werden dort nur mit visuellen Ghost-Markern gezeigt. Die Werkstatt-Popups zeigen die Hinweise fuer Crafting und Research direkt an der jeweiligen Maschine.
 
 ## Perspektive und Grafikstil
 
@@ -558,6 +558,8 @@ Moegliche `Level 3`-Knoten:
 - `Salvage Lane`: alter Wrackstrom mit Scrap/Data-Rewards und Dormant-Hulk-Risiko.
 - `War Zone`: Accord-/Alternative-Kreuzfeuer oder schwerer Kontakt.
 - `Dead Signal`: vertrautes Signal aus einer Route, die nicht mehr existieren sollte.
+
+Wer bei `Old Wreck` die alten Wartungscodes geborgen hat, kann bei `Dead Signal` mit dem gespeicherten Code antworten und einen sicheren Service Cache bergen. Der Code gilt nur fuer den laufenden Run und ist kein Inventargegenstand. Ohne Code kann die Crew das Signal sicher aus der Distanz aufzeichnen oder mit Hinterhaltrisiko den Koordinaten folgen.
 
 Pro Run werden daraus `3` Optionen gezeigt.
 
